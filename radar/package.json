@@ -1,0 +1,43 @@
+{
+  "name": "technology-lifecycle-radar",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "rsshub:dev": "node --watch scripts/rsshub-server.mjs",
+    "rsshub:start": "node scripts/rsshub-server.mjs",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "test": "node --require ./scripts/node-os-userinfo-shim.cjs --import tsx --test tests/*.test.ts",
+    "migrate:v2": "tsx scripts/migrate-v2.ts",
+    "backup": "tsx scripts/backup.ts",
+    "format": "prettier --write src scripts tests next.config.ts",
+    "format:check": "prettier --check src scripts tests next.config.ts"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.11.2",
+    "lucide-react": "^1.54.0",
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "rsshub": "1.0.0-master.a7d4000",
+    "undici": "^7.30.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "prettier": "^3.9.9",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "@jocmp/mercury-parser": {
+      "difflib": "0.2.4",
+      "browser-request": "0.3.3"
+    }
+  }
+}

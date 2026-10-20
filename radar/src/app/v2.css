@@ -1,0 +1,541 @@
+.v2-shell .content {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 28px 32px 64px;
+}
+.v2-shell .v2-panel {
+  margin: 18px 0;
+}
+.v2-shell .v2-panel .panel-title {
+  gap: 16px;
+}
+.v2-shell .v2-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 18px 0 22px;
+  padding: 18px;
+  background: var(--app-raised);
+  border: 1px solid var(--app-line);
+  border-radius: 10px;
+}
+.v2-shell .v2-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--app-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-shell .v2-field input,
+.v2-shell .v2-field select,
+.v2-shell .v2-field textarea,
+.v2-shell .v2-tag-row input,
+.v2-shell .v2-profile-editor input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 7px;
+  background: #fff;
+  padding: 10px 12px;
+  color: var(--app-text);
+  font: inherit;
+  font-weight: 400;
+}
+.v2-shell .v2-field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.v2-shell .v2-wide {
+  grid-column: 1/-1;
+}
+.v2-shell .v2-form > button,
+.v2-shell .v2-row-actions {
+  align-self: end;
+}
+.v2-shell button {
+  cursor: pointer;
+}
+.v2-shell button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.v2-shell .v2-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+.v2-shell .v2-metrics button {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+  padding: 18px 20px;
+  background: #fff;
+  border: 1px solid var(--app-line);
+  border-radius: 11px;
+  color: var(--app-text);
+}
+.v2-shell .v2-metrics strong {
+  font-size: 28px;
+  color: var(--app-accent);
+}
+.v2-shell .v2-metrics span {
+  font-size: 13px;
+  color: var(--app-muted);
+}
+.v2-shell .v2-thesis-pillars {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin: 14px 0;
+}
+.v2-shell .v2-thesis-pillars article {
+  flex: 1;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--app-line);
+  border-radius: 9px;
+  background: var(--app-raised);
+}
+.v2-shell .v2-thesis-pillars article.v2-result {
+  background: var(--app-accent-soft);
+  border-color: var(--app-line-strong);
+}
+.v2-shell .v2-thesis-pillars article strong {
+  color: var(--app-text);
+}
+.v2-shell .v2-thesis-pillars article p {
+  font-size: 13px;
+  color: var(--app-muted);
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+.v2-shell .v2-thesis-pillars > span {
+  align-self: center;
+  color: var(--app-accent);
+  font-size: 22px;
+}
+.v2-shell .v2-list {
+  display: grid;
+  gap: 0;
+  margin-top: 12px;
+}
+.v2-shell .v2-list-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 2fr) auto;
+  align-items: start;
+  gap: 18px;
+  padding: 16px 4px;
+  border-top: 1px solid var(--app-line);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.v2-shell .v2-list-row:first-child {
+  border-top: 0;
+}
+.v2-shell .v2-log-scroll {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 14px;
+}
+.v2-shell .v2-log-table {
+  width: 100%;
+  min-width: 760px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.v2-shell .v2-log-time { width: 178px; }
+.v2-shell .v2-log-task { width: 28%; }
+.v2-shell .v2-log-result { width: 100px; }
+.v2-shell .v2-log-table th,
+.v2-shell .v2-log-table td {
+  padding: 13px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--app-line);
+  overflow-wrap: anywhere;
+}
+.v2-shell .v2-log-table th {
+  background: var(--app-raised);
+  color: var(--app-muted);
+  font-weight: 600;
+}
+.v2-shell .v2-log-table strong { color: var(--app-text); }
+.v2-shell .v2-log-table small {
+  display: block;
+  margin-top: 3px;
+  color: var(--app-muted);
+}
+.v2-shell .v2-log-status { font-weight: 700; color: var(--app-accent); }
+.v2-shell .v2-log-status.is-error,
+.v2-shell .v2-log-error { color: #b94b4b; }
+.v2-shell .v2-log-empty { color: var(--app-muted); }
+.v2-shell .v2-log-empty-state { text-align: center !important; color: var(--app-muted); }
+.v2-shell .v2-list-row strong {
+  font-size: 14px;
+  color: var(--app-text);
+}
+.v2-shell .v2-list-row small {
+  display: block;
+  margin-top: 5px;
+  color: var(--app-muted);
+  font-size: 11px;
+}
+.v2-shell .v2-list-row > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.v2-shell .v2-list-row button,
+.v2-shell .v2-tag-row button,
+.v2-shell .v2-profile-actions button,
+.v2-shell .v2-profile-list button {
+  border: 1px solid var(--app-line-strong);
+  background: #fff;
+  border-radius: 7px;
+  padding: 8px 11px;
+  color: var(--app-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-shell .v2-list-row select {
+  max-width: 170px;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 7px;
+  background: #fff;
+  padding: 8px;
+}
+.v2-shell .v2-list-row a {
+  color: var(--app-accent);
+}
+.v2-shell .v2-data-list {
+  border-top: 1px solid var(--app-line);
+  overflow-x: auto;
+}
+.v2-shell .v2-table-header,
+.v2-shell .v2-data-row {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+.v2-shell .v2-domain-grid {
+  grid-template-columns: minmax(130px, .8fr) minmax(260px, 2fr) minmax(220px, 1.5fr) minmax(170px, 1fr);
+  min-width: 950px;
+}
+.v2-shell .v2-technology-grid {
+  grid-template-columns: minmax(170px, 1.2fr) 80px 75px minmax(220px, 1.8fr) minmax(220px, 1.5fr);
+  min-width: 1040px;
+}
+.v2-shell .v2-table-header {
+  padding: 12px 8px;
+  background: var(--app-raised);
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-shell .v2-data-entry {
+  border-bottom: 1px solid var(--app-line);
+}
+.v2-shell .v2-data-row {
+  padding: 16px 8px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.v2-shell .v2-data-row > * {
+  min-width: 0;
+}
+.v2-shell .v2-data-row strong {
+  color: var(--app-text);
+  font-size: 14px;
+}
+.v2-shell .v2-technology-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+}
+.v2-shell .v2-technology-name span {
+  color: var(--app-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.v2-shell .v2-data-row small {
+  display: block;
+  margin-top: 5px;
+  color: var(--app-muted);
+  font-size: 11px;
+}
+.v2-shell .v2-technology-intro {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.v2-shell .v2-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 7px;
+}
+.v2-shell .v2-muted {
+  color: var(--app-muted);
+}
+.v2-shell .v2-color-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid #b7d7ed;
+  border-radius: 7px;
+  background: #f2f9fd;
+  color: #1d5678;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.v2-shell .v2-color-chip.tone-1 { background: #f1faf5; border-color: #b9e0c9; color: #24694c; }
+.v2-shell .v2-color-chip.tone-2 { background: #f8f4fc; border-color: #d6c9e9; color: #674687; }
+.v2-shell .v2-color-chip.tone-3 { background: #fcf9ef; border-color: #e5d8b6; color: #78591b; }
+.v2-shell .v2-color-chip.tone-4 { background: #fff5f2; border-color: #ead1c7; color: #974d3b; }
+.v2-shell .v2-data-row .v2-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  align-self: start;
+}
+.v2-shell .v2-data-row .v2-technology-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.v2-shell .v2-technology-actions button {
+  width: 100%;
+}
+.v2-shell .v2-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v2-shell .v2-form-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 114px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 1px solid var(--app-accent);
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.v2-shell .v2-data-row button {
+  border: 1px solid var(--app-line-strong);
+  background: #fff;
+  border-radius: 7px;
+  padding: 8px 11px;
+  color: var(--app-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-shell .v2-data-entry > .v2-form {
+  margin: 0 8px 18px;
+}
+.v2-shell .v2-meta {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0;
+}
+.v2-shell .v2-meta span {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  padding: 5px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+}
+.v2-shell .v2-review {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 13px;
+  background: var(--app-raised);
+  border-radius: 8px;
+}
+.v2-shell .v2-review span {
+  margin-right: auto;
+}
+.v2-shell .v2-commercial-review {
+  align-items: flex-start;
+}
+.v2-shell .v2-commercial-details,
+.v2-shell .v2-commercial-history {
+  flex-basis: 100%;
+  min-width: 0;
+  line-height: 1.6;
+}
+.v2-shell .v2-commercial-details > div {
+  padding: 6px 0;
+  border-top: 1px solid var(--app-line);
+}
+.v2-shell .v2-commercial-details small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.v2-shell .v2-evidence-scope {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v2-shell .v2-evidence-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v2-shell .v2-evidence-actions button {
+  white-space: nowrap;
+}
+.v2-shell .v2-evidence-scope input {
+  min-width: 160px;
+  max-width: 260px;
+}
+.v2-shell .v2-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+.v2-shell .v2-tabs button {
+  border: 1px solid var(--app-line);
+  border-radius: 7px;
+  padding: 9px 15px;
+  background: #fff;
+  color: var(--app-muted);
+}
+.v2-shell .v2-tabs button.active {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  border-color: var(--app-accent);
+}
+.v2-shell .v2-tag-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 300px;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-top: 1px solid var(--app-line);
+}
+.v2-shell .v2-tag-row > div {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.v2-shell .v2-tag-row .v2-color-chip {
+  gap: 5px;
+}
+.v2-shell .v2-tag-row .v2-color-chip button {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: inherit;
+}
+.v2-shell .v2-tag-row form {
+  display: flex;
+  gap: 6px;
+}
+.v2-shell .v2-tag-row form input {
+  flex: 1;
+}
+.v2-shell .v2-profile-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 20px;
+  margin-top: 16px;
+}
+.v2-shell .v2-profile-editor {
+  display: grid;
+  gap: 15px;
+  padding: 16px;
+  border: 1px solid var(--app-line);
+  border-radius: 10px;
+}
+.v2-shell .v2-profile-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.v2-shell .v2-profile-actions button {
+  min-width: 140px;
+}
+.v2-shell .v2-profile-list {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--app-line);
+  border-radius: 10px;
+  background: var(--app-raised);
+}
+.v2-shell .v2-profile-list > .panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.v2-shell .v2-profile-list > button {
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  overflow: hidden;
+}
+.v2-shell .v2-profile-list > button.active {
+  border-color: var(--app-accent);
+  box-shadow: inset 3px 0 var(--app-accent);
+}
+.v2-shell .v2-profile-list > button span,
+.v2-shell .v2-profile-list > button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-muted);
+}
+.v2-shell .v2-profile-list em {
+  font-size: 11px;
+  color: var(--app-accent);
+  font-style: normal;
+}
+.v2-shell button.primary,
+.v2-shell .v2-profile-actions button.primary {
+  background: var(--app-accent);
+  border-color: var(--app-accent);
+  color: white;
+}
+.v2-shell button.danger {
+  color: #b43e3e;
+}
+.v2-shell :is(button, input, select, textarea, a):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 1100px) {
+  .v2-shell .v2-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .v2-shell .v2-profile-layout {
+    grid-template-columns: minmax(0, 1fr) 230px;
+  }
+  .v2-shell .v2-tag-row {
+    grid-template-columns: 100px 1fr;
+  }
+  .v2-shell .v2-tag-row form {
+    grid-column: 2;
+  }
+}

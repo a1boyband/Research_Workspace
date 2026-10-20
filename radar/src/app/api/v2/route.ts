@@ -1,0 +1,265 @@
+import { checkAccess } from "@/lib/server/access";
+import { followClsTopic } from "@/lib/server/cls-topics";
+import {
+  activateProfile,
+  deleteProfile,
+  probeProfile,
+  saveProfile,
+} from "@/lib/v2/ai";
+import {
+  startDomainScan,
+  startLeaderScan,
+  startProjectResearch,
+  startTechnologyResearch,
+  startCommercialScore,
+  startIndustryPortrait,
+} from "@/lib/v2/research";
+import {
+  deleteRoute,
+  previewRoute,
+  pullRoutes,
+  saveRoute,
+} from "@/lib/v2/rsshub";
+import {
+  addMediaTags,
+  addCoreCompanyTags,
+  addGate,
+  addMilestone,
+  createDomain,
+  deleteDomain,
+  deleteCoreCompanyTag,
+  createTechnology,
+  deleteTechnology,
+  getStore,
+  review,
+  reviewProjectChange,
+  saveProject,
+  saveTechnology,
+  saveDomain,
+  saveThesis,
+  setEvidenceScope,
+  setRead,
+  snapshot,
+  verifyAllEvidence,
+} from "@/lib/v2/store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+type Input = Record<string, unknown>;
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+export async function GET(request: Request) {
+  try {
+    checkAccess(request);
+    const db = getStore();
+    const url = new URL(request.url);
+    if (url.searchParams.get("view") === "evidence") {
+      const page = Math.min(
+        100000,
+        Math.max(1, Number(url.searchParams.get("page") || 1) || 1),
+      );
+      const technologyId = url.searchParams.get("technologyId") || "";
+      const where = technologyId ? "WHERE technology_id=?" : "";
+      const args = technologyId ? [technologyId] : [];
+      const total = (
+        db
+          .prepare(`SELECT count(*) AS n FROM evidence ${where}`)
+          .get(...args) as { n: number }
+      ).n;
+      const items = db
+        .prepare(
+          `SELECT * FROM evidence ${where} ORDER BY collected_at DESC LIMIT 20 OFFSET ?`,
+        )
+        .all(...args, (page - 1) * 20);
+      const pendingTotal = (
+        db.prepare("SELECT count(*) AS n FROM evidence WHERE stance='contradicts' AND review_state='unreviewed'")
+          .get() as { n: number }
+      ).n;
+      return Response.json(
+        { items, total, pendingTotal, page, pageSize: 20 },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (url.searchParams.get("view") === "logs") {
+      const kind =
+        url.searchParams.get("kind") === "configuration"
+          ? "configuration_errors"
+          : "ai_runs";
+      const page = Math.min(
+        100000,
+        Math.max(1, Number(url.searchParams.get("page") || 1) || 1),
+      );
+      const total = (
+        db.prepare(`SELECT count(*) AS n FROM ${kind}`).get() as { n: number }
+      ).n;
+      const query = kind === "ai_runs"
+        ? `SELECT r.id,r.job_id,r.kind,r.model,
+            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','company-project','discovery-profile') THEN 'error' ELSE r.status END AS status,
+            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','company-project','discovery-profile') THEN j.error ELSE r.error END AS error,
+            r.created_at,r.completed_at,
+            CASE j.kind WHEN 'leader-discovery' THEN l.name
+              WHEN 'technology' THEN t.name WHEN 'discovery-profile' THEN t.name WHEN 'commercial-score' THEN t.name WHEN 'industry-portrait' THEN t.name
+              WHEN 'project' THEN p.company ELSE NULL END AS subject_name
+           FROM ai_runs r
+           LEFT JOIN ai_jobs j ON j.id=r.job_id
+           LEFT JOIN leader_watch l ON j.kind='leader-discovery' AND l.id=j.subject_id
+           LEFT JOIN technologies t ON j.kind IN ('technology','discovery-profile','commercial-score','industry-portrait') AND t.id=j.subject_id
+           LEFT JOIN projects p ON j.kind='project' AND p.id=j.subject_id
+           ORDER BY r.created_at DESC,r.rowid DESC LIMIT 10 OFFSET ?`
+        : "SELECT * FROM configuration_errors ORDER BY created_at DESC,rowid DESC LIMIT 10 OFFSET ?";
+      const items = db.prepare(query).all((page - 1) * 10);
+      return Response.json(
+        { items, total, page, pageSize: 10 },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    return Response.json(snapshot(db), {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    return Response.json({ error: message(error) }, { status: 400 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    checkAccess(request, true);
+    const db = getStore();
+    const input = (await request.json()) as Input;
+    const action = String(input.action || "");
+    const payload = (
+      input.payload && typeof input.payload === "object" ? input.payload : {}
+    ) as Input;
+    let result: unknown = null;
+    switch (action) {
+      case "domain.create":
+        result = createDomain(db, payload.name);
+        break;
+      case "domain.save":
+        saveDomain(db, payload);
+        break;
+      case "domain.delete":
+        deleteDomain(db, String(payload.id));
+        break;
+      case "domain.scan":
+        result = startDomainScan(db, String(payload.id));
+        break;
+      case "tag.add": {
+        result = addMediaTags(db, payload.domainId, payload.label);
+        break;
+      }
+      case "tag.delete":
+        db.prepare("DELETE FROM research_tags WHERE id=?").run(
+          String(payload.id || ""),
+        );
+        break;
+      case "core-tag.add":
+        result = addCoreCompanyTags(db, payload.domainId, payload.label);
+        break;
+      case "core-tag.delete":
+        deleteCoreCompanyTag(db, payload.domainId, payload.id);
+        break;
+      case "technology.create":
+        result = createTechnology(db, payload);
+        break;
+      case "technology.save":
+        saveTechnology(db, payload);
+        break;
+      case "technology.delete":
+        deleteTechnology(db, String(payload.id || ""));
+        break;
+      case "technology.research":
+        result = startTechnologyResearch(db, String(payload.id));
+        break;
+      case "industry.portrait":
+        result = startIndustryPortrait(db, String(payload.id));
+        break;
+      case "commercial.assess":
+        result = startCommercialScore(db, String(payload.id));
+        break;
+      case "thesis.save":
+        result = saveThesis(db, payload);
+        break;
+      case "project.save":
+        result = saveProject(db, payload);
+        break;
+      case "project.research":
+        result = startProjectResearch(db, String(payload.id));
+        break;
+      case "project.review":
+        reviewProjectChange(db, String(payload.id), Boolean(payload.accept), String(payload.note || ""));
+        break;
+      case "evidence.verifyAll":
+        result = verifyAllEvidence(db);
+        break;
+      case "evidence.scope":
+        setEvidenceScope(db, String(payload.id), payload);
+        break;
+      case "gate.add":
+        result = addGate(db, payload);
+        break;
+      case "milestone.add":
+        result = addMilestone(db, payload);
+        break;
+      case "milestone.review": {
+        const state = payload.accept ? "pending" : "rejected";
+        db.prepare("UPDATE milestones SET state=?,updated_at=? WHERE id=? AND state='proposed'").run(state,new Date().toISOString(),String(payload.id));
+        break;
+      }
+      case "review":
+        review(
+          db,
+          String(payload.entity) as "evidence" | "thesis" | "gate" | "event",
+          String(payload.id),
+          String(payload.decision),
+          String(payload.note || ""),
+        );
+        break;
+      case "event.read":
+        setRead(db, String(payload.id), Boolean(payload.read));
+        break;
+      case "leader.scan":
+        result = startLeaderScan(
+          db,
+          String(payload.id),
+          String(payload.domainId),
+        );
+        break;
+      case "topic.follow":
+        result = followClsTopic(db, payload.topicId, payload.domainId);
+        break;
+      case "route.save":
+        result = saveRoute(db, payload);
+        break;
+      case "route.delete":
+        deleteRoute(db, String(payload.id));
+        break;
+      case "route.preview":
+        result = await previewRoute(String(payload.path));
+        break;
+      case "route.pull":
+        result = await pullRoutes(db);
+        break;
+      case "profile.save":
+        result = saveProfile(db, payload);
+        break;
+      case "profile.activate":
+        activateProfile(db, String(payload.id));
+        break;
+      case "profile.delete":
+        deleteProfile(db, String(payload.id));
+        break;
+      case "profile.probe":
+        result = await probeProfile(db, String(payload.id));
+        break;
+      default:
+        throw new Error("操作不存在");
+    }
+    return Response.json(
+      { ok: true, result, snapshot: snapshot(db) },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    return Response.json({ error: message(error) }, { status: 400 });
+  }
+}

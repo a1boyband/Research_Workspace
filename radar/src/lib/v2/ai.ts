@@ -347,8 +347,9 @@ export async function askModel(
   const model = taskModel ? profile.taskModel : profile.model;
   const request = {
     model,
-    instructions:
-      "你是严谨的技术投资资料分析员。只依据提供的原文片段回答，区分事实、推断与未知。不要编造客户、订单、阶段、数字或来源。只输出 JSON。",
+    instructions: kind === "technology-l1-screen"
+      ? "你是严谨的产业研究员。依据提供的联网搜索结果摘要与其来源 URL 作初步 L1 企业判断；不要求再次核对网页原文。区分已披露事实、推断与未知，不把技术需求说成已确认采用。只输出 JSON。"
+      : "你是严谨的技术投资资料分析员。只依据提供的原文片段回答，区分事实、推断与未知。不要编造客户、订单、阶段、数字或来源。只输出 JSON。",
     input: prompt,
     stream: false,
   };

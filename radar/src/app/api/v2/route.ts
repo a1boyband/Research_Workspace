@@ -1,5 +1,6 @@
 import { checkAccess } from "@/lib/server/access";
 import { followClsTopic } from "@/lib/server/cls-topics";
+import { deleteManualInformationUrl, saveManualInformationUrl, startManualInformationCheck } from "@/lib/v2/manual-information";
 import {
   activateProfile,
   deleteProfile,
@@ -9,9 +10,9 @@ import {
 import {
   startDomainScan,
   startLeaderScan,
-  startProjectResearch,
   startTechnologyResearch,
-  startCommercialScore,
+  startCoreLeaderResearch,
+  startForecastInstitutionResearch,
   startIndustryPortrait,
 } from "@/lib/v2/research";
 import {
@@ -24,7 +25,6 @@ import {
   addMediaTags,
   addCoreCompanyTags,
   addGate,
-  addMilestone,
   createDomain,
   deleteDomain,
   deleteCoreCompanyTag,
@@ -32,13 +32,13 @@ import {
   deleteTechnology,
   getStore,
   review,
-  reviewProjectChange,
-  saveProject,
   saveTechnology,
   saveDomain,
-  saveThesis,
+  saveForecastInstitutionRule,
+  deleteForecastInstitutionRule,
   setEvidenceScope,
   setRead,
+  setLegacyAlertRead,
   snapshot,
   verifyAllEvidence,
 } from "@/lib/v2/store";
@@ -94,17 +94,16 @@ export async function GET(request: Request) {
       ).n;
       const query = kind === "ai_runs"
         ? `SELECT r.id,r.job_id,r.kind,r.model,
-            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','company-project','discovery-profile') THEN 'error' ELSE r.status END AS status,
-            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','company-project','discovery-profile') THEN j.error ELSE r.error END AS error,
+            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','discovery-profile') THEN 'error' ELSE r.status END AS status,
+            CASE WHEN r.status='success' AND j.status='error' AND r.kind IN ('leader-discovery','technology-thesis','technology-profile','commercial-score','discovery-profile') THEN j.error ELSE r.error END AS error,
             r.created_at,r.completed_at,
             CASE j.kind WHEN 'leader-discovery' THEN l.name
-              WHEN 'technology' THEN t.name WHEN 'discovery-profile' THEN t.name WHEN 'commercial-score' THEN t.name WHEN 'industry-portrait' THEN t.name
-              WHEN 'project' THEN p.company ELSE NULL END AS subject_name
+              WHEN 'technology' THEN t.name WHEN 'discovery-profile' THEN t.name WHEN 'commercial-score' THEN t.name WHEN 'industry-portrait' THEN t.name WHEN 'stock-portrait' THEN t.name
+              ELSE NULL END AS subject_name
            FROM ai_runs r
            LEFT JOIN ai_jobs j ON j.id=r.job_id
            LEFT JOIN leader_watch l ON j.kind='leader-discovery' AND l.id=j.subject_id
-           LEFT JOIN technologies t ON j.kind IN ('technology','discovery-profile','commercial-score','industry-portrait') AND t.id=j.subject_id
-           LEFT JOIN projects p ON j.kind='project' AND p.id=j.subject_id
+           LEFT JOIN technologies t ON j.kind IN ('technology','discovery-profile','commercial-score','industry-portrait','stock-portrait') AND t.id=j.subject_id
            ORDER BY r.created_at DESC,r.rowid DESC LIMIT 10 OFFSET ?`
         : "SELECT * FROM configuration_errors ORDER BY created_at DESC,rowid DESC LIMIT 10 OFFSET ?";
       const items = db.prepare(query).all((page - 1) * 10);
@@ -148,6 +147,12 @@ export async function POST(request: Request) {
         result = addMediaTags(db, payload.domainId, payload.label);
         break;
       }
+      case "forecast-rule.save":
+        result = saveForecastInstitutionRule(db, payload);
+        break;
+      case "forecast-rule.delete":
+        deleteForecastInstitutionRule(db, payload.id);
+        break;
       case "tag.delete":
         db.prepare("DELETE FROM research_tags WHERE id=?").run(
           String(payload.id || ""),
@@ -171,23 +176,14 @@ export async function POST(request: Request) {
       case "technology.research":
         result = startTechnologyResearch(db, String(payload.id));
         break;
+      case "technology.coreResearch":
+        result = startCoreLeaderResearch(db, String(payload.id));
+        break;
+      case "technology.forecastResearch":
+        result = startForecastInstitutionResearch(db, String(payload.id));
+        break;
       case "industry.portrait":
         result = startIndustryPortrait(db, String(payload.id));
-        break;
-      case "commercial.assess":
-        result = startCommercialScore(db, String(payload.id));
-        break;
-      case "thesis.save":
-        result = saveThesis(db, payload);
-        break;
-      case "project.save":
-        result = saveProject(db, payload);
-        break;
-      case "project.research":
-        result = startProjectResearch(db, String(payload.id));
-        break;
-      case "project.review":
-        reviewProjectChange(db, String(payload.id), Boolean(payload.accept), String(payload.note || ""));
         break;
       case "evidence.verifyAll":
         result = verifyAllEvidence(db);
@@ -198,18 +194,10 @@ export async function POST(request: Request) {
       case "gate.add":
         result = addGate(db, payload);
         break;
-      case "milestone.add":
-        result = addMilestone(db, payload);
-        break;
-      case "milestone.review": {
-        const state = payload.accept ? "pending" : "rejected";
-        db.prepare("UPDATE milestones SET state=?,updated_at=? WHERE id=? AND state='proposed'").run(state,new Date().toISOString(),String(payload.id));
-        break;
-      }
       case "review":
         review(
           db,
-          String(payload.entity) as "evidence" | "thesis" | "gate" | "event",
+          String(payload.entity) as "evidence" | "gate" | "event",
           String(payload.id),
           String(payload.decision),
           String(payload.note || ""),
@@ -217,6 +205,9 @@ export async function POST(request: Request) {
         break;
       case "event.read":
         setRead(db, String(payload.id), Boolean(payload.read));
+        break;
+      case "legacyAlert.read":
+        setLegacyAlertRead(db, String(payload.id), Boolean(payload.read));
         break;
       case "leader.scan":
         result = startLeaderScan(
@@ -239,6 +230,15 @@ export async function POST(request: Request) {
         break;
       case "route.pull":
         result = await pullRoutes(db);
+        break;
+      case "manualUrl.save":
+        result = saveManualInformationUrl(db, payload);
+        break;
+      case "manualUrl.delete":
+        deleteManualInformationUrl(db, String(payload.id || ""));
+        break;
+      case "manualUrl.checkAll":
+        result = startManualInformationCheck(db);
         break;
       case "profile.save":
         result = saveProfile(db, payload);

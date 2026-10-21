@@ -4,7 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStore, createDomain, saveDomain, addMediaTags, addCoreCompanyTags, deleteCoreCompanyTag, deleteDomain, createTechnology, deleteTechnology, recordDiscoveredTechnology, saveTechnology, applyTechnologyAiAssessment, saveProject, proposeProjectChange, reviewProjectChange, saveThesis, addEvidence, evidenceStance, setEvidenceScope, addGate, review, verifyAllEvidence, addMilestone, snapshot } from "../src/lib/v2/store";
+import { forecastEstimateUsable } from "../src/lib/v2/forecast";
+import { displayCoreLeaders } from "../src/lib/v2/candidate-summary";
+import { openStore, createDomain, saveDomain, addMediaTags, addCoreCompanyTags, deleteCoreCompanyTag, saveForecastInstitutionRule, deleteForecastInstitutionRule, applyForecastInstitutionResults, deleteDomain, createTechnology, deleteTechnology, recordDiscoveredTechnology, saveTechnology, applyTechnologyAiAssessment, applyCandidateL1Assessment, applyCandidateOutlook, addEvidence, evidenceStance, setEvidenceScope, addGate, review, verifyAllEvidence, snapshot } from "../src/lib/v2/store";
 
 test("positive evidence enters automatically while reverse evidence alerts and awaits review", () => {
   const db = openStore(":memory:");
@@ -43,7 +45,72 @@ test("a newly identified reverse claim reopens a previously accepted source", ()
   assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE evidence_id=? AND kind='reverse-evidence'").get(id) as { n: number }).n, 1);
   db.close();
 });
-import { activeDomainScanJobs, commercialEvidenceRows, discoveryCandidateProfile, isSystemicTechnologyCandidate, portraitCitations, sourcedCommercialScores, startIndustryPortrait, validatedCommercialGrade } from "../src/lib/v2/research";
+
+test("catalyst events and evidence accumulate independently of portrait membership", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "AI");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const firstUrl = "https://example.com/first";
+  const secondUrl = "https://example.com/second";
+  addEvidence(db, { technologyId, title: "客户送样", url: firstUrl });
+  applyCandidateOutlook(db, technologyId, { catalysts: [{ title: "客户认证结果", sourceUrls: [firstUrl] }],
+    nextGate: { criterion: "首批商业订单", sourceUrls: [firstUrl] } });
+  addEvidence(db, { technologyId, title: "试产进展", url: secondUrl });
+  applyCandidateOutlook(db, technologyId, { catalysts: [{ title: "中试良率披露", sourceUrls: [secondUrl] }] });
+  applyCandidateOutlook(db, technologyId, { catalysts: [{ title: "客户认证结果", sourceUrls: [firstUrl] }] });
+  db.prepare("INSERT INTO industry_portraits VALUES(?,?,?,?,?)").run("portrait-v1", technologyId, 1,
+    JSON.stringify({ actors: [{ company: "旧企业" }] }), new Date().toISOString());
+  db.prepare("INSERT INTO industry_portraits VALUES(?,?,?,?,?)").run("portrait-v2", technologyId, 2,
+    JSON.stringify({ actors: [] }), new Date().toISOString());
+  const state = snapshot(db);
+  assert.equal(state.evidence.filter((item) => item.technology_id === technologyId).length, 2);
+  assert.deepEqual(state.events.map((item) => item.kind).sort(), ["catalyst", "catalyst", "reassessment-gate"]);
+  assert.ok(state.events.every((item) => item.evidence_url));
+  db.close();
+});
+import { activeDomainScanJobs, candidateL1SourceUrls, discoveryCandidateProfile, isSystemicTechnologyCandidate, matchingForecastInstitutions, portraitCitations, startIndustryPortrait } from "../src/lib/v2/research";
+
+test("forecast institution tags seed all six topic groups and match the configured three", () => {
+  const db = openStore(":memory:");
+  const rules = snapshot(db).forecastInstitutionRules;
+  assert.equal(rules.length, 6);
+  assert.deepEqual(matchingForecastInstitutions("玻璃基板/TGV", rules), ["Yole Group", "TechInsights", "TrendForce"]);
+  assert.deepEqual(matchingForecastInstitutions("CPO 光互连", rules), ["LightCounting", "TrendForce", "Dell'Oro Group"]);
+  assert.deepEqual(matchingForecastInstitutions("HBM3E", rules), ["TrendForce", "Omdia", "WSTS"]);
+  const id = saveForecastInstitutionRule(db, { topics: "灵巧手、机器人", institutions: "IDC、Gartner、Forrester" });
+  assert.deepEqual(matchingForecastInstitutions("灵巧手", snapshot(db).forecastInstitutionRules), ["IDC", "Gartner", "Forrester"]);
+  deleteForecastInstitutionRule(db, id);
+  assert.deepEqual(matchingForecastInstitutions("灵巧手", snapshot(db).forecastInstitutionRules), []);
+  db.close();
+});
+
+test("three institution results retain attribution and reject unrelated URLs", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "AI");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const url = "https://example.com/yole";
+  addEvidence(db, { technologyId, title: "Yole 预测", url, contentExcerpt: "目标市场预测" });
+  applyForecastInstitutionResults(db, technologyId, [
+    { institution: "Yole Group", summary: "目标市场增长", estimate: "100亿元", scope: "目标市场", period: "2030", sourceUrls: [url] },
+    { institution: "TechInsights", summary: "无资料", sourceUrls: [] },
+    { institution: "TrendForce", summary: "不能引用别人的地址", sourceUrls: ["https://invalid.example"] },
+  ]);
+  const rows = JSON.parse(snapshot(db).technologies[0].forecast_institution_results_json);
+  assert.deepEqual(rows.map((row:{institution:string;status:string})=>[row.institution,row.status]), [["Yole Group","found"],["TechInsights","no_result"],["TrendForce","no_result"]]);
+  assert.equal(rows[0].estimate, "100亿元");
+  db.close();
+});
+
+test("conflicting institution estimates remain visible but are not promoted as the market headline", () => {
+  assert.equal(forecastEstimateUsable({ estimate: "4.6亿美元", scope: "玻璃芯基板", period: "2030年", caveat: "另一来源为2.75亿美元，口径不一致" }), false);
+  assert.equal(forecastEstimateUsable({ estimate: "4.6亿美元", scope: "玻璃芯基板", period: "2030年", caveat: "乐观情景" }), true);
+});
+
+test("L1 screening accepts a cited search result without a verbatim page quote", () => {
+  const result = { title: "架构路线图", url: "https://example.com/roadmap", summary: "企业公布目标技术架构", content: "", publisher: "企业", date: "2026-10-20" };
+  assert.deepEqual(candidateL1SourceUrls({ sourceUrls: [result.url], sourceQuotes: [] }, [result]), [result.url]);
+  assert.deepEqual(candidateL1SourceUrls({ sourceUrls: ["https://other.example/hallucinated"] }, [result]), []);
+});
 
 test("industry portrait accepts only exact excerpts from this search and keeps prior versions", () => {
   const source = { title: "企业公告", url: "https://example.com/fact", summary: "", content: "公司披露玻璃通孔加工方案完成了客户送样验证。", publisher: "公司", date: "2026-10-19" };
@@ -137,55 +204,42 @@ test("legacy fact summaries do not become technology introductions", () => {
   }
 });
 
-test("evidence review gates a stage transition and preserves history", () => {
-  const db=openStore(":memory:");
-  const domainId=createDomain(db,"半导体");
-  const technologyId=createTechnology(db,{domainId,name:"玻璃基板/TGV"});
-  const thesisId=saveThesis(db,{technologyId,bottleneck:"封装布线",scores:{demand:70},evidenceUrls:["https://example.com/a"]});
-  assert.throws(()=>review(db,"thesis",thesisId,"confirmed","已核查"),/逐条核验/);
-  const evidenceId=addEvidence(db,{technologyId,title:"试验线公告",url:"https://example.com/a",contentExcerpt:"试验线完成",sourceKind:"manual"});
-  assert.equal(addEvidence(db,{technologyId,title:"试验线公告",url:"https://example.com/a",contentExcerpt:"试验线完成",sourceKind:"manual"}),evidenceId);
-  assert.equal((db.prepare("SELECT review_state FROM evidence WHERE id=?").get(evidenceId) as {review_state:string}).review_state,"auto_accepted");
-  const gateId=addGate(db,{technologyId,toStage:"E",criterion:"客户送样",evidenceUrls:["https://example.com/a"]});
-  review(db,"thesis",thesisId,"confirmed","需求有原文支持");
-  review(db,"gate",gateId,"confirmed","客户送样证据充分");
-  assert.equal(snapshot(db).technologies[0].stage,"E");
-  assert.equal(snapshot(db).gates[0].state,"confirmed");
-  saveTechnology(db,{id:technologyId,stage:"K",name:"玻璃基板/TGV"});
-  assert.equal(snapshot(db).technologies[0].stage,"E");
-  assert.throws(()=>review(db,"gate",gateId,"confirmed","重复确认"),/已完成复核/);
-  assert.equal(snapshot(db).theses[0].review_state,"confirmed");
-  db.close();
-});
-
-test("new evidence raises an event only when it matches a monitored milestone", () => {
-  const db=openStore(":memory:");
-  const domainId=createDomain(db,"机器人");
-  const technologyId=createTechnology(db,{domainId,name:"灵巧手"});
-  addMilestone(db,{technologyId,title:"第二客户认证通过",expectedImpact:"降低客户集中风险",triggerAction:"复核商业逻辑"});
-  addEvidence(db,{technologyId,title:"公司宣布第二客户认证通过",url:"https://example.com/confirm",contentExcerpt:"第二客户认证通过"});
-  addEvidence(db,{technologyId,title:"股价涨停",url:"https://example.com/quote",contentExcerpt:"行情"});
-  const events=snapshot(db).events;
-  assert.equal(events.length,1);
-  assert.match(String(events[0].title),/第二客户认证/);
-  db.close();
-});
-
-test("AI project facts remain proposals until cited positive evidence is ingested and accepted", () => {
-  const db=openStore(":memory:");
-  const domainId=createDomain(db,"半导体");
-  const technologyId=createTechnology(db,{domainId,name:"先进封装"});
-  assert.throws(()=>saveProject(db,{technologyId,company:"无证据客户",customer:"声称客户"}),/已核验原文/);
-  const projectId=saveProject(db,{technologyId,company:"示例公司",role:"potential"});
-  const proposalId=proposeProjectChange(db,{projectId,role:"supplier",customer:"示例客户",evidenceUrls:["https://example.com/project"]});
-  assert.equal(snapshot(db).projects[0].customer,"");
-  assert.throws(()=>reviewProjectChange(db,proposalId,true,"检查原文"),/逐条核验/);
-  const evidenceId=addEvidence(db,{technologyId,title:"项目公告",url:"https://example.com/project",contentExcerpt:"披露项目事实"});
-  assert.equal((db.prepare("SELECT review_state FROM evidence WHERE id=?").get(evidenceId) as {review_state:string}).review_state,"auto_accepted");
-  reviewProjectChange(db,proposalId,true,"确认项目事实");
-  assert.equal(snapshot(db).projects[0].customer,"示例客户");
-  assert.equal(snapshot(db).projectProposals[0].state,"confirmed");
-  db.close();
+test("retired workspace results are removed while shared portrait facts and evidence remain", () => {
+  const directory = mkdtempSync(join(tmpdir(), "radar-retired-research-"));
+  const file = join(directory, "radar.db");
+  try {
+    let db = openStore(file);
+    const domainId = createDomain(db, "AI");
+    const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+    const evidenceId = addEvidence(db, { technologyId, title: "来源", url: "https://example.com/source" });
+    db.prepare("INSERT INTO industry_portraits VALUES(?,?,?,?,?)")
+      .run("portrait", technologyId, 1, JSON.stringify({ driver: { text: "需求", sourceUrls: ["https://example.com/source"] }, routes: [], actors: [{ company: "A", sourceUrls: ["https://example.com/source"] }], paths: [{ buyer: "旧买方" }], coverage: { companiesLocated: 1 } }), new Date().toISOString());
+    db.prepare("INSERT INTO theses(id,technology_id,created_at,updated_at) VALUES(?,?,?,?)")
+      .run("thesis", technologyId, new Date().toISOString(), new Date().toISOString());
+    db.prepare("INSERT INTO projects(id,technology_id,company,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run("project", technologyId, "旧公司", new Date().toISOString(), new Date().toISOString());
+    db.prepare("INSERT INTO milestones(id,technology_id,title,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run("milestone", technologyId, "旧节点", new Date().toISOString(), new Date().toISOString());
+    db.prepare("INSERT INTO gates(id,technology_id,to_stage,criterion,created_at) VALUES(?,?,?,?,?)")
+      .run("technical-gate", technologyId, "E", "技术阶段历史", new Date().toISOString());
+    db.prepare("INSERT INTO gates(id,technology_id,project_id,to_stage,criterion,created_at) VALUES(?,?,?,?,?,?)")
+      .run("project-gate", technologyId, "project", "F", "项目阶段历史", new Date().toISOString());
+    db.prepare("DELETE FROM settings WHERE key='legacy_workspace_research_removed'").run();
+    db.close();
+    db = openStore(file);
+    const portrait = JSON.parse(String(db.prepare("SELECT portrait_json FROM industry_portraits WHERE id='portrait'").get()?.portrait_json));
+    assert.equal(portrait.paths, undefined);
+    assert.equal(portrait.coverage, undefined);
+    assert.equal(portrait.actors[0].company, "A");
+    for (const table of ["theses", "projects", "project_proposals", "milestones"])
+      assert.equal(Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n), 0);
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM gates").get()?.n), 1);
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM evidence WHERE id=?").get(evidenceId)?.n), 1);
+    db.close();
+  } finally {
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(file + suffix, { force: true });
+    rmdirSync(directory);
+  }
 });
 
 test("sourced AI leader and introduction are applied directly while unsourced stage is ignored", () => {
@@ -204,55 +258,51 @@ test("sourced AI leader and introduction are applied directly while unsourced st
   db.close();
 });
 
-test("commercial scores require a separate citation for each known dimension", () => {
-  const url="https://example.com/demand";
-  const result=sourcedCommercialScores({scores:{demand:78,solution:60,leader:50,economics:0},scoreEvidence:{demand:[url],solution:[],leader:["https://other.example"],economics:[]}},new Set([url]));
-  assert.deepEqual(result.scores,{demand:78,solution:null,leader:null,ecosystem:null,economics:null});
-  assert.deepEqual(result.cited,[url]);
-});
-
-test("new commercial scoring uses scoped auto-accepted evidence but excludes unreviewed reversals", () => {
-  const db = openStore(":memory:");
-  const domainId = createDomain(db, "AI");
-  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
-  const excerpt = "客户对先进封装材料完成了具体工程验证，并公开了相关的测试结果。";
-  const target = addEvidence(db, { technologyId, title: "原文", url: "https://example.com/target", contentExcerpt: excerpt, scopeRoute: "Glass Core", scopeApplication: "AI先进封装", scopeBottleneck: "封装翘曲" });
-  const other = addEvidence(db, { technologyId, title: "另一个应用", url: "https://example.com/other", contentExcerpt: excerpt, scopeRoute: "TGV", scopeApplication: "光通信", scopeBottleneck: "信号损耗" });
-  addEvidence(db, { technologyId, title: "客户认证未通过", url: "https://example.com/unreviewed", contentExcerpt: excerpt, scopeRoute: "Glass Core", scopeApplication: "AI先进封装", scopeBottleneck: "封装翘曲" });
-  const rows = commercialEvidenceRows(db, technologyId, "Glass Core", "AI先进封装", "封装翘曲");
-  assert.deepEqual(rows.map((row) => row.url), ["https://example.com/target"]);
-  assert.equal(validatedCommercialGrade({ level: "L2", fact: "完成工程验证", reason: "支撑当前应用", quote: "完成了具体工程验证", sourceUrls: ["https://example.com/target"] }, rows, "solution").level, "L2");
-  assert.equal(validatedCommercialGrade({ level: "L2", fact: "完成工程验证", reason: "支撑当前应用", quote: "完成了具体工程验证", sourceUrls: ["https://example.com/other"] }, rows, "solution").level, "U");
-  setEvidenceScope(db, target, { route: "TGV", application: "光通信", bottleneck: "信号损耗", factGroup: "同一发布会" });
-  assert.equal((db.prepare("SELECT review_state FROM evidence WHERE id=?").get(target) as { review_state: string }).review_state, "auto_accepted");
-  assert.equal(commercialEvidenceRows(db, technologyId, "Glass Core", "AI先进封装", "封装翘曲").length, 0);
+test("L1 core companies require scoped demand or architecture influence and retain search leads", () => {
+  const db=openStore(":memory:");
+  const domainId=createDomain(db,"AI");
+  const technologyId=createTechnology(db,{domainId,name:"玻璃基板/TGV"});
+  saveTechnology(db,{id:technologyId,leaders:["设备企业","架构企业"]});
+  const url="https://example.com/architecture";
+  addEvidence(db,{technologyId,title:"架构路线图",url,contentExcerpt:"架构企业确定封装架构规格"});
+  assert.equal(applyCandidateL1Assessment(db,technologyId,[
+    {name:"设备企业",influence:"manufacturing",scope:"AI封装",basis:"建设产线",sourceUrls:[url]},
+    {name:"架构企业",influence:"architecture",scope:"AI封装玻璃基板",basis:"确定封装架构规格",sourceUrls:[url]},
+    {name:"无来源企业",influence:"demand",scope:"AI封装",basis:"决定需求",sourceUrls:["https://invalid.example"]},
+  ]),1);
+  const first=snapshot(db).technologies[0];
+  assert.deepEqual(JSON.parse(first.leaders_json),["设备企业","架构企业"]);
+  assert.deepEqual(JSON.parse(first.manual_core_leaders_json),["设备企业","架构企业"]);
+  assert.deepEqual(displayCoreLeaders(first).map((leader) => leader.name),["设备企业","架构企业"]);
+  assert.deepEqual(JSON.parse(first.core_leaders_json).map((leader:{name:string})=>leader.name),["架构企业"]);
+  assert.equal(applyCandidateL1Assessment(db,technologyId,[]),0);
+  assert.deepEqual(JSON.parse(snapshot(db).technologies[0].core_leaders_json).map((leader:{name:string})=>leader.name),["架构企业"]);
+  saveTechnology(db,{id:technologyId,leaders:["设备企业"]});
+  assert.deepEqual(displayCoreLeaders(snapshot(db).technologies[0]).map((leader) => leader.name),["设备企业"]);
+  applyCandidateOutlook(db,technologyId,{market:{scope:"目标市场",period:"2030",estimate:"100亿元",sourceUrls:[url]},nextGate:{criterion:"客户认证",sourceUrls:[url]}});
+  assert.equal(JSON.parse(snapshot(db).technologies[0].market_estimate_json).estimate,"100亿元");
   db.close();
 });
 
-test("new commercial score versions preserve old scores and require independent facts for L4", () => {
-  const db = openStore(":memory:");
-  const domainId = createDomain(db, "AI");
-  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
-  const oldId = saveThesis(db, { technologyId, scores: { demand: 41, solution: 41, leader: 41, ecosystem: 21, economics: null } });
-  const nextId = saveThesis(db, { technologyId, levels: { demand: "L2", bottleneck: "L1" }, scopeRoute: "Glass Core", scopeApplication: "AI先进封装", scopeBottleneck: "封装翘曲" });
-  const old = db.prepare("SELECT score,score_model_version,scored_weight_coverage FROM theses WHERE id=?").get(oldId) as Record<string, number>;
-  const next = db.prepare("SELECT score,floor_score,verified_coverage,score_model_version FROM theses WHERE id=?").get(nextId) as Record<string, number>;
-  assert.equal(old.score_model_version, 1);
-  assert.equal(old.scored_weight_coverage, 75);
-  assert.deepEqual({ ...next }, { score: 41, floor_score: 14.5, verified_coverage: 35, score_model_version: 2 });
-  const quote = "第二客户完成了正式采购并交付了100件样品";
-  const rows = [
-    { url: "https://a.example/1", content_excerpt: quote, publisher: "A", fact_group: "A公告", stance: "supports" },
-    { url: "https://b.example/2", content_excerpt: quote, publisher: "B", fact_group: "A公告", stance: "supports" },
-  ];
-  const proposal = { level: "L4", fact: "重复采购", reason: "多源支持", quote, sourceUrls: rows.map((row) => row.url) };
-  assert.equal(validatedCommercialGrade(proposal, rows, "demand").level, "U");
-  rows[1].fact_group = "B独立客户";
-  assert.equal(validatedCommercialGrade(proposal, rows, "demand").level, "U");
-  rows[1].content_excerpt = "第二客户再次采购并交付了200件产品";
-  const independentProposal = { ...proposal, sourceQuotes: [{ url: rows[0].url, quote }, { url: rows[1].url, quote: rows[1].content_excerpt }] };
-  assert.equal(validatedCommercialGrade(independentProposal, rows, "demand").level, "L4");
-  db.close();
+test("historical user-edited core-company names are restored from the latest audit entry", () => {
+  const directory = mkdtempSync(join(tmpdir(), "radar-core-leaders-"));
+  const file = join(directory, "radar.db");
+  try {
+    let db = openStore(file);
+    const domainId = createDomain(db, "AI");
+    const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+    saveTechnology(db, { id: technologyId, leaders: ["Intel", "Menlo Micro", "TSMC", "NVIDIA"] });
+    db.prepare("UPDATE technologies SET manual_core_leaders_json=NULL WHERE id=?").run(technologyId);
+    db.prepare("DELETE FROM settings WHERE key='manual_core_leaders_migrated'").run();
+    db.close();
+    db = openStore(file);
+    assert.deepEqual(displayCoreLeaders(snapshot(db).technologies[0]).map((leader) => leader.name),
+      ["Intel", "Menlo Micro", "TSMC", "NVIDIA"]);
+    db.close();
+  } finally {
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(file + suffix, { force: true });
+    rmdirSync(directory);
+  }
 });
 
 test("domain companies are manually maintained and technologies can move before domain deletion", () => {

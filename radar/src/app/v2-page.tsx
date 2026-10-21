@@ -18,6 +18,11 @@ import {
 } from "lucide-react";
 import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryWorkspace } from "./industry-workspace";
+import { StockResearchPage } from "./stock-research-page";
+import { InformationLibrary, InformationSources } from "./information-center";
+import { forecastEstimateUsable } from "@/lib/v2/forecast";
+import { displayCoreLeaders } from "@/lib/v2/candidate-summary";
+import { chipTone } from "@/lib/v2/tag-tone";
 import "./app-saas.css";
 import "./v2.css";
 
@@ -25,18 +30,22 @@ type Row = Record<string, any>;
 type Data = {
   domains: Row[];
   tags: Row[];
+  forecastInstitutionRules: Row[];
   technologies: Row[];
   discoveries: Row[];
   discoveryProfiles: Row[];
-  theses: Row[];
   industryPortraits: Row[];
-  projects: Row[];
-  projectProposals: Row[];
   evidence: Row[];
+  legacyInformation: Row[];
+  legacyDecisionAlerts: Row[];
+  eventStockNames: Row[];
+  legacySourceConfigs: Row[];
+  manualInformationUrls: Row[];
   gates: Row[];
-  milestones: Row[];
   events: Row[];
   routes: Row[];
+  rsshubArticles: Row[];
+  rsshubArticleCounts: Row[];
   profiles: Row[];
   activeProfileId: string | null;
   jobs: Row[];
@@ -48,18 +57,22 @@ type Data = {
 const empty: Data = {
   domains: [],
   tags: [],
+  forecastInstitutionRules: [],
   technologies: [],
   discoveries: [],
   discoveryProfiles: [],
-  theses: [],
   industryPortraits: [],
-  projects: [],
-  projectProposals: [],
   evidence: [],
+  legacyInformation: [],
+  legacyDecisionAlerts: [],
+  eventStockNames: [],
+  legacySourceConfigs: [],
+  manualInformationUrls: [],
   gates: [],
-  milestones: [],
   events: [],
   routes: [],
+  rsshubArticles: [],
+  rsshubArticleCounts: [],
   profiles: [],
   activeProfileId: null,
   jobs: [],
@@ -78,12 +91,12 @@ const sections = [
   {
     label: "产业研究",
     icon: Sparkles,
-    children: ["产业研究工作台"],
+    children: ["产业链研究", "股票研究"],
   },
   {
     label: "信息中心",
     icon: Database,
-    children: ["证据库", "事件监控", "信息源配置"],
+    children: ["信息库", "信息源配置"],
   },
   { label: "系统配置", icon: Settings, children: ["AI 服务配置", "任务日志"] },
 ] as const;
@@ -96,13 +109,16 @@ const aiRunNames: Record<string, string> = {
   "deepseek-fetch": "网页原文获取",
   "technology-thesis": "技术论点分析",
   "technology-profile": "产业方向资料研判",
-  "commercial-score": "商业逻辑闭环评分",
-  "company-project": "公司项目核查",
+  "technology-l1-screen": "核心企业 L1 筛选",
+  "technology-forecast-selection": "预测机构选择",
+  "technology-forecast-institution": "预测机构分析",
   "discovery-profile": "发现资料补全",
   "industry-demand": "产业需求与瓶颈分析",
   "industry-routes": "竞争技术路径分析",
-  "industry-path": "商业落地途径分析",
   "industry-company": "公司产业链位置核查",
+  "stock-winner-discovery": "A 股相关公司发现",
+  "stock-winner-company": "A 股赢家画像分析",
+  "stock-valuation": "A 股估值证据核查",
 };
 const aiRunStatus: Record<string, string> = {
   running: "执行中",
@@ -110,11 +126,6 @@ const aiRunStatus: Record<string, string> = {
   error: "失败",
 };
 const text = (value: unknown) => String(value ?? "");
-const chipTone = (value: string) => {
-  let hash = 0;
-  for (const character of value) hash = (hash * 31 + character.codePointAt(0)!) >>> 0;
-  return hash % 5;
-};
 const parse = (value: unknown, fallback: any) => {
   try {
     return JSON.parse(String(value));
@@ -233,7 +244,7 @@ export default function V2Page() {
   const [collapsed, setCollapsed] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [editingTechnologyId, setEditingTechnologyId] = useState("");
-  const [tagTab, setTagTab] = useState<"media" | "company">("media");
+  const [tagTab, setTagTab] = useState<"media" | "company" | "forecast">("media");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -246,18 +257,6 @@ export default function V2Page() {
     page: number;
     pageSize: number;
   }>({ items: [], total: 0, page: 1, pageSize: 10 });
-  const [evidencePage, setEvidencePage] = useState(1);
-  const [evidenceRevision, setEvidenceRevision] = useState(0);
-  const [evidenceList, setEvidenceList] = useState<{
-    items: Row[];
-    total: number;
-    pendingTotal: number;
-    page: number;
-    pageSize: number;
-  }>({ items: [], total: 0, pendingTotal: 0, page: 1, pageSize: 20 });
-  const [routePreview, setRoutePreview] = useState("");
-  const [routeItems, setRouteItems] = useState<Row[]>([]);
-  const [routeDraft, setRouteDraft] = useState<Row>({});
   const [profileDraft, setProfileDraft] = useState<Row>({});
   const selected =
     data.technologies.find((item) => item.id === selectedId) ||
@@ -266,7 +265,7 @@ export default function V2Page() {
     profileId === "__new__"
       ? undefined
       : data.profiles.find((item) => item.id === profileId) || data.profiles[0];
-  const unread = data.events.filter((item) => !item.read_at).length;
+  const unread = [...data.events, ...data.legacyDecisionAlerts].filter((item) => !item.read_at).length;
   const watched = data.technologies.filter(
     (item) => item.watch_state === "watched",
   );
@@ -281,7 +280,9 @@ export default function V2Page() {
   }));
   useEffect(() => {
     const saved = window.sessionStorage.getItem("radar-v2-current-view");
-    if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) setView(saved);
+    if (saved === "产业研究工作台") setView("产业链研究");
+    else if (saved === "证据库" || saved === "事件监控") setView("信息库");
+    else if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) setView(saved);
     setViewRestored(true);
   }, []);
   useEffect(() => {
@@ -305,18 +306,6 @@ export default function V2Page() {
     const timer = window.setInterval(() => void load(), 3000);
     return () => window.clearInterval(timer);
   }, [pendingJobs.length, load]);
-  useEffect(() => {
-    if (view !== "证据库") return;
-    const params = new URLSearchParams({
-      view: "evidence",
-      page: String(evidencePage),
-    });
-    if (selected?.id) params.set("technologyId", selected.id);
-    fetch(`/api/v2?${params}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then(setEvidenceList)
-      .catch((cause) => setError(errorText(cause)));
-  }, [view, evidencePage, selected?.id, data.evidence.length, evidenceRevision]);
   useEffect(() => {
     if (view !== "任务日志") return;
     fetch(`/api/v2?view=logs&kind=${logTab}&page=${logPage}`, {
@@ -345,8 +334,6 @@ export default function V2Page() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "操作失败");
       setData(body.snapshot);
-      if (action === "review" || action.startsWith("evidence."))
-        setEvidenceRevision((value) => value + 1);
       setNotice(success);
       return body.result ?? true;
     } catch (cause) {
@@ -375,7 +362,7 @@ export default function V2Page() {
     void run("review", { entity, id, decision, note }, "复核决定已记录");
   }
   return (
-    <div className="shell saas-shell v2-shell" data-collapsed={collapsed} data-industry={view === "产业研究工作台"}>
+    <div className="shell saas-shell v2-shell" data-collapsed={collapsed} data-industry={view === "产业链研究"}>
       <aside className="sidebar">
         <button className="brand" onClick={() => setView("总览")}>
           <span className="brand-mark">
@@ -450,7 +437,7 @@ export default function V2Page() {
       </aside>
       <main className="app-main">
         <div className="content">
-          {view !== "产业研究工作台" && <div className="title-row">
+          {view !== "产业链研究" && <div className="title-row">
             <div className="app-title-line">
               <h1>{view === "总览" ? "从技术信号，看见产业拐点。" : view}</h1>
               {["话题广场", "信息源配置"].includes(view) && (
@@ -479,15 +466,15 @@ export default function V2Page() {
                   <strong>{data.technologies.length}</strong>
                   <span>技术候选</span>
                 </button>
-                <button onClick={() => setView("产业研究工作台")}>
+                <button onClick={() => setView("产业链研究")}>
                   <strong>{watched.length}</strong>
                   <span>正在观察</span>
                 </button>
-                <button onClick={() => setView("证据库")}>
-                  <strong>{data.evidence.length}</strong>
-                  <span>证据候选</span>
+                <button onClick={() => setView("信息库")}>
+                  <strong>{data.evidence.length + data.legacyInformation.length}</strong>
+                  <span>信息资料</span>
                 </button>
-                <button onClick={() => setView("事件监控")}>
+                <button onClick={() => setView("信息库")}>
                   <strong>{unread}</strong>
                   <span>未读事件</span>
                 </button>
@@ -624,6 +611,7 @@ export default function V2Page() {
                   <div className="v2-table-header v2-technology-grid" aria-hidden="true">
                     <span>产业方向名称</span>
                     <span>发展阶段</span>
+                    <span>市场预估</span>
                     <span>观察状态</span>
                     <span>方向介绍</span>
                     <span>操作</span>
@@ -632,6 +620,13 @@ export default function V2Page() {
                     const preview = data.discoveryProfiles.find((profile) => profile.technology_id === item.id);
                     const confirmedLeaders = parse(item.leaders_json, []) as string[];
                     const previewLeaders = parse(preview?.leaders_json, []) as string[];
+                    const manualCoreNames = parse(item.manual_core_leaders_json, null) as string[] | null;
+                    const coreLeaders = displayCoreLeaders(item);
+                    const market = parse(item.market_estimate_json, {}) as {scope?:string;period?:string;estimate?:string;caveat?:string;sourceUrls?:string[]};
+                    const outlook = parse(item.candidate_outlook_json, {}) as {catalysts?:{title:string;sourceUrls:string[]}[];nextGate?:{criterion:string;sourceUrls:string[]}};
+                    const forecasts = parse(item.forecast_institution_results_json, []) as {institution:string;status:string;summary:string;estimate:string;scope:string;period:string;caveat:string;sourceUrls:string[]}[];
+                    const leadingForecast = forecasts.find((forecast) => forecast.status === "found" && forecastEstimateUsable(forecast));
+                    const forecastConflict = forecasts.some((forecast) => forecast.estimate && !forecastEstimateUsable(forecast));
                     const introduction = item.definition || preview?.definition || "";
                     return (
                     <div key={item.id} className="v2-data-entry">
@@ -639,9 +634,7 @@ export default function V2Page() {
                       <div>
                         <div className="v2-technology-name">
                           <strong>{item.name}</strong>
-                          {confirmedLeaders.length > 0 ? (
-                            <span>牵头企业：{confirmedLeaders.join("、")}</span>
-                          ) : previewLeaders.length > 0 ? <span>牵头企业：{previewLeaders.join("、")}</span> : null}
+                          <span>{coreLeaders.length ? `核心企业：${coreLeaders.map((leader) => leader.name).join("、")}` : "核心企业待补充"}</span>
                         </div>
                         <small>
                           {
@@ -652,6 +645,7 @@ export default function V2Page() {
                         </small>
                       </div>
                       <span>{item.stage || "待判断"}</span>
+                      <span className="v2-market-estimate">{leadingForecast ? <>{leadingForecast.estimate}<small>{leadingForecast.institution} · {leadingForecast.scope} · {leadingForecast.period}</small></> : forecasts.length ? forecastConflict ? "机构预测口径有分歧" : "暂无机构预测数字" : market.estimate ? <>{market.estimate}<small>{market.scope} · {market.period}</small></> : "待核验"}</span>
                       <span>{item.watch_state === "watched" ? "观察中" : "候选"}</span>
                       <span className="v2-technology-intro">{introduction}</span>
                       <div className="v2-row-actions v2-technology-actions">
@@ -707,6 +701,16 @@ export default function V2Page() {
                         </button>
                       </div>
                     </div>
+                    {(coreLeaders.length > 0 || forecasts.length > 0 || market.estimate || outlook.nextGate?.criterion || outlook.catalysts?.length) && (
+                      <details className="v2-candidate-detail">
+                        <summary>查看核心企业依据、预测机构结果与下一验证节点</summary>
+                        {coreLeaders.map((leader) => <p key={leader.name}><strong>{leader.name}</strong> · {leader.scope}：{leader.basis}{leader.origin === "manual" ? "（人工指定，待资料核验）" : leader.adoptionConfirmed ? "（已确认采用）" : "（直接采用待核验）"} {leader.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
+                        {forecasts.map((forecast) => <p key={forecast.institution}><strong>{forecast.institution}：</strong>{forecast.status === "found" ? forecast.summary || "本轮有相关资料，暂无明确市场预测" : forecast.status === "error" ? "本轮检索或分析失败，可再次运行 AI 分析" : "本轮未找到该机构对这一方向的可引用分析"}{forecast.estimate ? `；${forecast.scope} · ${forecast.period} · ${forecast.estimate}` : ""}{forecast.caveat ? `；${forecast.caveat}` : ""} {forecast.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
+                        {!forecasts.length && market.estimate && <p><strong>历史市场口径：</strong>{market.scope} · {market.period} · {market.estimate}{market.caveat ? `；${market.caveat}` : ""} {market.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>}
+                        {outlook.catalysts?.map((catalyst) => <p key={catalyst.title}><strong>关键催化：</strong>{catalyst.title} {catalyst.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
+                        {outlook.nextGate?.criterion && <p><strong>下一验证门禁：</strong>{outlook.nextGate.criterion} {outlook.nextGate.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>}
+                      </details>
+                    )}
                     {editingTechnologyId === item.id && (
                       <form
                         className="v2-form"
@@ -725,7 +729,7 @@ export default function V2Page() {
                         <Field label="产业方向名称" name="name" defaultValue={item.name} required />
                         <Textarea label="常用别名（每行一个，用于去重和删除后屏蔽）" name="aliases" defaultValue={parse(item.aliases_json, []).join("\n")} />
                         <Textarea label="方向介绍" name="definition" defaultValue={introduction} />
-                        <Textarea label="牵头企业名单（每行一家；历史名单请核对）" name="leaders" defaultValue={(confirmedLeaders.length ? confirmedLeaders : previewLeaders).join("\n")} />
+                        <Textarea label="核心企业名单（每行一家；人工修改立即生效，AI 补充角色依据）" name="leaders" defaultValue={(manualCoreNames ?? (confirmedLeaders.length ? confirmedLeaders : previewLeaders)).join("\n")} />
                         <div className="v2-form-actions">
                           <button className="primary" disabled={Boolean(busy)} type="submit">保存</button>
                           <button className="primary" type="button" onClick={() => setEditingTechnologyId("")}>取消</button>
@@ -773,13 +777,33 @@ export default function V2Page() {
           {view === "标签管理" && (
             <Panel
               title="标签管理"
-              description="按一级领域管理媒体检索线索与核心企业名单。标签只作为发现产业方向的关键词，不代表已核实的事实或企业参与。"
+              description="管理媒体检索线索、核心企业名单，以及产业方向对应的预测机构。标签是研究线索，不代表已核实的事实。"
             >
               <div className="v2-tabs" role="tablist" aria-label="标签类型">
                 <button type="button" role="tab" aria-selected={tagTab === "media"} className={tagTab === "media" ? "active" : ""} onClick={() => setTagTab("media")}>媒体标签</button>
                 <button type="button" role="tab" aria-selected={tagTab === "company"} className={tagTab === "company" ? "active" : ""} onClick={() => setTagTab("company")}>核心企业标签</button>
+                <button type="button" role="tab" aria-selected={tagTab === "forecast"} className={tagTab === "forecast" ? "active" : ""} onClick={() => setTagTab("forecast")}>预测机构标签</button>
               </div>
-              <p className="v2-muted">可用顿号、逗号或换行一次添加多个标签，例如：OFC、WAIC。</p>
+              <p className="v2-muted">{tagTab === "forecast" ? "按产业方向关键词选择机构；候选池 AI 分析会从对应配置中选 3 家，分别生成结果。可用顿号或逗号输入多个关键词与机构。" : "可用顿号、逗号或换行一次添加多个标签，例如：OFC、WAIC。"}</p>
+              {tagTab === "forecast" ? <div className="v2-forecast-rules">
+                {data.forecastInstitutionRules.map((rule) => (
+                  <form className="v2-forecast-rule-row" key={`${rule.id}-${rule.updated_at}`} onSubmit={submit("forecast-rule.save", (values) => ({ ...values, id: rule.id }))}>
+                    <label>适用产业方向<input name="topics" defaultValue={parse(rule.topics_json, []).join("、")} required /><span className="v2-chip-list">{(parse(rule.topics_json, []) as string[]).map((topic) => <span className={`v2-color-chip tone-${chipTone(topic)}`} key={topic}>{topic}</span>)}</span></label>
+                    <label>预测机构<input name="institutions" defaultValue={parse(rule.institutions_json, []).join("、")} required /><span className="v2-chip-list">{(parse(rule.institutions_json, []) as string[]).map((institution) => <span className={`v2-color-chip tone-${chipTone(institution)}`} key={institution}>{institution}</span>)}</span></label>
+                    <div className="v2-forecast-rule-actions">
+                      <button type="submit" disabled={Boolean(busy)}>保存</button>
+                      <button type="button" disabled={Boolean(busy)} onClick={() => {
+                        if (window.confirm("删除这组预测机构标签？")) void run("forecast-rule.delete", { id: rule.id }, "预测机构标签已删除");
+                      }}>删除</button>
+                    </div>
+                  </form>
+                ))}
+                <form className="v2-forecast-rule-row" onSubmit={submit("forecast-rule.save")}>
+                  <label>新增适用方向<input name="topics" placeholder="例如：机器人、灵巧手" required /></label>
+                  <label>预测机构<input name="institutions" placeholder="例如：Yole Group、TrendForce" required /></label>
+                  <div className="v2-forecast-rule-actions"><button type="submit" disabled={Boolean(busy)}>添加配置</button></div>
+                </form>
+              </div> :
               <div className="v2-list">
                 {data.domains.map((domain) => (
                   <div className="v2-tag-row" key={domain.id}>
@@ -821,18 +845,14 @@ export default function V2Page() {
                   </div>
                 ))}
                 {!data.domains.length && <p className="empty">请先在产业候选池添加一级领域</p>}
-              </div>
+              </div>}
             </Panel>
           )}
-          {view === "产业研究工作台" && (
+          {view === "产业链研究" && (
             <IndustryWorkspace
               technologies={data.technologies}
               domains={data.domains}
               portraits={data.industryPortraits}
-              theses={data.theses}
-              projects={data.projects}
-              gates={data.gates}
-              milestones={data.milestones}
               evidence={data.evidence}
               jobs={data.jobs}
               selectedId={selected?.id || ""}
@@ -842,299 +862,10 @@ export default function V2Page() {
               onAnalyze={(id) => void run("industry.portrait", { id }, "产业画像任务已排队")}
             />
           )}
-          {view === "证据库" && (
-            <Panel
-              title="证据库"
-              description="正向及中性资料自动入库；反向线索提醒用户，并在核对原文后决定是否采纳。"
-              actions={
-                <div className="v2-evidence-actions">
-                  <select
-                    aria-label="筛选技术"
-                    value={selected?.id || ""}
-                    onChange={(event) => {
-                      setSelectedId(event.target.value);
-                      setEvidencePage(1);
-                    }}
-                  >
-                    {data.technologies.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="primary"
-                    disabled={Boolean(busy) || evidenceList.pendingTotal === 0}
-                    onClick={async () => {
-                      if (!window.confirm(`将全库 ${evidenceList.pendingTotal} 条待核验的反向证据标记为核验通过？请先核对原文。已拒绝的证据不会更改。`)) return;
-                      const count = await run("evidence.verifyAll", {}, "批量核验已完成");
-                      if (typeof count === "number") setNotice(`已核验通过 ${count} 条证据`);
-                    }}
-                  >
-                    一键核验通过所有反向证据（{evidenceList.pendingTotal}）
-                  </button>
-                </div>
-              }
-            >
-              <div className="v2-list">
-                {evidenceList.items.map((item) => (
-                  <div className="v2-list-row" key={item.id}>
-                    <div>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <strong>{item.title} ↗</strong>
-                      </a>
-                      <small>
-                        {item.publisher || item.source_kind} · 披露{" "}
-                        {item.disclosed_at || "未知"} · 收集{" "}
-                        {displayDate(item.collected_at)}
-                      </small>
-                    </div>
-                    <span>
-                      {item.claim ||
-                        item.content_excerpt?.slice(0, 170) ||
-                        "无正文摘录"}
-                      <small>
-                        {item.stance === "contradicts" ? "反向证据" : item.stance === "supports" ? "正向证据" : "中性资料"} · {item.review_state === "auto_accepted" || item.review_state === "ai_accepted" ? "自动入库（未经人工核验）" : item.review_state === "unreviewed" ? "待人工核验" : item.review_state === "verified" ? "已人工核验" : "不采用"} · 范围：{[item.scope_route, item.scope_application, item.scope_bottleneck].filter(Boolean).join(" / ") || "未标注"}
-                      </small>
-                    </span>
-                    <div>
-                      <form onSubmit={submit("evidence.scope", (values) => ({ id: item.id, ...values }))} className="v2-evidence-scope">
-                        <input aria-label={`设置${item.title}的技术路线`} name="route" defaultValue={item.scope_route || ""} placeholder="技术路线" />
-                        <input aria-label={`设置${item.title}的下游应用`} name="application" defaultValue={item.scope_application || ""} placeholder="下游应用" />
-                        <input aria-label={`设置${item.title}的对应瓶颈`} name="bottleneck" defaultValue={item.scope_bottleneck || ""} placeholder="具体瓶颈" />
-                        <input aria-label={`设置${item.title}的原始事实组`} name="factGroup" defaultValue={item.fact_group || ""} placeholder="原始事实组" />
-                        <button disabled={Boolean(busy)}>保存范围</button>
-                      </form>
-                      {item.stance === "contradicts" && item.review_state === "unreviewed" && (
-                        <>
-                          <button
-                            onClick={() =>
-                              reviewItem("evidence", item.id, "verified")
-                            }
-                          >
-                            核验通过
-                          </button>
-                          <button
-                            onClick={() =>
-                              reviewItem("evidence", item.id, "rejected")
-                            }
-                          >
-                            不采用
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
-                {!evidenceList.items.length && (
-                  <p className="empty">暂无证据</p>
-                )}
-              </div>
-              <div className="topic-pages">
-                <button
-                  disabled={evidencePage <= 1}
-                  onClick={() => setEvidencePage(1)}
-                >
-                  首页
-                </button>
-                <button
-                  disabled={evidencePage <= 1}
-                  onClick={() => setEvidencePage(evidencePage - 1)}
-                >
-                  上一页
-                </button>
-                <span>
-                  {evidencePage} /{" "}
-                  {Math.max(1, Math.ceil(evidenceList.total / 20))} ·{" "}
-                  {evidenceList.total} 条
-                </span>
-                <button
-                  disabled={evidencePage >= Math.ceil(evidenceList.total / 20)}
-                  onClick={() => setEvidencePage(evidencePage + 1)}
-                >
-                  下一页
-                </button>
-              </div>
-            </Panel>
-          )}
-          {view === "事件监控" && (
-            <Panel
-              title="催化剂与再评估事件"
-              description="新事件先关联论点和里程碑，再由用户阅读、核验与决定是否调整阶段。"
-              actions={<span>{unread} 条未读</span>}
-            >
-              <div className="v2-list">
-                {data.events.map((item) => (
-                  <div className="v2-list-row" key={item.id}>
-                    <div>
-                      <strong>{item.title}</strong>
-                      <small>
-                        {item.kind} · {displayDate(item.created_at)}
-                      </small>
-                    </div>
-                    <span>
-                      {item.impact}
-                      <small>{item.suggested_action}</small>
-                    </span>
-                    <button
-                      onClick={() =>
-                        void run(
-                          "event.read",
-                          { id: item.id, read: !item.read_at },
-                          item.read_at ? "已设为未读" : "已标记已读",
-                        )
-                      }
-                    >
-                      {item.read_at ? "设为未读" : "标记已读"}
-                    </button>
-                  </div>
-                ))}
-                {!data.events.length && (
-                  <p className="empty">
-                    暂无事件；新的证据需要与里程碑或风险论点关联后才形成监控提示。
-                  </p>
-                )}
-              </div>
-            </Panel>
-          )}
-          {view === "信息源配置" && (
-                <Panel
-                  title="本机 RSSHub 路由"
-                  description="仅配置本机 RSSHub。手动一键拉取已启用路由，正向资料自动入库；反向线索提醒核验。"
-                  actions={
-                    <button
-                      className="app-action-button"
-                      disabled={Boolean(busy)}
-                      onClick={async () => {
-                        const result = await run(
-                          "route.pull",
-                          {},
-                          "RSSHub 拉取完成",
-                        );
-                        if (result)
-                          setNotice(
-                            `拉取完成：新增 ${result.added} 条，失败 ${result.failed} 条。${result.errors?.join("；") || ""}`,
-                          );
-                      }}
-                    >
-                      <RefreshCw size={15} />
-                      一键拉取本机 RSSHub
-                    </button>
-                  }
-                >
-                  <form
-                    key={routeDraft.id || "new"}
-                    className="v2-form v2-route-form"
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      const values = Object.fromEntries(
-                        new FormData(event.currentTarget).entries(),
-                      );
-                      const result = await run(
-                        "route.save",
-                        { ...values, id: routeDraft.id || undefined },
-                        "路由已保存",
-                      );
-                      if (result !== null) setRouteDraft({});
-                    }}
-                  >
-                    <Select
-                      label="一级领域"
-                      name="domainId"
-                      items={domainOptions}
-                      defaultValue={routeDraft.domain_id || ""}
-                    />
-                    <Field
-                      label="来源名称"
-                      name="name"
-                      defaultValue={routeDraft.name || ""}
-                    />
-                    <Field
-                      label="RSSHub 路径"
-                      name="path"
-                      defaultValue={routeDraft.path || ""}
-                      placeholder="/cls/subject/11626"
-                    />
-                    <div className="v2-row-actions">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const form = document.querySelector(
-                            ".v2-route-form",
-                          ) as HTMLFormElement | null;
-                          const path =
-                            (
-                              form?.elements.namedItem(
-                                "path",
-                              ) as HTMLInputElement
-                            )?.value || routeDraft.path;
-                          const result = await run(
-                            "route.preview",
-                            { path },
-                            "预览已更新",
-                          );
-                          setRoutePreview(result?.url || "");
-                          setRouteItems(result?.items || []);
-                        }}
-                      >
-                        预览路径
-                      </button>
-                      <button className="primary">
-                        {routeDraft.id ? "保存修改" : "添加路由"}
-                      </button>
-                    </div>
-                  </form>
-                  {routePreview && (
-                    <p>
-                      预览：{routePreview} · {routeItems.length} 条上游条目
-                    </p>
-                  )}
-                  <div className="v2-list">
-                    {data.routes.map((route) => (
-                      <div className="v2-list-row" key={route.id}>
-                        <strong>
-                          {route.name}
-                          <small>{route.path}</small>
-                        </strong>
-                        <span>
-                          {
-                            data.domains.find(
-                              (item) => item.id === route.domain_id,
-                            )?.name
-                          }{" "}
-                          · {route.enabled ? "已启用" : "已停用"}
-                          {route.last_error && (
-                            <small className="app-source-error">
-                              {route.last_error}
-                            </small>
-                          )}
-                        </span>
-                        <div>
-                          <button onClick={() => setRouteDraft(route)}>
-                            编辑
-                          </button>
-                          <button
-                            onClick={() => {
-                              if (window.confirm(`删除 ${route.name} 路由？`))
-                                void run(
-                                  "route.delete",
-                                  { id: route.id },
-                                  "路由已删除",
-                                );
-                            }}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Panel>
-          )}
+          {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs}
+            selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
+          {view === "信息库" && <InformationLibrary data={data} busy={Boolean(busy)} onAction={run} />}
+          {view === "信息源配置" && <InformationSources data={data} busy={Boolean(busy)} onAction={run} />}
           {view === "AI 服务配置" && (
             <Panel
               title="AI 服务配置"

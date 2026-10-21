@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { commercialScore, commercialState, scoreCommercialLevels, type CommercialLevels, type CommercialScores, type Stage } from "./domain";
+import { type Stage } from "./domain";
 
 type Row = Record<string, any>;
 const stamp = () => new Date().toISOString();
@@ -25,29 +25,46 @@ export function openStore(file: string) {
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS domains(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS research_tags(id TEXT PRIMARY KEY,domain_id TEXT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,label TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(domain_id,label));
-    CREATE TABLE IF NOT EXISTS technologies(id TEXT PRIMARY KEY,domain_id TEXT NOT NULL REFERENCES domains(id),name TEXT NOT NULL,definition TEXT NOT NULL DEFAULT '',aliases_json TEXT NOT NULL DEFAULT '[]',stage TEXT,commercial_status TEXT NOT NULL DEFAULT 'unverified',watch_state TEXT NOT NULL DEFAULT 'candidate',watch_reason TEXT NOT NULL DEFAULT '',disconfirming_json TEXT NOT NULL DEFAULT '[]',leaders_json TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(domain_id,name));
+    CREATE TABLE IF NOT EXISTS forecast_institution_rules(id TEXT PRIMARY KEY,topics_json TEXT NOT NULL,institutions_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS technologies(id TEXT PRIMARY KEY,domain_id TEXT NOT NULL REFERENCES domains(id),name TEXT NOT NULL,definition TEXT NOT NULL DEFAULT '',aliases_json TEXT NOT NULL DEFAULT '[]',stage TEXT,commercial_status TEXT NOT NULL DEFAULT 'unverified',watch_state TEXT NOT NULL DEFAULT 'candidate',watch_reason TEXT NOT NULL DEFAULT '',disconfirming_json TEXT NOT NULL DEFAULT '[]',leaders_json TEXT NOT NULL DEFAULT '[]',manual_core_leaders_json TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(domain_id,name));
     CREATE TABLE IF NOT EXISTS deleted_technologies(name_key TEXT PRIMARY KEY,name TEXT NOT NULL,deleted_at TEXT NOT NULL,expires_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS technology_discoveries(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,leader_id TEXT REFERENCES leader_watch(id) ON DELETE SET NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',impact_rationale TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(technology_id,leader_id));
     CREATE TABLE IF NOT EXISTS technology_discovery_profiles(technology_id TEXT PRIMARY KEY REFERENCES technologies(id) ON DELETE CASCADE,stage TEXT,stage_reason TEXT NOT NULL DEFAULT '',definition TEXT NOT NULL DEFAULT '',leaders_json TEXT NOT NULL DEFAULT '[]',source_urls_json TEXT NOT NULL DEFAULT '[]',updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS technology_proposals(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,definition TEXT NOT NULL,leaders_json TEXT NOT NULL,evidence_urls_json TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'proposed',decision_note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS theses(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,bottleneck TEXT NOT NULL DEFAULT '',demand_driver TEXT NOT NULL DEFAULT '',solution TEXT NOT NULL DEFAULT '',alternatives TEXT NOT NULL DEFAULT '',commercial_necessity TEXT NOT NULL DEFAULT '',economics TEXT NOT NULL DEFAULT '',scores_json TEXT NOT NULL DEFAULT '{}',score INTEGER,coverage INTEGER NOT NULL DEFAULT 0,review_state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,evidence_urls_json TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,score_model_version INTEGER NOT NULL DEFAULT 1,floor_score REAL,scored_weight_coverage INTEGER NOT NULL DEFAULT 0,verified_coverage INTEGER NOT NULL DEFAULT 0,levels_json TEXT NOT NULL DEFAULT '{}',score_details_json TEXT NOT NULL DEFAULT '{}',commercial_state TEXT NOT NULL DEFAULT 'S0',risk_state TEXT NOT NULL DEFAULT 'normal',missing_gates_json TEXT NOT NULL DEFAULT '[]',scope_route TEXT NOT NULL DEFAULT '',scope_application TEXT NOT NULL DEFAULT '',scope_bottleneck TEXT NOT NULL DEFAULT '',evidence_snapshot_json TEXT NOT NULL DEFAULT '[]',change_reason TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS industry_portraits(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,version INTEGER NOT NULL,portrait_json TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(technology_id,version));
+    CREATE TABLE IF NOT EXISTS stock_profiles(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,company_name TEXT NOT NULL,quadrant TEXT NOT NULL,x REAL NOT NULL,y REAL NOT NULL,summary TEXT NOT NULL DEFAULT '',rationale TEXT NOT NULL DEFAULT '',factors_json TEXT NOT NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,UNIQUE(technology_id,ticker));
+    CREATE TABLE IF NOT EXISTS stock_watch_history(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,watched INTEGER NOT NULL DEFAULT 1,first_watched_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,ticker));
+    CREATE TABLE IF NOT EXISTS stock_quotes(ticker TEXT PRIMARY KEY,payload_json TEXT NOT NULL,fetched_at TEXT NOT NULL,last_error TEXT);
+    CREATE TABLE IF NOT EXISTS stock_valuation_models(profile_id TEXT PRIMARY KEY REFERENCES stock_profiles(id) ON DELETE CASCADE,payload_json TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS stock_valuation_history(id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES stock_profiles(id) ON DELETE CASCADE,payload_json TEXT NOT NULL,market_cap_cny100m REAL,recorded_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS stock_valuation_gaps(profile_id TEXT PRIMARY KEY REFERENCES stock_profiles(id) ON DELETE CASCADE,missing_json TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS stock_profile_revisions(id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES stock_profiles(id) ON DELETE CASCADE,proposed_json TEXT NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,company TEXT NOT NULL,route TEXT NOT NULL DEFAULT '',product TEXT NOT NULL DEFAULT '',application TEXT NOT NULL DEFAULT '',customer TEXT NOT NULL DEFAULT '',role TEXT NOT NULL DEFAULT 'potential',stage TEXT,stage_state TEXT NOT NULL DEFAULT 'unverified',next_gate TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(technology_id,company,route,product,application,customer));
     CREATE TABLE IF NOT EXISTS project_proposals(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,changes_json TEXT NOT NULL,evidence_urls_json TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'proposed',decision_note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,title TEXT NOT NULL,url TEXT NOT NULL,publisher TEXT NOT NULL DEFAULT '',event_at TEXT,disclosed_at TEXT,collected_at TEXT NOT NULL,content_excerpt TEXT NOT NULL DEFAULT '',claim TEXT NOT NULL DEFAULT '',stance TEXT NOT NULL DEFAULT 'neutral',source_kind TEXT NOT NULL DEFAULT 'manual',source_hash TEXT NOT NULL,review_state TEXT NOT NULL DEFAULT 'unreviewed',review_note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,scope_route TEXT NOT NULL DEFAULT '',scope_application TEXT NOT NULL DEFAULT '',scope_bottleneck TEXT NOT NULL DEFAULT '',fact_group TEXT NOT NULL DEFAULT '',UNIQUE(technology_id,url,source_hash));
     CREATE TABLE IF NOT EXISTS gates(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,from_stage TEXT,to_stage TEXT NOT NULL,criterion TEXT NOT NULL,observed TEXT NOT NULL DEFAULT '',evidence_ids_json TEXT NOT NULL DEFAULT '[]',state TEXT NOT NULL DEFAULT 'proposed',decision_note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS milestones(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,title TEXT NOT NULL,target_at TEXT,expected_impact TEXT NOT NULL DEFAULT '',trigger_action TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,evidence_id TEXT REFERENCES evidence(id) ON DELETE SET NULL,milestone_id TEXT REFERENCES milestones(id) ON DELETE SET NULL,kind TEXT NOT NULL,title TEXT NOT NULL,impact TEXT NOT NULL DEFAULT '',suggested_action TEXT NOT NULL DEFAULT '',review_state TEXT NOT NULL DEFAULT 'proposed',read_at TEXT,created_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS rsshub_routes(id TEXT PRIMARY KEY,domain_id TEXT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL DEFAULT 1,last_pull_at TEXT,last_error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS rsshub_routes(id TEXT PRIMARY KEY,domain_id TEXT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,name TEXT NOT NULL,path TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL DEFAULT 1,last_pull_at TEXT,last_error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'media',sync_range TEXT NOT NULL DEFAULT 'all');
+    CREATE TABLE IF NOT EXISTS rsshub_articles(id TEXT PRIMARY KEY,route_id TEXT REFERENCES rsshub_routes(id) ON DELETE SET NULL,technology_id TEXT REFERENCES technologies(id) ON DELETE SET NULL,technology_name TEXT NOT NULL,title TEXT NOT NULL,url TEXT NOT NULL,published_at TEXT,summary TEXT NOT NULL DEFAULT '',content_text TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',last_checked_at TEXT,last_error TEXT,created_at TEXT NOT NULL,UNIQUE(technology_id,url));
     CREATE TABLE IF NOT EXISTS cls_topics(id INTEGER PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',attention INTEGER NOT NULL DEFAULT 0,categories_json TEXT NOT NULL DEFAULT '[]',first_seen_at TEXT NOT NULL,last_seen_at TEXT NOT NULL,last_visible_at TEXT,last_visible_run_id TEXT,source_created_at TEXT,plate_id INTEGER,plate_name TEXT,plate_checked_at TEXT,plate_attempted_at TEXT);
     CREATE TABLE IF NOT EXISTS cls_topic_sync(id TEXT PRIMARY KEY,status TEXT NOT NULL,mode TEXT NOT NULL,found INTEGER NOT NULL DEFAULT 0,added INTEGER NOT NULL DEFAULT 0,error TEXT,started_at TEXT NOT NULL,finished_at TEXT);
     CREATE TABLE IF NOT EXISTS cls_topic_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_profiles(id TEXT PRIMARY KEY,name TEXT NOT NULL,base_url TEXT NOT NULL,model TEXT NOT NULL,task_model TEXT NOT NULL DEFAULT '',api_key_cipher TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_jobs(id TEXT PRIMARY KEY,kind TEXT NOT NULL,subject_id TEXT NOT NULL,status TEXT NOT NULL,progress TEXT NOT NULL DEFAULT '',error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ai_job_steps(job_id TEXT PRIMARY KEY REFERENCES ai_jobs(id) ON DELETE CASCADE,completed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,CHECK(completed>=0 AND total>=completed));
     CREATE TABLE IF NOT EXISTS leader_watch(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,region TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS domain_leaders(domain_id TEXT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,leader_id TEXT NOT NULL REFERENCES leader_watch(id) ON DELETE CASCADE,PRIMARY KEY(domain_id,leader_id));
     CREATE TABLE IF NOT EXISTS research_cache(key TEXT PRIMARY KEY,result_json TEXT NOT NULL,created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS legacy_information(id TEXT PRIMARY KEY,technology_id TEXT REFERENCES technologies(id) ON DELETE SET NULL,technology_name TEXT NOT NULL,domain_name TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,url TEXT NOT NULL,published_at TEXT,source_type TEXT NOT NULL DEFAULT '',publisher TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',relevance REAL,stage_impact TEXT NOT NULL DEFAULT '',is_key INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS legacy_decision_alerts(id TEXT PRIMARY KEY,technology_id TEXT REFERENCES technologies(id) ON DELETE SET NULL,technology_name TEXT NOT NULL,ticker TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL,title TEXT NOT NULL,impact TEXT NOT NULL DEFAULT '',action TEXT NOT NULL DEFAULT '',source_url TEXT,source_date TEXT,read_at TEXT,created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS legacy_source_configs(id TEXT PRIMARY KEY,domain_name TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,channel TEXT NOT NULL DEFAULT '',feed_url TEXT NOT NULL,hub_route TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS legacy_source_documents(id TEXT PRIMARY KEY,technology_name TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,url TEXT NOT NULL,published_at TEXT,summary TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '',content_text TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS manual_information_urls(id TEXT PRIMARY KEY,technology_id TEXT REFERENCES technologies(id) ON DELETE SET NULL,technology_name TEXT NOT NULL,url TEXT NOT NULL,title TEXT NOT NULL DEFAULT '',last_checked_at TEXT,last_error TEXT,content_text TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,UNIQUE(technology_id,url));
+    CREATE TABLE IF NOT EXISTS research_analysis_cache(key TEXT PRIMARY KEY,input_hash TEXT NOT NULL,result_json TEXT NOT NULL,created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS stock_identity_checks(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,name_key TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('confirmed','unconfirmed')),ticker TEXT,source_urls_json TEXT NOT NULL DEFAULT '[]',participant_hash TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(technology_id,name_key));
     CREATE TABLE IF NOT EXISTS ai_runs(id TEXT PRIMARY KEY,job_id TEXT,kind TEXT NOT NULL,model TEXT NOT NULL,request_json TEXT NOT NULL,response_json TEXT NOT NULL,status TEXT NOT NULL,error TEXT,created_at TEXT NOT NULL,completed_at TEXT);
     CREATE TABLE IF NOT EXISTS configuration_errors(id TEXT PRIMARY KEY,area TEXT NOT NULL,subject TEXT NOT NULL,detail TEXT NOT NULL,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit_log(id TEXT PRIMARY KEY,entity_type TEXT NOT NULL,entity_id TEXT NOT NULL,action TEXT NOT NULL,detail_json TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -56,8 +73,67 @@ export function openStore(file: string) {
     CREATE UNIQUE INDEX IF NOT EXISTS event_by_evidence_milestone ON events(evidence_id,milestone_id) WHERE evidence_id IS NOT NULL AND milestone_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS ai_jobs_by_status ON ai_jobs(status,created_at DESC);`);
   const leaderColumns = db.prepare("PRAGMA table_info(leader_watch)").all() as Row[];
+  const routeColumns = db.prepare("PRAGMA table_info(rsshub_routes)").all() as Row[];
+  for (const [column, definition] of Object.entries({ channel: "TEXT NOT NULL DEFAULT 'media'", sync_range: "TEXT NOT NULL DEFAULT 'all'" }))
+    if (!routeColumns.some((item) => item.name === column)) db.exec(`ALTER TABLE rsshub_routes ADD COLUMN ${column} ${definition}`);
   if (leaderColumns.some((column) => column.name === "role"))
     db.exec("ALTER TABLE leader_watch DROP COLUMN role");
+  const technologyColumns = db.prepare("PRAGMA table_info(technologies)").all() as Row[];
+  for (const [column, definition] of Object.entries({
+    core_leaders_json: "TEXT NOT NULL DEFAULT '[]'",
+    manual_core_leaders_json: "TEXT",
+    market_estimate_json: "TEXT NOT NULL DEFAULT '{}'",
+    candidate_outlook_json: "TEXT NOT NULL DEFAULT '{}'",
+    forecast_institution_results_json: "TEXT NOT NULL DEFAULT '[]'",
+  }))
+    if (!technologyColumns.some((item) => item.name === column))
+      db.exec(`ALTER TABLE technologies ADD COLUMN ${column} ${definition}`);
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='manual_core_leaders_migrated'").get()) {
+    db.exec("SAVEPOINT manual_core_leaders_migration");
+    try {
+    const edits = db.prepare("SELECT entity_id,detail_json FROM audit_log WHERE entity_type='technology' AND action='update' ORDER BY created_at DESC,rowid DESC").all() as Row[];
+    const restored = new Set<string>();
+    for (const edit of edits) {
+      if (restored.has(String(edit.entity_id))) continue;
+      try {
+        const detail = JSON.parse(String(edit.detail_json));
+        if (!Array.isArray(detail.leaders)) continue;
+        const names = [...new Set(detail.leaders.map((name: unknown) => clean(name, 120)).filter(Boolean))];
+        db.prepare("UPDATE technologies SET manual_core_leaders_json=? WHERE id=?")
+          .run(JSON.stringify(names), edit.entity_id);
+        restored.add(String(edit.entity_id));
+      } catch { /* ignore malformed historical audit entries */ }
+    }
+      db.prepare("INSERT INTO settings(key,value) VALUES('manual_core_leaders_migrated','1')").run();
+      db.exec("RELEASE SAVEPOINT manual_core_leaders_migration");
+    } catch (error) {
+      db.exec("ROLLBACK TO SAVEPOINT manual_core_leaders_migration");
+      db.exec("RELEASE SAVEPOINT manual_core_leaders_migration");
+      throw error;
+    }
+  }
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='forecast_institution_rules_seeded'").get()) {
+    const defaults: Array<[string[], string[]]> = [
+      [["玻璃基板", "先进封装"], ["Yole Group", "TechInsights", "TrendForce"]],
+      [["HBM", "DRAM", "NAND"], ["TrendForce", "Omdia", "WSTS"]],
+      [["CPO", "800G", "1.6T光模块"], ["LightCounting", "TrendForce", "Dell'Oro Group"]],
+      [["企业软件", "SaaS", "AI Agent"], ["Gartner", "IDC", "Forrester"]],
+      [["AI云服务", "数据中心"], ["Synergy Research Group", "IDC", "Gartner"]],
+      [["AI应用", "移动App"], ["Sensor Tower", "Similarweb", "QuestMobile"]],
+    ];
+    db.exec("SAVEPOINT forecast_institution_seed");
+    try {
+      for (const [topics, institutions] of defaults)
+        db.prepare("INSERT INTO forecast_institution_rules VALUES(?,?,?,?,?)")
+          .run(randomUUID(), JSON.stringify(topics), JSON.stringify(institutions), stamp(), stamp());
+      db.prepare("INSERT INTO settings(key,value) VALUES('forecast_institution_rules_seeded','1')").run();
+      db.exec("RELEASE SAVEPOINT forecast_institution_seed");
+    } catch (error) {
+      db.exec("ROLLBACK TO SAVEPOINT forecast_institution_seed");
+      db.exec("RELEASE SAVEPOINT forecast_institution_seed");
+      throw error;
+    }
+  }
   const thesisColumns = db.prepare("PRAGMA table_info(theses)").all() as Row[];
   if (!thesisColumns.some((column) => column.name === "evidence_urls_json"))
     db.exec("ALTER TABLE theses ADD COLUMN evidence_urls_json TEXT NOT NULL DEFAULT '[]'");
@@ -87,6 +163,38 @@ export function openStore(file: string) {
     WHERE project_id IS NULL AND state='proposed' AND observed='AI 建议，待人工对照原文复核'`).run(stamp());
   db.prepare("UPDATE technology_proposals SET state='superseded',decision_note='技术介绍与牵头企业现按来源直接写入',decided_at=? WHERE state='proposed'")
     .run(stamp());
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='legacy_workspace_research_removed'").get()) {
+    db.exec("SAVEPOINT remove_legacy_workspace_research");
+    try {
+      // Keep shared evidence, technology-stage history, and the source-backed inputs
+      // used by the three remaining panels. Remove only results of retired modules.
+      for (const row of db.prepare("SELECT id,portrait_json FROM industry_portraits").all() as Row[]) {
+        const portrait = JSON.parse(String(row.portrait_json)) as Row;
+        if (!("paths" in portrait || "coverage" in portrait)) continue;
+        delete portrait.paths;
+        delete portrait.coverage;
+        db.prepare("UPDATE industry_portraits SET portrait_json=? WHERE id=?")
+          .run(JSON.stringify(portrait), row.id);
+      }
+      db.exec(`DELETE FROM events WHERE kind='milestone-signal' OR project_id IS NOT NULL OR milestone_id IS NOT NULL;
+        DELETE FROM milestones;
+        DELETE FROM project_proposals;
+        DELETE FROM gates WHERE project_id IS NOT NULL;
+        UPDATE evidence SET project_id=NULL WHERE project_id IS NOT NULL;
+        DELETE FROM projects;
+        DELETE FROM theses;
+        DELETE FROM ai_runs WHERE kind IN ('industry-path','company-project');
+        DELETE FROM ai_jobs WHERE kind='project';
+        DELETE FROM audit_log WHERE entity_type IN ('project','project_proposal','milestone','thesis')
+          OR (entity_type='industry_portrait' AND action='path_research_failed');`);
+      db.prepare("INSERT INTO settings(key,value) VALUES('legacy_workspace_research_removed','1')").run();
+      db.exec("RELEASE SAVEPOINT remove_legacy_workspace_research");
+    } catch (error) {
+      db.exec("ROLLBACK TO SAVEPOINT remove_legacy_workspace_research");
+      db.exec("RELEASE SAVEPOINT remove_legacy_workspace_research");
+      throw error;
+    }
+  }
   db.prepare(
     "UPDATE ai_jobs SET status='interrupted',error='服务已重启，请重新运行',updated_at=? WHERE status IN ('running','queued')",
   ).run(stamp());
@@ -124,20 +232,24 @@ export function snapshot(db = getStore()) {
   return {
     domains: all("SELECT * FROM domains ORDER BY created_at"),
     tags: all("SELECT * FROM research_tags ORDER BY domain_id,label"),
+    forecastInstitutionRules: all("SELECT * FROM forecast_institution_rules ORDER BY created_at"),
     technologies: all("SELECT * FROM technologies ORDER BY updated_at DESC"),
     discoveries: all("SELECT * FROM technology_discoveries ORDER BY updated_at DESC LIMIT 200"),
     discoveryProfiles: all("SELECT * FROM technology_discovery_profiles ORDER BY updated_at DESC"),
-    theses: all("SELECT * FROM theses ORDER BY updated_at DESC,version DESC"),
     industryPortraits: all("SELECT p.* FROM industry_portraits p JOIN (SELECT technology_id,max(version) AS version FROM industry_portraits GROUP BY technology_id) latest ON latest.technology_id=p.technology_id AND latest.version=p.version ORDER BY p.created_at DESC"),
-    projects: all("SELECT * FROM projects ORDER BY updated_at DESC"),
-    projectProposals: all("SELECT * FROM project_proposals ORDER BY created_at DESC LIMIT 100"),
     evidence: all(
-      "SELECT * FROM evidence ORDER BY collected_at DESC LIMIT 500",
+      "SELECT * FROM evidence ORDER BY collected_at DESC",
     ),
+    legacyInformation: all("SELECT * FROM legacy_information ORDER BY published_at DESC,created_at DESC"),
+    legacyDecisionAlerts: all("SELECT * FROM legacy_decision_alerts ORDER BY created_at DESC"),
+    eventStockNames: all("SELECT ticker,company_name FROM stock_profiles GROUP BY ticker"),
+    legacySourceConfigs: all("SELECT * FROM legacy_source_configs ORDER BY created_at DESC"),
+    manualInformationUrls: all("SELECT * FROM manual_information_urls ORDER BY created_at DESC"),
     gates: all("SELECT * FROM gates ORDER BY created_at DESC"),
-    milestones: all("SELECT * FROM milestones ORDER BY updated_at DESC"),
-    events: all("SELECT * FROM events ORDER BY created_at DESC LIMIT 200"),
+    events: all("SELECT ev.*,e.url AS evidence_url FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC"),
     routes: all("SELECT * FROM rsshub_routes ORDER BY created_at DESC"),
+    rsshubArticles: all("SELECT id,route_id,technology_id,technology_name,title,url,published_at,status,last_checked_at,last_error,created_at FROM rsshub_articles ORDER BY created_at DESC LIMIT 500"),
+    rsshubArticleCounts: all("SELECT route_id,count(*) AS total FROM rsshub_articles GROUP BY route_id"),
     profiles: all(
       "SELECT id,name,base_url,model,task_model,api_key_cipher <> '' AS has_key,created_at,updated_at FROM ai_profiles ORDER BY created_at",
     ),
@@ -147,8 +259,8 @@ export function snapshot(db = getStore()) {
           .prepare("SELECT value FROM settings WHERE key='active_profile_id'")
           .get() as Row | undefined
       )?.value || null,
-    jobs: all("SELECT * FROM ai_jobs ORDER BY created_at DESC LIMIT 30"),
-    activeJobs: all("SELECT * FROM ai_jobs WHERE status IN ('queued','running') ORDER BY created_at DESC"),
+    jobs: all("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id ORDER BY j.created_at DESC LIMIT 30"),
+    activeJobs: all("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id WHERE j.status IN ('queued','running') ORDER BY j.created_at DESC"),
     leaders: all("SELECT l.*,dl.domain_id FROM leader_watch l JOIN domain_leaders dl ON dl.leader_id=l.id ORDER BY dl.domain_id,l.region,l.name"),
     aiRuns: all(
       "SELECT id,job_id,kind,model,status,error,created_at,completed_at FROM ai_runs ORDER BY created_at DESC LIMIT 100",
@@ -202,6 +314,53 @@ export function addMediaTags(db: DatabaseSync, domainId: unknown, value: unknown
     throw error;
   }
   return missing.length;
+}
+
+export function saveForecastInstitutionRule(db: DatabaseSync, input: Row) {
+  const topics = splitTags(input.topics, "适用产业方向", 80);
+  const institutions = splitTags(input.institutions, "预测机构", 120);
+  if (topics.length > 12 || institutions.length > 12) throw new Error("每组最多配置 12 个方向关键词和 12 家机构");
+  const id = clean(input.id, 100) || randomUUID();
+  const existing = db.prepare("SELECT created_at FROM forecast_institution_rules WHERE id=?").get(id) as Row | undefined;
+  db.prepare(`INSERT INTO forecast_institution_rules(id,topics_json,institutions_json,created_at,updated_at) VALUES(?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET topics_json=excluded.topics_json,institutions_json=excluded.institutions_json,updated_at=excluded.updated_at`)
+    .run(id, JSON.stringify(topics), JSON.stringify(institutions), existing?.created_at || stamp(), stamp());
+  audit(db, "forecast_institution_rule", id, existing ? "update" : "create", { topics, institutions });
+  return id;
+}
+
+export function deleteForecastInstitutionRule(db: DatabaseSync, id: unknown) {
+  const key = required(id, "预测机构配置ID", 100);
+  if (!db.prepare("SELECT 1 FROM forecast_institution_rules WHERE id=?").get(key)) throw new Error("预测机构配置不存在");
+  db.prepare("DELETE FROM forecast_institution_rules WHERE id=?").run(key);
+  audit(db, "forecast_institution_rule", key, "delete", {});
+}
+
+export function applyForecastInstitutionResults(db: DatabaseSync, technologyId: string, results: Row[]) {
+  if (!db.prepare("SELECT 1 FROM technologies WHERE id=?").get(technologyId)) throw new Error("产业方向不存在");
+  const distinct = new Set<string>();
+  const stored = (Array.isArray(results) ? results : []).slice(0, 3).map((row) => {
+    const institution = clean(row.institution, 120);
+    const sourceUrls = [...new Set((Array.isArray(row.sourceUrls) ? row.sourceUrls : []).map((url: unknown) => clean(url, 2000)))]
+      .filter((url) => Boolean(db.prepare("SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND stance<>'contradicts'").get(technologyId, url)));
+    const key = institution.toLocaleLowerCase();
+    if (!institution || distinct.has(key)) return null;
+    distinct.add(key);
+    const status = sourceUrls.length ? "found" : clean(row.status, 20) === "error" ? "error" : "no_result";
+    return {
+      institution, status,
+      summary: status === "found" ? clean(row.summary, 600) : "本轮未找到该机构对这一方向的可引用分析",
+      estimate: status === "found" ? clean(row.estimate, 180) : "",
+      scope: status === "found" ? clean(row.scope, 180) : "",
+      period: status === "found" ? clean(row.period, 80) : "",
+      caveat: status === "found" ? clean(row.caveat, 320) : "",
+      sourceUrls, analyzedAt: stamp(),
+    };
+  }).filter((row): row is NonNullable<typeof row> => row !== null);
+  db.prepare("UPDATE technologies SET forecast_institution_results_json=?,updated_at=? WHERE id=?")
+    .run(JSON.stringify(stored), stamp(), technologyId);
+  audit(db, "technology", technologyId, "forecast_institutions", { institutions: stored.map((row) => row.institution) });
+  return stored;
 }
 
 export function addCoreCompanyTags(db: DatabaseSync, domainId: unknown, value: unknown) {
@@ -326,6 +485,8 @@ export function deleteTechnology(db: DatabaseSync, id: string) {
       db.prepare("INSERT INTO deleted_technologies(name_key,name,deleted_at,expires_at) VALUES(?,?,?,?) ON CONFLICT(name_key) DO UPDATE SET name=excluded.name,deleted_at=excluded.deleted_at,expires_at=excluded.expires_at").run(
         String(name).trim().toLocaleLowerCase(), name, deletedAt, expiresAt,
       );
+    db.prepare("DELETE FROM research_analysis_cache WHERE key LIKE ? OR key LIKE ?")
+      .run(`%:${id}`, `%:${id}:%`);
     db.prepare("DELETE FROM technologies WHERE id=?").run(id);
     audit(db, "technology", id, "delete", { name: technology.name, suppressedUntil: expiresAt });
     db.exec("RELEASE SAVEPOINT technology_delete");
@@ -491,6 +652,64 @@ export function applyTechnologyAiAssessment(db: DatabaseSync, input: Row) {
   }
 }
 
+// The legacy leaders_json is a search lead list. Only this separately sourced L1 result is a core company.
+export function applyCandidateL1Assessment(db: DatabaseSync, technologyId: string, hints: Row[]) {
+  const current = db.prepare("SELECT core_leaders_json FROM technologies WHERE id=?").get(technologyId) as Row | undefined;
+  if (!current) throw new Error("产业方向不存在");
+  const eligible = new Set(["demand", "architecture", "specification", "procurement", "route_choice"]);
+  const next = (Array.isArray(hints) ? hints : []).slice(0, 20).map((hint) => {
+    const name = clean(hint.name, 120);
+    const influence = clean(hint.influence, 40);
+    const scope = clean(hint.scope, 240);
+    const basis = clean(hint.basis, 500);
+    const sourceUrls = [...new Set((Array.isArray(hint.sourceUrls) ? hint.sourceUrls : []).map((url: unknown) => clean(url, 2000)))]
+      .filter((url) => Boolean(db.prepare("SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND stance<>'contradicts'").get(technologyId, url)));
+    return { name, influence, scope, basis, sourceUrls, adoptionConfirmed: hint.adoptionConfirmed === true };
+  }).filter((hint) => hint.name && hint.scope && hint.basis && eligible.has(hint.influence) && hint.sourceUrls.length);
+  const unique = [...new Map(next.map((hint) => [hint.name.toLocaleLowerCase(), hint])).values()];
+  if (!unique.length) return 0; // A sparse search must not erase previously sourced L1 findings.
+  db.prepare("UPDATE technologies SET core_leaders_json=?,updated_at=? WHERE id=?")
+    .run(JSON.stringify(unique), stamp(), technologyId);
+  audit(db, "technology", technologyId, "l1_assessment", { names: unique.map((hint) => hint.name) });
+  return unique.length;
+}
+
+export function applyCandidateOutlook(db: DatabaseSync, technologyId: string, input: Row) {
+  const current = db.prepare("SELECT market_estimate_json,candidate_outlook_json FROM technologies WHERE id=?").get(technologyId) as Row | undefined;
+  if (!current) throw new Error("产业方向不存在");
+  const cited = (urls: unknown) => [...new Set((Array.isArray(urls) ? urls : []).map((url: unknown) => clean(url, 2000)))]
+    .filter((url) => Boolean(db.prepare("SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND stance<>'contradicts' AND review_state<>'rejected'").get(technologyId, url)));
+  const market = input.market && typeof input.market === "object" ? input.market : {};
+  const marketUrls = cited(market.sourceUrls);
+  const nextMarket = clean(market.scope, 160) && clean(market.period, 80) && clean(market.estimate, 180) && marketUrls.length
+    ? { scope: clean(market.scope, 160), period: clean(market.period, 80), estimate: clean(market.estimate, 180), caveat: clean(market.caveat, 320), sourceUrls: marketUrls }
+    : JSON.parse(String(current.market_estimate_json || "{}"));
+  const catalysts = (Array.isArray(input.catalysts) ? input.catalysts : []).slice(0, 3).map((item: Row) => ({
+    title: clean(item.title, 180), sourceUrls: cited(item.sourceUrls),
+  })).filter((item: {title:string;sourceUrls:string[]}) => item.title && item.sourceUrls.length);
+  const gate = input.nextGate && typeof input.nextGate === "object" ? input.nextGate : {};
+  const gateUrls = cited(gate.sourceUrls);
+  const previous = JSON.parse(String(current.candidate_outlook_json || "{}"));
+  const nextOutlook = {
+    catalysts: catalysts.length ? catalysts : previous.catalysts || [],
+    nextGate: clean(gate.criterion, 220) && gateUrls.length
+      ? { criterion: clean(gate.criterion, 220), sourceUrls: gateUrls } : previous.nextGate || {},
+  };
+  db.prepare("UPDATE technologies SET market_estimate_json=?,candidate_outlook_json=?,updated_at=? WHERE id=?")
+    .run(JSON.stringify(nextMarket), JSON.stringify(nextOutlook), stamp(), technologyId);
+  const appendEvent = (kind: string, title: string, sourceUrls: string[], action: string) => {
+    if (!sourceUrls.length || db.prepare("SELECT 1 FROM events WHERE technology_id=? AND kind=? AND title=?").get(technologyId, kind, title)) return;
+    const source = db.prepare("SELECT id FROM evidence WHERE technology_id=? AND url=? ORDER BY collected_at DESC LIMIT 1")
+      .get(technologyId, sourceUrls[0]) as Row | undefined;
+    db.prepare("INSERT INTO events(id,technology_id,evidence_id,kind,title,impact,suggested_action,created_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(randomUUID(), technologyId, source?.id || null, kind, title, "有来源的研究线索；实际结果尚待验证", action, stamp());
+  };
+  for (const catalyst of catalysts) appendEvent("catalyst", `关键催化：${catalyst.title}`, catalyst.sourceUrls, "关注实际进展，发生变化时重新评估");
+  if (clean(gate.criterion, 220) && gateUrls.length)
+    appendEvent("reassessment-gate", `下一验证门禁：${clean(gate.criterion, 220)}`, gateUrls, "门禁达成或失败时重新评估产业方向");
+  audit(db, "technology", technologyId, "candidate_outlook", { market: nextMarket, outlook: nextOutlook });
+}
+
 export function saveTechnology(db: DatabaseSync, input: Row) {
   const id = required(input.id, "技术ID", 100);
   const current = db
@@ -506,8 +725,11 @@ export function saveTechnology(db: DatabaseSync, input: Row) {
   const aliases = Array.isArray(input.aliases)
     ? [...new Set(input.aliases.map((name: unknown) => clean(name, 120)).filter(Boolean))]
     : JSON.parse(String(current.aliases_json));
+  const manualLeaders = Array.isArray(input.leaders)
+    ? [...new Set(input.leaders.map((name: unknown) => clean(name, 120)).filter(Boolean))]
+    : null;
   db.prepare(
-    `UPDATE technologies SET domain_id=?,name=?,aliases_json=?,definition=?,commercial_status=?,watch_state=?,watch_reason=?,disconfirming_json=?,leaders_json=?,updated_at=? WHERE id=?`,
+    `UPDATE technologies SET domain_id=?,name=?,aliases_json=?,definition=?,commercial_status=?,watch_state=?,watch_reason=?,disconfirming_json=?,leaders_json=?,manual_core_leaders_json=?,updated_at=? WHERE id=?`,
   ).run(
     required(input.domainId ?? current.domain_id, "一级领域ID", 100),
     required(input.name ?? current.name, "技术名称", 120),
@@ -519,65 +741,12 @@ export function saveTechnology(db: DatabaseSync, input: Row) {
     JSON.stringify(
       input.disconfirming ?? JSON.parse(String(current.disconfirming_json)),
     ),
-    JSON.stringify(input.leaders ?? JSON.parse(String(current.leaders_json))),
+    JSON.stringify(manualLeaders ?? JSON.parse(String(current.leaders_json))),
+    manualLeaders === null ? current.manual_core_leaders_json : JSON.stringify(manualLeaders),
     stamp(),
     id,
   );
   audit(db, "technology", id, "update", input);
-}
-
-export function saveThesis(db: DatabaseSync, input: Row) {
-  const technologyId = required(input.technologyId, "技术ID", 100);
-    const existing = db
-    .prepare(
-      "SELECT id,version FROM theses WHERE technology_id=? ORDER BY version DESC LIMIT 1",
-    )
-    .get(technologyId) as Row | undefined;
-  const scores = (
-    input.scores && typeof input.scores === "object" ? input.scores : {}
-  ) as CommercialScores;
-  const isV2 = input.levels && typeof input.levels === "object";
-  const levels = (isV2 ? input.levels : {}) as CommercialLevels;
-  const result = isV2 ? scoreCommercialLevels(levels) : commercialScore(scores);
-  const state = isV2 ? commercialState(levels, input.gates || {}, Boolean(input.hasVerifiedContradiction)) : null;
-  const id = randomUUID();
-  const version = Number(existing?.version || 0) + 1;
-  db.prepare(
-    `INSERT INTO theses(id,technology_id,bottleneck,demand_driver,solution,alternatives,commercial_necessity,economics,scores_json,score,coverage,review_state,version,evidence_urls_json,created_at,updated_at,score_model_version,floor_score,scored_weight_coverage,verified_coverage,levels_json,score_details_json,commercial_state,risk_state,missing_gates_json,scope_route,scope_application,scope_bottleneck,evidence_snapshot_json,change_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(
-    id,
-    technologyId,
-    clean(input.bottleneck, 5000),
-    clean(input.demandDriver, 5000),
-    clean(input.solution, 5000),
-    clean(input.alternatives, 5000),
-    clean(input.commercialNecessity, 5000),
-    clean(input.economics, 5000),
-    JSON.stringify(isV2 ? scoreCommercialLevels(levels).scores : scores),
-    result.score,
-    result.coverage,
-    "draft",
-    version,
-    JSON.stringify(Array.isArray(input.evidenceUrls) ? input.evidenceUrls.map(String) : []),
-    stamp(),
-    stamp(),
-    isV2 ? 2 : 1,
-    isV2 ? result.floor : null,
-    result.coverage,
-    isV2 ? result.coverage : 0,
-    JSON.stringify(levels),
-    JSON.stringify(input.scoreDetails || {}),
-    state?.state || "S0",
-    state?.risk || "normal",
-    JSON.stringify(state?.missing || []),
-    clean(input.scopeRoute, 300),
-    clean(input.scopeApplication, 300),
-    clean(input.scopeBottleneck, 500),
-    JSON.stringify(input.evidenceSnapshot || []),
-    clean(input.changeReason, 1000),
-  );
-  audit(db, "thesis", id, "create", { technologyId, version });
-  return id;
 }
 
 const reverseEvidencePattern = /受阻|未通过|推迟|延期|暂停|终止|取消|撤回|停产|减产|不及预期|不达预期|认证失败|验证失败|研发失败|订单流失|订单减少|需求下滑|客户流失|亏损扩大|项目搁浅|投资缩减|业绩下修|风险增加/u;
@@ -647,7 +816,6 @@ export function addEvidence(db: DatabaseSync, input: Row) {
     .run(stance === "contradicts" ? "unreviewed" : "auto_accepted", stance === "contradicts" ? "发现反向线索，待人工核验" : "非反向证据自动入库；未经人工核验", id);
   if (stance === "contradicts") remindReverseEvidence(db, id, technologyId, required(input.title, "标题", 300), excerpt);
   audit(db, "evidence", id, "create", { technologyId, url });
-  linkEvidenceToMilestones(db,id,technologyId,required(input.title,"标题",300),excerpt);
   return id;
 }
 
@@ -665,140 +833,15 @@ export function setEvidenceScope(db: DatabaseSync, id: string, scope: Row) {
   audit(db, "evidence", id, "scope", { route, application, bottleneck, factGroup });
 }
 
-function linkEvidenceToMilestones(db:DatabaseSync,evidenceId:string,technologyId:string,title:string,excerpt:string) {
-  const milestones=db.prepare("SELECT * FROM milestones WHERE technology_id=? AND state='pending'").all(technologyId) as Row[];
-  const haystack=`${title} ${excerpt}`.replace(/\s+/g,"").toLowerCase();
-  for (const milestone of milestones) {
-    const target=String(milestone.title).replace(/\s+/g,"").toLowerCase();
-    const chunks=[...new Set([...target].slice(0,-1).map((ch,index)=>ch+target[index+1]).filter(ch=>!/[\p{P}\p{S}]/u.test(ch)))];
-    const matches=chunks.filter(chunk=>haystack.includes(chunk)).length;
-    if (target.length < 4 || matches < Math.min(3,Math.ceil(chunks.length/2))) continue;
-    db.prepare("INSERT OR IGNORE INTO events(id,technology_id,project_id,evidence_id,milestone_id,kind,title,impact,suggested_action,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(
-      randomUUID(),technologyId,milestone.project_id || null,evidenceId,milestone.id,"milestone-signal",`里程碑线索：${milestone.title}`,String(milestone.expected_impact),String(milestone.trigger_action || "核查原文并更新论点"),stamp());
-  }
-}
-
-export function saveProject(db: DatabaseSync, input: Row) {
-  const id = input.id ? required(input.id, "项目ID", 100) : randomUUID();
-  const technologyId = required(input.technologyId, "技术ID", 100);
-  const current = db.prepare("SELECT * FROM projects WHERE id=?").get(id) as
-    Row | undefined;
-  const fields = [
-    "company",
-    "route",
-    "product",
-    "application",
-    "customer",
-    "role",
-    "nextGate",
-  ] as const;
-  const values = fields.map((field) =>
-    clean(
-      input[field] ??
-        (current ? current[field === "nextGate" ? "next_gate" : field] : ""),
-      field === "nextGate" ? 2000 : 200,
-    ),
-  );
-  values[5] ||= "potential";
-  if (!values[0]) throw new Error("公司不能为空");
-  const newClaim = (values[4] && values[4] !== String(current?.customer || "")) ||
-    (values[5] !== "potential" && values[5] !== String(current?.role || "potential"));
-  if (newClaim && !db.prepare(
-    "SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND (review_state='verified' OR (review_state IN ('auto_accepted','ai_accepted') AND stance<>'contradicts'))",
-  ).get(technologyId, String(input.evidenceUrl || "")))
-    throw new Error("客户或参与角色须引用已核验原文");
-  if (current)
-    db.prepare(
-      "UPDATE projects SET company=?,route=?,product=?,application=?,customer=?,role=?,next_gate=?,updated_at=? WHERE id=?",
-    ).run(...values, stamp(), id);
-  else
-    db.prepare(
-      "INSERT INTO projects(id,technology_id,company,route,product,application,customer,role,next_gate,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-    ).run(id, technologyId, ...values, stamp(), stamp());
-  audit(db, "project", id, current ? "update" : "create", input);
-  return id;
-}
-
-export function proposeProjectChange(db: DatabaseSync, input: Row) {
-  const projectId = required(input.projectId, "项目ID", 100);
-  const project = db.prepare("SELECT technology_id FROM projects WHERE id=?").get(projectId) as Row | undefined;
-  if (!project) throw new Error("公司项目不存在");
-  const urls = Array.isArray(input.evidenceUrls)
-    ? [...new Set(input.evidenceUrls.map(String).filter(Boolean))]
-    : [];
-  if (!urls.length) throw new Error("项目变更建议必须引用原文");
-  const fields = ["route", "product", "application", "customer", "role", "nextGate"] as const;
-  const changes = Object.fromEntries(fields.map((field) => [field, clean(input[field], field === "nextGate" ? 2000 : 200)]));
-  const id = randomUUID();
-  db.prepare("INSERT INTO project_proposals(id,project_id,technology_id,changes_json,evidence_urls_json,created_at) VALUES(?,?,?,?,?,?)").run(
-    id, projectId, project.technology_id, JSON.stringify(changes), JSON.stringify(urls), stamp(),
-  );
-  audit(db, "project_proposal", id, "create", { projectId, urls });
-  return id;
-}
-
-export function reviewProjectChange(db: DatabaseSync, id: string, accept: boolean, note: string) {
-  if (!note.trim()) throw new Error("请填写复核理由");
-  const proposal = db.prepare("SELECT * FROM project_proposals WHERE id=?").get(id) as Row | undefined;
-  if (!proposal || proposal.state !== "proposed") throw new Error("项目变更建议不存在或已复核");
-  const urls = JSON.parse(String(proposal.evidence_urls_json)) as string[];
-  if (accept && (!urls.length || urls.some((url) => !db.prepare(
-    "SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND (review_state='verified' OR (review_state IN ('auto_accepted','ai_accepted') AND stance<>'contradicts'))",
-  ).get(proposal.technology_id, url))))
-    throw new Error("项目变更引用的原文须逐条核验");
-  db.exec("SAVEPOINT project_review");
-  try {
-    if (accept) {
-      const current = db.prepare("SELECT * FROM projects WHERE id=? AND technology_id=?").get(proposal.project_id, proposal.technology_id) as Row | undefined;
-      if (!current) throw new Error("公司项目不存在");
-      saveProject(db, {
-        id: current.id,
-        technologyId: current.technology_id,
-        company: current.company,
-        ...JSON.parse(String(proposal.changes_json)),
-        evidenceUrl: urls[0],
-      });
-    }
-    db.prepare("UPDATE project_proposals SET state=?,decision_note=?,decided_at=? WHERE id=?").run(
-      accept ? "confirmed" : "rejected", note, stamp(), id,
-    );
-    audit(db, "project_proposal", id, "review", { accept, note });
-    db.exec("RELEASE SAVEPOINT project_review");
-  } catch (error) {
-    db.exec("ROLLBACK TO SAVEPOINT project_review");
-    db.exec("RELEASE SAVEPOINT project_review");
-    throw error;
-  }
-}
-
-export function addMilestone(db: DatabaseSync, input: Row) {
-  const id = randomUUID();
-  db.prepare("INSERT INTO milestones VALUES(?,?,?,?,?,?,?,?,?,?)").run(
-    id,
-    required(input.technologyId, "技术ID", 100),
-    input.projectId || null,
-    required(input.title, "里程碑", 300),
-    input.targetAt || null,
-    clean(input.expectedImpact, 2000),
-    clean(input.triggerAction, 2000),
-    "pending",
-    stamp(),
-    stamp(),
-  );
-  audit(db, "milestone", id, "create", input);
-  return id;
-}
-
 export function review(
   db: DatabaseSync,
-  entity: "evidence" | "thesis" | "gate" | "event",
+  entity: "evidence" | "gate" | "event",
   id: string,
   decision: string,
   note: string,
 ) {
   const states: Record<string, string[]> = {
     evidence: ["verified", "rejected"],
-    thesis: ["confirmed", "rejected"],
     gate: ["confirmed", "rejected"],
     event: ["confirmed", "rejected"],
   };
@@ -809,25 +852,13 @@ export function review(
     if (!evidence) throw new Error("证据不存在");
     if (evidence.stance !== "contradicts") throw new Error("正向及中性资料自动入库，无需人工核验");
   }
-  if (decision === "confirmed" && entity === "thesis") {
-    const thesis = db
-      .prepare("SELECT technology_id,evidence_urls_json FROM theses WHERE id=?")
-      .get(id) as Row | undefined;
-    if (!thesis) throw new Error("商业论点不存在");
-    const refs = JSON.parse(String(thesis.evidence_urls_json || "[]")) as string[];
-    if (!refs.length || refs.some((url) => !db.prepare(
-      "SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND (review_state='verified' OR (review_state IN ('auto_accepted','ai_accepted') AND stance<>'contradicts'))",
-    ).get(thesis.technology_id, url)))
-      throw new Error("商业论点引用的原文须逐条核验");
-  }
   if (decision === "confirmed" && entity === "gate") {
     const gate = db.prepare("SELECT * FROM gates WHERE id=?").get(id) as
       Row | undefined;
     if (!gate) throw new Error("阶段门槛不存在");
     if (gate.state !== "proposed") throw new Error("该阶段门槛已完成复核，请重新提出建议");
-    const subject = gate.project_id
-      ? db.prepare("SELECT stage FROM projects WHERE id=? AND technology_id=?").get(gate.project_id, gate.technology_id) as Row | undefined
-      : db.prepare("SELECT stage FROM technologies WHERE id=?").get(gate.technology_id) as Row | undefined;
+    if (gate.project_id) throw new Error("旧公司项目门槛已停用");
+    const subject = db.prepare("SELECT stage FROM technologies WHERE id=?").get(gate.technology_id) as Row | undefined;
     if (!subject) throw new Error("门槛对应的技术或公司项目不存在");
     if (gate.from_stage && gate.from_stage !== subject.stage)
       throw new Error("当前阶段已变化，请按最新阶段重新提出门槛建议");
@@ -846,18 +877,12 @@ export function review(
       throw new Error("阶段门槛引用的原文须逐条核验");
   }
   const column =
-    entity === "evidence"
-      ? "review_state"
-      : entity === "thesis"
-        ? "review_state"
-        : entity === "gate"
-          ? "state"
-          : "review_state";
+    entity === "gate" ? "state" : "review_state";
   db.exec("SAVEPOINT review_change");
   try {
   const changed = db
     .prepare(
-      `UPDATE ${entity === "thesis" ? "theses" : entity === "gate" ? "gates" : entity === "event" ? "events" : "evidence"} SET ${column}=?${entity === "evidence" ? ",review_note=?" : entity === "gate" ? ",decision_note=?,decided_at=?" : ""} WHERE id=?`,
+      `UPDATE ${entity === "gate" ? "gates" : entity === "event" ? "events" : "evidence"} SET ${column}=?${entity === "evidence" ? ",review_note=?" : entity === "gate" ? ",decision_note=?,decided_at=?" : ""} WHERE id=?`,
     )
     .run(
       ...(entity === "gate"
@@ -872,12 +897,7 @@ export function review(
       .run(decision === "verified" ? "confirmed" : "rejected", id);
   if (decision === "confirmed" && entity === "gate") {
     const gate = db.prepare("SELECT * FROM gates WHERE id=?").get(id) as Row;
-    if (gate.project_id) {
-      const changedProject = db.prepare(
-        "UPDATE projects SET stage=?,stage_state='confirmed',updated_at=? WHERE id=? AND technology_id=?",
-      ).run(gate.to_stage, stamp(), gate.project_id, gate.technology_id);
-      if (!changedProject.changes) throw new Error("门槛对应的公司项目不存在");
-    } else db.prepare("UPDATE technologies SET stage=?,updated_at=? WHERE id=?").run(
+    db.prepare("UPDATE technologies SET stage=?,updated_at=? WHERE id=?").run(
       gate.to_stage, stamp(), gate.technology_id,
     );
   }
@@ -915,9 +935,8 @@ export function addGate(db: DatabaseSync, input: Row) {
     ? input.evidenceUrls.map(String)
     : [];
   if (!refs.length) throw new Error("请选择阶段证据");
-  const subject = input.projectId
-    ? db.prepare("SELECT stage FROM projects WHERE id=? AND technology_id=?").get(input.projectId, technologyId) as Row | undefined
-    : db.prepare("SELECT stage FROM technologies WHERE id=?").get(technologyId) as Row | undefined;
+  if (input.projectId) throw new Error("旧公司项目门槛已停用");
+  const subject = db.prepare("SELECT stage FROM technologies WHERE id=?").get(technologyId) as Row | undefined;
   if (!subject) throw new Error("关联的技术或公司项目不存在");
   const id = randomUUID();
   db.prepare(
@@ -925,7 +944,7 @@ export function addGate(db: DatabaseSync, input: Row) {
   ).run(
     id,
     technologyId,
-    input.projectId || null,
+    null,
     subject.stage || null,
     stage,
     required(input.criterion, "门槛标准", 2000),
@@ -943,4 +962,10 @@ export function setRead(db: DatabaseSync, eventId: string, read: boolean) {
     read ? stamp() : null,
     eventId,
   );
+}
+
+export function setLegacyAlertRead(db: DatabaseSync, id: string, read: boolean) {
+  const changed = db.prepare("UPDATE legacy_decision_alerts SET read_at=? WHERE id=?").run(read ? stamp() : null, id);
+  if (!changed.changes) throw new Error("历史提醒不存在");
+  audit(db, "legacy_decision_alert", id, read ? "read" : "unread", {});
 }

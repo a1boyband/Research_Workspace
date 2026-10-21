@@ -130,10 +130,9 @@ export async function enrichClsTopicPlates(db: DatabaseSync, limit = 30) {
 function signedUrl(
   path: string,
   extra: Record<string, string> = {},
-  search = false,
 ) {
   const params = new URLSearchParams({
-    [search ? "app" : "appName"]: "CailianpressWeb",
+    appName: "CailianpressWeb",
     os: "web",
     sv: "8.7.9",
     ...extra,
@@ -142,35 +141,6 @@ function signedUrl(
   const sha = createHash("sha1").update(params.toString()).digest("hex");
   params.set("sign", createHash("md5").update(sha).digest("hex"));
   return `https://www.cls.cn${path}?${params.toString()}`;
-}
-
-async function clsSearch(keyword: string): Promise<number[]> {
-  const response = await directFetch(signedUrl("/api/sw", {}, true), {
-    method: "POST",
-    signal: AbortSignal.timeout(20000),
-    redirect: "error",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({
-      type: "subject",
-      keyword,
-      rn: 20,
-      page: 0,
-      app: "CailianpressWeb",
-      os: "web",
-      sv: "8.7.9",
-    }),
-  });
-  if (!response.ok) throw new Error(`财联社话题搜索 HTTP ${response.status}`);
-  const result = (await response.json()) as {
-    errno?: number;
-    msg?: string;
-    data?: { subject?: { data?: Row[] } };
-  };
-  if (Number(result.errno) !== 0)
-    throw new Error(`财联社话题搜索：${result.msg || result.errno}`);
-  return (result.data?.subject?.data || [])
-    .map((row) => Number(row.id))
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 
 async function clsGet(path: string, extra: Record<string, string> = {}) {
@@ -232,6 +202,22 @@ function topicList(raw: unknown): Topic[] {
   return arr.map(topic).filter((v): v is Topic => v !== null);
 }
 
+/** The public category feed is curated. Fill its ID gaps without keyword search. */
+export function topicIdsToScan(high: number, low: number, existing: Set<number>) {
+  const ids: number[] = [];
+  for (let id = high; id >= low; id--) if (!existing.has(id)) ids.push(id);
+  return ids;
+}
+
+async function clsDetailOrNull(id: number) {
+  try {
+    return await clsGet(`/api/subject/detail/${id}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/HTTP 404|不存在|未找到|暂无数据|无数据|not found/i.test(message)) return null;
+    throw error;
+  }
+}
 function upsert(
   db: DatabaseSync,
   item: Topic,
@@ -272,29 +258,7 @@ function upsert(
 export async function syncClsTopics(db: DatabaseSync) {
   if (syncing) throw new Error("话题更新已在进行");
   tables(db);
-  const existing = Number(
-    (
-      db
-        .prepare(
-          `SELECT count(*) AS n FROM cls_topics WHERE ${excludedTopicNameSql}`,
-        )
-        .get() as Row
-    ).n,
-  );
-  const lastFull = db
-    .prepare(
-      "SELECT finished_at FROM cls_topic_sync WHERE status='success' AND mode='full' ORDER BY finished_at DESC LIMIT 1",
-    )
-    .get() as Row | undefined;
-  const full =
-    !existing ||
-    !lastFull ||
-    !db
-      .prepare(
-        "SELECT 1 FROM cls_topic_meta WHERE key='created-time-backfill-v1'",
-      )
-      .get() ||
-    Date.now() - Date.parse(String(lastFull.finished_at)) > 7 * 86400000;
+  const full = true;
   const runId = crypto.randomUUID();
   const runStartedAt = new Date().toISOString();
   db.prepare(
@@ -332,16 +296,6 @@ export async function syncClsTopics(db: DatabaseSync) {
         if (upsert(db, t, null, runId, runStartedAt)) added++;
       }
     }
-    const names = (
-      db
-        .prepare(
-          "SELECT t.name FROM technologies t WHERE t.watch_state='watched' ORDER BY t.updated_at DESC LIMIT 20",
-        )
-        .all() as Row[]
-    )
-      .flatMap((row) => String(row.name).split(/[\/／、,，]/))
-      .map((name) => name.trim())
-      .filter((name) => name.length >= 2);
     const routes = (
       db
         .prepare(
@@ -353,17 +307,40 @@ export async function syncClsTopics(db: DatabaseSync) {
         Number(/cls\/subject\/(\d+)/.exec(String(row.hub_route))?.[1]),
       )
       .filter((id) => Number.isSafeInteger(id) && id > 0);
-    const discovered = new Set<number>(routes);
-    for (const name of [...new Set(["CPO", ...names])].slice(0, 20)) {
-      for (const id of await clsSearch(name)) discovered.add(id);
-    }
-    for (const id of discovered) {
+    for (const id of new Set<number>(routes)) {
       const rawDetails = await clsGet(`/api/subject/detail/${id}`);
       const details = topic(rawDetails);
       if (!details || details.id !== id) continue;
       found++;
       if (upsert(db, details, null, null, runStartedAt)) added++;
       savePlate(db, id, rawDetails);
+    }
+    const high = Number((db.prepare("SELECT max(id) AS id FROM cls_topics").get() as Row).id || 0);
+    const finished = Number((db.prepare("SELECT value FROM cls_topic_meta WHERE key='id-scan-complete-max'").get() as Row | undefined)?.value || 0);
+    const cursor = Number((db.prepare("SELECT value FROM cls_topic_meta WHERE key='id-scan-next'").get() as Row | undefined)?.value || 0);
+    const floor = Number((db.prepare("SELECT value FROM cls_topic_meta WHERE key='id-scan-floor'").get() as Row | undefined)?.value || 0);
+    const low = cursor ? Math.max(1, floor) : finished ? Math.max(1, finished - 199) : 1;
+    const start = cursor || high;
+    if (start >= low) {
+      const known = new Set((db.prepare("SELECT id FROM cls_topics WHERE id BETWEEN ? AND ?").all(low, start) as Row[]).map((row) => Number(row.id)));
+      const ids = topicIdsToScan(start, low, known);
+      if (!cursor) db.prepare("INSERT OR REPLACE INTO cls_topic_meta(key,value) VALUES('id-scan-floor',?)").run(String(low));
+      for (let index = 0; index < ids.length; index += 3) {
+        const batch = ids.slice(index, index + 3);
+        const details = await Promise.all(batch.map(async (id) => ({ id, raw: await clsDetailOrNull(id) })));
+        for (const { id, raw } of details) {
+          const item = topic(raw);
+          if (!item || item.id !== id) continue;
+          found++;
+          if (upsert(db, item, null, null, runStartedAt)) added++;
+          savePlate(db, id, raw);
+        }
+        db.prepare("INSERT OR REPLACE INTO cls_topic_meta(key,value) VALUES('id-scan-next',?)")
+          .run(String(batch[batch.length - 1] - 1));
+      }
+      db.prepare("INSERT OR REPLACE INTO cls_topic_meta(key,value) VALUES('id-scan-complete-max',?)")
+        .run(String(Math.max(high, finished)));
+      db.prepare("DELETE FROM cls_topic_meta WHERE key IN ('id-scan-next','id-scan-floor')").run();
     }
     if (full)
       db.prepare(
@@ -532,7 +509,7 @@ export function followClsTopic(
       : String(
           db
             .prepare(
-              "INSERT INTO rsshub_routes VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
+              "INSERT INTO rsshub_routes(id,domain_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
             )
             .get(
               crypto.randomUUID(),

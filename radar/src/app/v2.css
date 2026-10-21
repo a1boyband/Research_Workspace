@@ -229,9 +229,14 @@
   min-width: 950px;
 }
 .v2-shell .v2-technology-grid {
-  grid-template-columns: minmax(170px, 1.2fr) 80px 75px minmax(220px, 1.8fr) minmax(220px, 1.5fr);
-  min-width: 1040px;
+  grid-template-columns: minmax(200px, 1.25fr) 70px minmax(145px, .9fr) 75px minmax(220px, 1.7fr) minmax(220px, 1.4fr);
+  min-width: 1170px;
 }
+.v2-shell .v2-market-estimate { overflow-wrap: anywhere; }
+.v2-shell .v2-candidate-detail { padding: 4px 12px 14px; color: var(--app-muted); font-size: 12px; line-height: 1.65; }
+.v2-shell .v2-candidate-detail summary { cursor: pointer; color: var(--app-accent, #26765f); }
+.v2-shell .v2-candidate-detail p { margin: 7px 0; }
+.v2-shell .v2-candidate-detail a { margin-left: 6px; }
 .v2-shell .v2-table-header {
   padding: 12px 8px;
   background: var(--app-raised);
@@ -455,6 +460,19 @@
 .v2-shell .v2-tag-row form input {
   flex: 1;
 }
+.v2-shell .v2-forecast-rules { margin-top: 14px; }
+.v2-shell .v2-forecast-rule-row {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) minmax(280px, 1.5fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--app-line);
+}
+.v2-shell .v2-forecast-rule-row label { display: grid; gap: 6px; color: var(--app-muted); font-size: 12px; }
+.v2-shell .v2-forecast-rule-row input { width: 100%; }
+.v2-shell .v2-forecast-rule-actions { display: flex; gap: 7px; }
+.v2-shell .v2-forecast-rule-actions button { white-space: nowrap; }
 .v2-shell .v2-profile-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 290px;
@@ -538,4 +556,35 @@
   .v2-shell .v2-tag-row form {
     grid-column: 2;
   }
+  .v2-shell .v2-forecast-rule-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .v2-shell .v2-forecast-rule-actions { grid-column: 1 / -1; }
+}
+.v2-stock-tabs { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; width: fit-content; max-width: 100%; gap: 4px; margin: 0 0 20px; padding: 5px; border: 1px solid #d9e5df; border-radius: 12px; background: #f1f5f2; }
+.v2-stock-tabs button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 8px; width: auto; min-height: 44px; margin: 0; padding: 8px 14px; border: 0; border-radius: 9px; background: transparent; color: #47645b; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.v2-stock-tabs button.active { color: #17664f; background: #fff; box-shadow: 0 2px 8px #244d3912; }
+.v2-stock-tabs button:hover:not(.active) { background: #e9f0eb; }
+.v2-stock-tabs button:focus-visible, .v2-stock-revision button:focus-visible { outline: 3px solid #7dc4a2; outline-offset: 2px; }
+.v2-stock-revision { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e1ebe5; }
+.v2-stock-revision span { flex: 1; min-width: 240px; }
+.v2-stock-revision button { min-height: 40px; padding: 8px 14px; border: 1px solid #a9c7b9; border-radius: 8px; background: #fff; color: #174d3d; font: inherit; cursor: pointer; }
+.v2-stock-revision button:disabled { opacity: .5; cursor: not-allowed; }
+.v2-stock-gap { display: block; color: #9a5636; margin: 6px 0; }
+.saas-shell .v2-information-center .v2-information-detail {
+  margin-top: 14px;
+  color: var(--app-muted);
+}
+.saas-shell .v2-information-center .v2-information-detail > summary {
+  width: fit-content;
+  color: var(--app-accent);
+  cursor: pointer;
+  font-weight: 650;
+}
+.saas-shell .v2-information-center .v2-information-detail form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.saas-shell .v2-information-center .app-legacy-sources .app-source-table {
+  min-width: 780px;
 }

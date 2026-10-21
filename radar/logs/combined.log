@@ -1,0 +1,6 @@
+{"timestamp":"2026-10-21 15:03:44.819","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-21 15:03:50.532","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 6s"}
+{"timestamp":"2026-10-21 15:03:50.557","level":"info","message":"<-- GET /cls/subject/1275"}
+{"timestamp":"2026-10-21 15:03:54.446","level":"info","message":"--> GET /cls/subject/1275 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-21 15:03:54.458","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-21 15:03:58.449","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}

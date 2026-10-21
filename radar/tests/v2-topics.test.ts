@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openStore, createDomain } from "../src/lib/v2/store";
-import { followClsTopic } from "../src/lib/server/cls-topics";
+import { followClsTopic, topicIdsToScan } from "../src/lib/server/cls-topics";
+
+test("topic sync scans all missing IDs without keyword search", () => {
+  assert.deepEqual(topicIdsToScan(12870, 12868, new Set([12869])), [12870, 12868]);
+});
 
 test("following a CLS topic atomically creates a watched technology and local RSSHub route", () => {
   const db=openStore(":memory:");

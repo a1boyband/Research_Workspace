@@ -8,10 +8,22 @@ import {
   previewLocalRssHub,
   readLocalRssHubFeed,
 } from "@/lib/server/local-rsshub";
-import { addEvidence, audit } from "./store";
+import { audit } from "./store";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
+export function recordRsshubCandidate(db: DatabaseSync, input: {
+  routeId: string | null; technologyId: string; technologyName: string; title: string;
+  url: string; publishedAt: string | null; summary: string; content?: string;
+}) {
+  const existing = db.prepare("SELECT id FROM rsshub_articles WHERE technology_id=? AND url=?")
+    .get(input.technologyId, input.url) as Row | undefined;
+  if (existing) return false;
+  db.prepare(`INSERT INTO rsshub_articles(id,route_id,technology_id,technology_name,title,url,published_at,summary,content_text,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), input.routeId, input.technologyId, input.technologyName,
+    input.title, input.url, input.publishedAt, input.summary, input.content || "", now());
+  return true;
+}
 export function saveRoute(db: DatabaseSync, input: Row) {
   const id = input.id ? String(input.id) : randomUUID();
   const domainId = String(input.domainId || "");
@@ -27,8 +39,10 @@ export function saveRoute(db: DatabaseSync, input: Row) {
   const existing = db
     .prepare("SELECT id,created_at FROM rsshub_routes WHERE id=?")
     .get(id) as Row | undefined;
+  const channel = ["media", "conference", "leader"].includes(String(input.channel)) ? String(input.channel) : "media";
+  const syncRange = ["30", "60", "90", "all"].includes(String(input.syncRange)) ? String(input.syncRange) : "all";
   db.prepare(
-    `INSERT INTO rsshub_routes VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id,name=excluded.name,path=excluded.path,enabled=excluded.enabled,updated_at=excluded.updated_at`,
+    `INSERT INTO rsshub_routes(id,domain_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at,channel,sync_range) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id,name=excluded.name,path=excluded.path,enabled=excluded.enabled,channel=excluded.channel,sync_range=excluded.sync_range,updated_at=excluded.updated_at`,
   ).run(
     id,
     domainId,
@@ -39,6 +53,8 @@ export function saveRoute(db: DatabaseSync, input: Row) {
     null,
     existing?.created_at || now(),
     now(),
+    channel,
+    syncRange,
   );
   audit(db, "rsshub_route", id, existing ? "update" : "create", {
     domainId,
@@ -108,6 +124,9 @@ export async function pullRoutes(db: DatabaseSync) {
           item.description || item.summary || item.content,
         ).slice(0, 5000);
         const published = value(item.pubDate || item.published || item.updated);
+        const syncDays = Number(route.sync_range);
+        if ([30, 60, 90].includes(syncDays) && (!Number.isFinite(Date.parse(published)) ||
+          Date.parse(published) < Date.now() - syncDays * 86_400_000)) continue;
         for (const technology of technologies) {
           if (
             topic &&
@@ -120,35 +139,14 @@ export async function pullRoutes(db: DatabaseSync) {
             !`${title} ${summaryText}`.includes(String(technology.name))
           )
             continue;
-          const before = (
-            db
-              .prepare(
-                "SELECT count(*) AS n FROM evidence WHERE technology_id=? AND url=?",
-              )
-              .get(technology.id, url) as { n: number }
-          ).n;
           try {
-            addEvidence(db, {
-              technologyId: technology.id,
-              title,
-              url,
-              disclosedAt: Number.isNaN(Date.parse(published))
-                ? null
-                : new Date(published).toISOString(),
-              contentExcerpt: summaryText,
-              sourceKind: "rsshub",
-            });
+            if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
+              technologyName: String(technology.name), title, url,
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
+              summary: summaryText })) summary.added++;
           } catch {
             continue;
           }
-          const after = (
-            db
-              .prepare(
-                "SELECT count(*) AS n FROM evidence WHERE technology_id=? AND url=?",
-              )
-              .get(technology.id, url) as { n: number }
-          ).n;
-          summary.added += after - before;
         }
       }
       db.prepare(

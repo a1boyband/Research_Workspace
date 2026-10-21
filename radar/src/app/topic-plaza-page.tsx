@@ -3,12 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, RefreshCw, ExternalLink, Rss } from "lucide-react";
 type Domain = { id: string; name: string };
-type Technology = {
-  id: string;
-  domain_id: string;
-  name: string;
-  watch_state: string;
-};
 type Route = { id: string; domain_id: string; path: string; enabled: number };
 
 type Topic = {
@@ -45,12 +39,10 @@ type Result = {
 
 export function TopicPlazaPage({
   domains,
-  technologies,
   subscriptions,
   onFollow,
 }: {
   domains: Domain[];
-  technologies: Technology[];
   subscriptions: Route[];
   onFollow: (topicId: number, domainId: string) => Promise<boolean>;
 }) {
@@ -113,8 +105,7 @@ export function TopicPlazaPage({
             </span>
           </h2>
           <p>
-            收录财联社话题，可按关注数或创建时间排序；关注后加入二级产业方向候选池，同时配置本机
-            RSSHub 路由。
+            收录财联社话题，可按关注数或创建时间排序；关注后仅配置本机 RSSHub 路由。
           </p>
         </div>
         <button
@@ -239,23 +230,10 @@ export function TopicPlazaPage({
       )}
       <div className="topic-cloud">
         {result?.items.map((topic, index) => {
-          const existingTechnology = technologies.find(
-            (technology) =>
-              technology.name.toLocaleLowerCase() ===
-              topic.name.toLocaleLowerCase(),
-          );
-          const existingDomain = domains.find(
-            (domain) => domain.id === existingTechnology?.domain_id,
-          );
           const existingRoute = subscriptions.find(
             (source) => source.path === routeFor(topic),
           );
-          const followed = Boolean(
-            existingTechnology &&
-            existingRoute?.enabled &&
-            existingRoute.domain_id === existingDomain?.id &&
-            existingTechnology?.watch_state === "watched",
-          );
+          const followed = Boolean(existingRoute?.enabled);
           return (
             <article
               className={`topic-cloud-card topic-cloud-tone-${index % 5}`}
@@ -293,7 +271,7 @@ export function TopicPlazaPage({
                   disabled={!domains.length || followed || adding !== null}
                   onClick={() => {
                     setDomainId(
-                      existingDomain?.id || existingRoute?.domain_id || "",
+                      existingRoute?.domain_id || "",
                     );
                     setPendingTopic(topic);
                   }}
@@ -365,8 +343,7 @@ export function TopicPlazaPage({
           <h3 id="topic-add-title">关注财联社话题</h3>
           <p>
             关注“{pendingTopic?.name}
-            ”后，会将其加入所选一级领域的二级产业方向候选池，并配置本机 RSSHub
-            路由。
+            ”后，仅在所选一级领域配置本机 RSSHub 路由，不会新增二级产业方向。
           </p>
           <code>{pendingTopic ? routeFor(pendingTopic) : ""}</code>
           <label htmlFor="topic-add-domain">一级领域</label>

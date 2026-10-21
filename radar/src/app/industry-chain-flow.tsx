@@ -40,7 +40,14 @@ export function IndustryChainFlow({ scenes }: { scenes: ChainScene[] }) {
       style: { width: 226, minHeight: 84 },
     })));
     const edges: Edge[] = [];
-    for (let column = 0; column < grouped.length - 1; column++) {
+    if (scene.links) {
+      const visible = new Set(items.map((item) => item.id));
+      for (const link of scene.links.filter((item) => visible.has(item.source) && visible.has(item.target) && item.sourceUrls.length)) {
+        edges.push({ id: `${link.source}->${link.target}`, source: link.source, target: link.target,
+          type: "smoothstep", markerEnd: { type: MarkerType.ArrowClosed, color: "#267861" },
+          style: { stroke: "#267861", strokeWidth: 1.8 }, data: { sourceUrls: link.sourceUrls } });
+      }
+    } else for (let column = 0; column < grouped.length - 1; column++) {
       const next = grouped[column + 1];
       for (const source of grouped[column]) {
         const targets = next.filter((target) => source.routeIds.some((id) => target.routeIds.includes(id)));
@@ -61,24 +68,24 @@ export function IndustryChainFlow({ scenes }: { scenes: ChainScene[] }) {
   if (!scene) return <div className="research-placeholder">当前画像尚无可展示的落地场景。</div>;
   const selected = graph.items.find((item) => item.id === selectedId);
   return <section className="research-card research-flow-panel" aria-label="基于落地场景的产业链画像">
-    <div className="research-card-head"><div><h4>基于落地场景的产业链画像</h4><small>材料 → 设备 → 核心工艺 → 产品形态 → 下游应用</small></div><span className="research-pill blue">React Flow</span></div>
+    <div className="research-card-head"><div><h4>基于落地场景的产业链画像</h4><small>{scene.columns ? "输入 → 平台或硬件 → 核心技术 → 产品或工具 → 真实任务" : "材料 → 设备 → 核心工艺 → 产品形态 → 下游应用"}</small></div><span className="research-pill blue">React Flow</span></div>
     <div className="research-flow-scenes" role="group" aria-label="选择落地场景">{scenes.map((item) =>
       <button type="button" key={item.id} className={scene.id === item.id ? "active" : ""} aria-pressed={scene.id === item.id}
         onClick={() => { setSceneId(item.id); setSelectedId(""); }}>{item.title}</button>)}</div>
     <p className="research-flow-note">{scene.note}</p>
     <div className="research-flow-legend" aria-label="产业链图例">
       <div className="research-flow-line-legend" aria-label="连线含义">
-        <span><i className="research-flow-line" aria-hidden="true" />共同技术路线</span>
-        <span><i className="research-flow-line pending" aria-hidden="true" />路线关联待核验</span>
-        <span><i className="research-flow-line conceptual" aria-hidden="true" />相邻环节示意</span>
+        <span><i className="research-flow-line" aria-hidden="true" />{scene.links ? "有来源的集成或任务验证" : "共同技术路线"}</span>
+        {!scene.links && <><span><i className="research-flow-line pending" aria-hidden="true" />路线关联待核验</span>
+        <span><i className="research-flow-line conceptual" aria-hidden="true" />相邻环节示意</span></>}
       </div>
       <div className="research-flow-node-legend" aria-label="节点边框含义">
         <span className="sourced"><i aria-hidden="true" />实框：本轮有来源</span>
         <span className="pending"><i aria-hidden="true" />虚框：历史沿用或待核验</span>
       </div>
-      <small>连线不代表已确认的供货或客户关系</small>
+      <small>{scene.links ? "未画线表示现有资料未确认关系；连线不代表供货或采购。" : "连线不代表已确认的供货或客户关系"}</small>
     </div>
-    <div className="research-flow-headings">{columns.map(({ key, title }) => <strong key={key} className={`stage-${key}`}>{title}</strong>)}</div>
+    <div className="research-flow-headings">{columns.map(({ key, title }) => <strong key={key} className={`stage-${key}`}>{scene.columns?.[key] || title}</strong>)}</div>
     <div className="research-flow-canvas" role="group" aria-label={`${scene.title}的产业链图，点击节点查看详情`}>
       <ReactFlow key={scene.id} nodes={graph.nodes} edges={graph.edges} fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
         nodesDraggable={false} nodesConnectable={false} edgesReconnectable={false}

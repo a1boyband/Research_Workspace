@@ -14,7 +14,6 @@ type Data = {
   events: Row[];
   legacyDecisionAlerts: Row[];
   eventStockNames: Row[];
-  legacySourceConfigs: Row[];
   routes: Row[];
   rsshubArticles: Row[];
   rsshubArticleCounts: Row[];
@@ -960,97 +959,6 @@ export function InformationSources({
               <p className="empty">尚未配置本机 RSSHub 路由。</p>
             )}
           </div>
-          {data.rsshubArticles.some((item) => !item.route_id) && (
-            <details className="v2-information-detail app-legacy-sources">
-              <summary>
-                查看历史或已删除路由的文章（
-                {data.rsshubArticleCounts.find((item) => !item.route_id)
-                  ?.total || 0}
-                ）
-              </summary>
-              <div className="table-scroll">
-                <table className="app-source-table">
-                  <thead>
-                    <tr>
-                      <th>产业方向</th>
-                      <th>文章</th>
-                      <th>日期</th>
-                      <th>研判状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.rsshubArticles
-                      .filter((item) => !item.route_id)
-                      .map((item) => (
-                        <tr key={item.id}>
-                          <td>{item.technology_name}</td>
-                          <td>
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {item.title}
-                            </a>
-                          </td>
-                          <td>{shortDate(item.published_at)}</td>
-                          <td>
-                            {item.status === "verified"
-                              ? "已核查原文"
-                              : item.status === "irrelevant"
-                                ? "不相关"
-                                : "待研判"}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-          {data.legacySourceConfigs.some(
-            (item) => item.kind !== "rsshub_local",
-          ) && (
-            <details className="v2-information-detail app-legacy-sources">
-              <summary>
-                查看 v1.0 历史信息源（
-                {
-                  data.legacySourceConfigs.filter(
-                    (item) => item.kind !== "rsshub_local",
-                  ).length
-                }
-                ）
-              </summary>
-              <p className="app-source-note">
-                这些历史直连 RSS 来源已归档，不参与本机 RSSHub
-                拉取；原始配置保留在数据库中。
-              </p>
-              <div className="table-scroll">
-                <table className="app-source-table">
-                  <thead>
-                    <tr>
-                      <th>来源</th>
-                      <th>领域</th>
-                      <th>原始地址</th>
-                      <th>状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.legacySourceConfigs
-                      .filter((item) => item.kind !== "rsshub_local")
-                      .map((item) => (
-                        <tr key={item.id}>
-                          <td>{item.name}</td>
-                          <td>{item.domain_name || "—"}</td>
-                          <td>{item.feed_url || "—"}</td>
-                          <td>历史归档</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
         </section>
       ) : (
         <section className="panel v2-panel">

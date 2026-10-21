@@ -47,6 +47,33 @@ export function buildDemandMapView(name: string, portrait: Row, evidence: Row[] 
     detail: driverText || "需求证据待补充", sourceUrls: driver.sourceUrls || [],
   };
 
+  if (/^物理\s*AI$/i.test(name)) {
+    const actors: Row[] = Array.isArray(portrait.actors) ? portrait.actors : [];
+    const findActor = (pattern: RegExp) => actors.find((actor) => pattern.test(`${actor.company || ""} ${actor.claim || ""} ${actor.application || ""}`) && urlsOf([actor]).length);
+    const softbank = findActor(/软银.*线束|线束.*软银|线束/);
+    const abb = findActor(/ABB.*服装|服装.*ABB|Fashion Inductor|服装物流/);
+    const kuka = findActor(/库卡.*汽车|KUKA.*汽车|汽车工厂/);
+    const scene = (id: string, title: string, actor: Row | undefined, note: string): DemandMapNode => ({
+      id, title, detail: actor ? String(actor.claim || actor.application || note) : note,
+      sourceUrls: actor ? urlsOf([actor]) : [], note: actor ? "有项目资料，规模化采用待核验" : "场景待补证",
+      status: actor && actor.reviewState !== "carried_forward" ? "sourced" : "to_verify", routeIds: [],
+    });
+    return {
+      demand: { ...demand, title: "机器人从仿真训练走向真实工业任务", note: "任务需求与规模化采用需分别验证" },
+      bottlenecks: [
+        { id: "b-sim", title: "仿真到现实的性能差距", detail: String(rawBottlenecks.find((row) => /仿真|现实|Sim.to.Real/i.test(String(row.name)))?.impact || "真实环境中的可靠性和迁移效果待验证"), sourceUrls: urlsOf(rawBottlenecks.filter((row) => /仿真|现实|Sim.to.Real/i.test(String(row.name)))), note: "迁移精度与真实任务成功率" },
+        { id: "b-manipulation", title: "柔性操作与接触控制", detail: "线束等非刚性物体的抓取、定位和装配，需要在真实任务中验证成功率与稳定性。", sourceUrls: softbank ? urlsOf([softbank]) : [], note: "线束、抓取与精细装配", status: softbank ? "sourced" : "to_verify" },
+        { id: "b-hardware", title: "机器人硬件可靠性", detail: "当前资料提到灵巧手良率，但缺少同口径的量化测试；不可据此推断整个产业的良率水平。", sourceUrls: urlsOf(rawBottlenecks.filter((row) => /灵巧手|良率/.test(String(row.name)))), note: "灵巧手良率尚待量化", status: "to_verify" },
+      ],
+      paths: [
+        scene("p-assembly", "线束处理与工业装配", softbank, "真实装配任务的采用和规模待核验"),
+        scene("p-logistics", "物流拣选与分拣", abb, "物流拣选任务的实际效果待核验"),
+        scene("p-factory", "汽车工厂机器人调度", kuka, "工厂部署与物理AI模型采用关系待核验"),
+      ],
+      details, rawRouteCount: rawRoutes.length,
+    };
+  }
+
   // Glass substrate research currently contains both solution architectures and their
   // manufacturing steps. Keep every source in details, but show the two industry
   // scenarios as a small decision map. The optical scenario remains explicitly unverified.

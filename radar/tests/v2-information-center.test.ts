@@ -14,7 +14,7 @@ import {
   publicInformationUrl,
 } from "../src/lib/v2/manual-information";
 import { mergedInformation } from "../src/app/information-center";
-import { recordRsshubCandidate } from "../src/lib/v2/rsshub";
+import { recordRsshubCandidate, saveRoute, deleteRoute } from "../src/lib/v2/rsshub";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "../src/lib/v2/information-display";
 
 test("information types have exactly three display filters and event prefixes are presentation-only", () => {
@@ -145,8 +145,9 @@ test("RSSHub pull records a pending lead rather than unverified evidence", () =>
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const routeId = saveRoute(db, { domainId, name: "玻璃基板话题", path: "/cls/subject/11626" });
   const lead = {
-    routeId: null,
+    routeId,
     technologyId,
     technologyName: "玻璃基板/TGV",
     title: "玻璃基板试产消息",
@@ -158,5 +159,19 @@ test("RSSHub pull records a pending lead rather than unverified evidence", () =>
   assert.equal(recordRsshubCandidate(db, lead), false);
   assert.equal(snapshot(db).rsshubArticles.length, 1);
   assert.equal(snapshot(db).evidence.length, 0);
+  deleteRoute(db, routeId);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM rsshub_articles WHERE route_id IS NULL").get() as {n:number}).n, 0);
+  db.close();
+});
+
+test("a followed topic can keep route articles without creating an industry", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "物理AI");
+  const routeId = saveRoute(db, { domainId, name: "财联社话题：机器人", path: "/cls/subject/12345" });
+  const article = { routeId, technologyId: null, technologyName: "机器人", title: "机器人进展", url: "https://example.com/robot", publishedAt: null, summary: "待研究" };
+  assert.equal(recordRsshubCandidate(db, article), true);
+  assert.equal(recordRsshubCandidate(db, article), false);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM technologies").get() as {n:number}).n, 0);
+  assert.equal(snapshot(db).rsshubArticles.length, 1);
   db.close();
 });

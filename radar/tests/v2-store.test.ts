@@ -6,7 +6,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { forecastEstimateUsable } from "../src/lib/v2/forecast";
 import { displayCoreLeaders } from "../src/lib/v2/candidate-summary";
-import { openStore, createDomain, saveDomain, addMediaTags, addCoreCompanyTags, deleteCoreCompanyTag, saveForecastInstitutionRule, deleteForecastInstitutionRule, applyForecastInstitutionResults, deleteDomain, createTechnology, deleteTechnology, recordDiscoveredTechnology, saveTechnology, applyTechnologyAiAssessment, applyCandidateL1Assessment, applyCandidateOutlook, addEvidence, evidenceStance, setEvidenceScope, addGate, review, verifyAllEvidence, snapshot } from "../src/lib/v2/store";
+import { openStore, createDomain, renameDomain, saveDomain, addMediaTags, addCoreCompanyTags, deleteCoreCompanyTag, saveForecastInstitutionRule, deleteForecastInstitutionRule, applyForecastInstitutionResults, deleteDomain, createTechnology, deleteTechnology, recordDiscoveredTechnology, saveTechnology, applyTechnologyAiAssessment, applyCandidateL1Assessment, applyCandidateOutlook, addEvidence, evidenceStance, setEvidenceScope, addGate, review, verifyAllEvidence, snapshot } from "../src/lib/v2/store";
+
+test("renaming a domain preserves its technologies, media tags and core-company associations", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "AI");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  addMediaTags(db, domainId, "OFC");
+  addCoreCompanyTags(db, domainId, "NVIDIA");
+  renameDomain(db, domainId, "芯片半导体");
+  assert.equal((db.prepare("SELECT name FROM domains WHERE id=?").get(domainId) as { name: string }).name, "芯片半导体");
+  assert.equal((db.prepare("SELECT domain_id FROM technologies WHERE id=?").get(technologyId) as { domain_id: string }).domain_id, domainId);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM research_tags WHERE domain_id=?").get(domainId) as { n: number }).n, 1);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM domain_leaders WHERE domain_id=?").get(domainId) as { n: number }).n, 1);
+  assert.throws(() => renameDomain(db, domainId, ""), /不能为空/);
+  db.close();
+});
 
 test("positive evidence enters automatically while reverse evidence alerts and awaits review", () => {
   const db = openStore(":memory:");

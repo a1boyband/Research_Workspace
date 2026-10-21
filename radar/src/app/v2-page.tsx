@@ -39,7 +39,6 @@ type Data = {
   legacyInformation: Row[];
   legacyDecisionAlerts: Row[];
   eventStockNames: Row[];
-  legacySourceConfigs: Row[];
   manualInformationUrls: Row[];
   gates: Row[];
   events: Row[];
@@ -66,7 +65,6 @@ const empty: Data = {
   legacyInformation: [],
   legacyDecisionAlerts: [],
   eventStockNames: [],
-  legacySourceConfigs: [],
   manualInformationUrls: [],
   gates: [],
   events: [],
@@ -244,6 +242,8 @@ export default function V2Page() {
   const [collapsed, setCollapsed] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [editingTechnologyId, setEditingTechnologyId] = useState("");
+  const [editingDomainId, setEditingDomainId] = useState("");
+  const [editingDomainName, setEditingDomainName] = useState("");
   const [tagTab, setTagTab] = useState<"media" | "company" | "forecast">("media");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
@@ -545,7 +545,10 @@ export default function V2Page() {
                     return (
                       <div key={domain.id} className="v2-data-entry">
                         <div className="v2-data-row v2-domain-grid">
-                          <strong>{domain.name}</strong>
+                          {editingDomainId === domain.id ? <label className="v2-domain-name-edit"><span>一级领域名称</span><input autoFocus maxLength={80} value={editingDomainName} onChange={(event) => setEditingDomainName(event.target.value)} onKeyDown={(event) => {
+                            if (event.key === "Enter") { event.preventDefault(); if (!busy && editingDomainName.trim()) void run("domain.rename", { id: domain.id, name: editingDomainName.trim() }, "领域名称已更新").then((result) => { if (result !== null) setEditingDomainId(""); }); }
+                            if (event.key === "Escape") setEditingDomainId("");
+                          }} /></label> : <strong>{domain.name}</strong>}
                           <div className="v2-chip-list">
                             {companies.length ? companies.map((leader) => (
                               <span className={`v2-color-chip tone-${chipTone(leader.name)}`} key={leader.id}>{leader.name}</span>
@@ -556,7 +559,11 @@ export default function V2Page() {
                               <span className={`v2-color-chip tone-${chipTone(tag.label)}`} key={tag.id}>{tag.label}</span>
                             )) : <span className="v2-muted">暂无媒体标签</span>}
                           </div>
-                          <div className="v2-row-actions">
+                          <div className="v2-row-actions v2-domain-actions">
+                          {editingDomainId === domain.id ? <>
+                            <button type="button" disabled={Boolean(busy) || !editingDomainName.trim()} onClick={() => { void run("domain.rename", { id: domain.id, name: editingDomainName.trim() }, "领域名称已更新").then((result) => { if (result !== null) setEditingDomainId(""); }); }}>保存</button>
+                            <button type="button" disabled={Boolean(busy)} onClick={() => setEditingDomainId("")}>取消</button>
+                          </> : <button type="button" disabled={Boolean(busy)} onClick={() => { setEditingDomainId(domain.id); setEditingDomainName(domain.name); }}>编辑</button>}
                           <button
                             type="button"
                             disabled={Boolean(busy) || !companies.length || scanning}
@@ -751,12 +758,6 @@ export default function V2Page() {
               domains={data.domains.map((item) => ({
                 id: item.id,
                 name: item.name,
-              }))}
-              technologies={data.technologies.map((item) => ({
-                id: item.id,
-                domain_id: item.domain_id,
-                name: item.name,
-                watch_state: item.watch_state,
               }))}
               subscriptions={data.routes.map((item) => ({
                 id: item.id,

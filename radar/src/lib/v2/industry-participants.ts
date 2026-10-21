@@ -11,7 +11,11 @@ export type Participant = {
 export type ParticipantTier = { level: "L1" | "L2" | "L3"; title: string; focus: string; companies: Participant[] };
 
 const normalize = (name: string) => name.normalize("NFKC").toLocaleLowerCase().trim()
-  .replace(/samsung e-m|samsung electro-mechanics/g, "samsung electro-mechanics");
+  .replace(/samsung e-m|samsung electro-mechanics/g, "samsung electro-mechanics")
+  .replace(/^(nvidia|英伟达)$/, "nvidia")
+  .replace(/^(kuka|库卡)$/, "kuka")
+  .replace(/^(abb robotics|abb)$/, "abb")
+  .replace(/^(neura robotics|neura)$/, "neura");
 const urls = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && /^https:\/\//i.test(item)) : [];
 export const actorLevels = (row: Row): Array<ParticipantTier["level"]> => {
   const explicit = Array.isArray(row.participantLevels) ? row.participantLevels : [row.participantLevel];
@@ -37,6 +41,7 @@ const unique = (companies: Participant[]) => {
 
 export function buildParticipantTiers(name: string, leaders: CandidateLeader[], aiLeaders: CandidateLeader[], actors: Row[]): ParticipantTier[] {
   const glass = /玻璃基板|TGV/i.test(name);
+  const physicalAi = /^物理\s*AI$/i.test(name);
   const allLeaders = unique([...leaders, ...aiLeaders].filter((item) => item?.name).map((item) => ({
     name: item.name, role: item.influence === "manual" ? "路线观察" : item.influence === "route_choice" ? "路线选择" : "需求 / 架构",
     scope: item.scope || "目标路线待核验", sourceUrls: urls(item.sourceUrls),
@@ -64,15 +69,15 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
     .map(([, rows]) => actor(String(rows[0].company), level));
   const hasRole = (company: string) => byCompany.has(normalize(company)) || allLeaders.some((item) => normalize(item.name) === normalize(company));
   return [
-    { level: "L1", title: "需求与架构牵头企业", focus: "需求、架构选择与采用意愿", companies: unique([
+    { level: "L1", title: "需求与架构牵头企业", focus: physicalAi ? "需求、模型架构与平台方向；不代表采购关系" : "需求、架构选择与采用意愿", companies: unique([
       ...allLeaders, ...inLevel("L1"),
       ...(glass && !allLeaders.some((item) => normalize(item.name) === "tsmc") ? [{ name: "TSMC", role: "替代路线观察", scope: "CoWoS / CoPoS 与玻璃路线的选择待核验", sourceUrls: [], status: "candidate" as const }] : []),
     ]) },
-    { level: "L2", title: "技术与产业化牵头企业", focus: "中试、良率、客户验证与量产", companies: unique([
+    { level: "L2", title: "技术与产业化牵头企业", focus: physicalAi ? "模型、机器人产品及部署验证" : "中试、良率、客户验证与量产", companies: unique([
       ...inLevel("L2"),
       ...(glass ? ["Absolics / SKC", "Samsung Electro-Mechanics", "京东方", "蓝思科技", "康宁"].filter((item) => !hasRole(item)).map((item) => actor(item, "L2")) : []),
     ]) },
-    { level: "L3", title: "关键生态参与企业", focus: "材料、设备、加工和项目交付", companies: unique([
+    { level: "L3", title: "关键生态参与企业", focus: physicalAi ? "算力、数据、仿真、零部件与集成服务" : "材料、设备、加工和项目交付", companies: unique([
       ...inLevel("L3"),
       ...(glass ? ["沃格光电"].filter((item) => !hasRole(item)).map((item) => actor(item, "L3")) : []),
     ]) },

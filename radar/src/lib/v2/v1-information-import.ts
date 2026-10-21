@@ -12,8 +12,6 @@ export function importV1Information(v1File: string, v2File: string) {
     alerts: 0,
     localRoutes: 0,
     manualUrls: 0,
-    rssCandidates: 0,
-    archivedSources: 0,
     archivedDocuments: 0,
   };
   try {
@@ -117,28 +115,12 @@ export function importV1Information(v1File: string, v2File: string) {
           ).changes,
         );
       }
-      const configInsert =
-        target.prepare(`INSERT OR IGNORE INTO legacy_source_configs
-        (id,domain_name,name,kind,channel,feed_url,hub_route,enabled,created_at) VALUES(?,?,?,?,?,?,?,?,?)`);
       const routeInsert = target.prepare(`INSERT OR IGNORE INTO rsshub_routes
         (id,domain_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at,channel,sync_range) VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
       for (const row of source
         .prepare("SELECT * FROM domain_rss_subscriptions")
         .all() as Row[]) {
         const oldDomain = v1Domains.get(String(row.domain_id)) || "";
-        counts.archivedSources += Number(
-          configInsert.run(
-            row.id,
-            oldDomain,
-            row.name,
-            row.kind,
-            row.channel || "",
-            row.feed_url,
-            row.hub_route || "",
-            row.enabled,
-            row.created_at,
-          ).changes,
-        );
         if (row.kind !== "rsshub_local" || !row.hub_route) continue;
         const domainId = v2Domains.get(
           (oldDomain === "半导体" ? "AI" : oldDomain)
@@ -188,7 +170,8 @@ export function importV1Information(v1File: string, v2File: string) {
         target.prepare(`INSERT OR IGNORE INTO legacy_source_documents
         (id,technology_name,title,url,published_at,summary,status,content_text,created_at) VALUES(?,?,?,?,?,?,?,?,?)`);
       for (const row of source
-        .prepare("SELECT * FROM source_documents")
+        .prepare(`SELECT d.* FROM source_documents d LEFT JOIN source_configs s ON s.id=d.source_id
+          WHERE s.id IS NULL OR NOT (s.kind IN ('rss','rss_custom') AND d.status<>'dismissed' AND d.technology_id IS NOT NULL)`)
         .all() as Row[]) {
         counts.archivedDocuments += Number(
           documentInsert.run(
@@ -200,33 +183,6 @@ export function importV1Information(v1File: string, v2File: string) {
             row.summary || "",
             row.status || "",
             row.content_text || "",
-            row.created_at,
-          ).changes,
-        );
-      }
-      const candidateInsert =
-        target.prepare(`INSERT OR IGNORE INTO rsshub_articles
-        (id,route_id,technology_id,technology_name,title,url,published_at,summary,content_text,status,created_at)
-        VALUES(?,NULL,?,?,?,?,?,?,?,?,?)`);
-      for (const row of source
-        .prepare(
-          `SELECT d.* FROM source_documents d JOIN source_configs s ON s.id=d.source_id
-        WHERE s.kind IN ('rss','rss_custom') AND d.status<>'dismissed' AND d.technology_id IS NOT NULL`,
-        )
-        .all() as Row[]) {
-        const tech = mapTechnology(row.technology_id);
-        if (!tech.id) continue;
-        counts.rssCandidates += Number(
-          candidateInsert.run(
-            row.id,
-            tech.id,
-            tech.name,
-            row.title,
-            row.url,
-            row.published_at,
-            row.summary || "",
-            row.content_text || "",
-            "pending",
             row.created_at,
           ).changes,
         );

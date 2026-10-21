@@ -448,6 +448,9 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     if (technology.watch_state !== "watched") throw new Error("只有已观察的产业方向可以生成产业研究画像");
     const profile = loadProfile(db);
     const name = String(technology.name);
+    const physicalAi = /^物理\s*AI$/i.test(name);
+    const physicalAiRouteGuidance = physicalAi ? "物理AI请分别研究模型/软件、机器人硬件、仿真/数据基础设施三条相互支撑的链；机器人基础模型、VLA、世界模型属于不同技术维度，不得写成互斥落地方案。下游应用必须是真实任务，机器人整机是产品，仿真训练和机器人开发是支撑流程。明确区分演示、试点、付费部署。" : "";
+    const physicalAiCompanyGuidance = physicalAi ? "物理AI的 L1/L2/L3 表示参与深度，不表示上中下游位置。chainStages 在模型链中分别对应输入数据、算力或工具、模型/训练方法、可部署模型或平台、真实任务；公司名称不能代替产品或技术节点。一个企业可跨多链多环节，只有资料明确说明的集成/合作才建立关系。" : "";
     const askPortrait = (kind: string, prompt: string) =>
       cachedAnalysis(db, profile, kind, technologyId, prompt, () => askModel(db, profile, kind, prompt, jobId));
     const priorRows = db.prepare(
@@ -497,7 +500,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     completeJobStep(db, jobId);
     const routeSources = [...new Map([...mapLocalSources, ...routeSearch].map((item) => [item.url, item])).values()].slice(0, 8);
     const routeRaw = await askPortrait("industry-routes",
-      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`);
+      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。${physicalAiRouteGuidance}给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`);
     completeJobStep(db, jobId);
     const freshRoutes = sourcedPortraitItems(routeRaw.routes, routeSources, (row, urls) => ({
       id: randomUUID(), name: portraitText(row.name, 120), application: portraitText(row.application, 160),
@@ -541,7 +544,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           continue;
         }
         const raw = await askModel(db, profile, "industry-company",
-          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
+          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
         const companyActors: Row[] = [];
         for (const position of (Array.isArray(raw.positions) ? raw.positions : []).slice(0, 6)) {
           const urls = portraitCitations(position, sources).filter((url) => {

@@ -26,6 +26,7 @@ import {
   addCoreCompanyTags,
   addGate,
   createDomain,
+  renameDomain,
   deleteDomain,
   deleteCoreCompanyTag,
   createTechnology,
@@ -133,6 +134,9 @@ export async function POST(request: Request) {
     switch (action) {
       case "domain.create":
         result = createDomain(db, payload.name);
+        break;
+      case "domain.rename":
+        renameDomain(db, payload.id, payload.name);
         break;
       case "domain.save":
         saveDomain(db, payload);

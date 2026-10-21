@@ -243,13 +243,12 @@ export function snapshot(db = getStore()) {
     legacyInformation: all("SELECT * FROM legacy_information ORDER BY published_at DESC,created_at DESC"),
     legacyDecisionAlerts: all("SELECT * FROM legacy_decision_alerts ORDER BY created_at DESC"),
     eventStockNames: all("SELECT ticker,company_name FROM stock_profiles GROUP BY ticker"),
-    legacySourceConfigs: all("SELECT * FROM legacy_source_configs ORDER BY created_at DESC"),
     manualInformationUrls: all("SELECT * FROM manual_information_urls ORDER BY created_at DESC"),
     gates: all("SELECT * FROM gates ORDER BY created_at DESC"),
     events: all("SELECT ev.*,e.url AS evidence_url FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC"),
     routes: all("SELECT * FROM rsshub_routes ORDER BY created_at DESC"),
-    rsshubArticles: all("SELECT id,route_id,technology_id,technology_name,title,url,published_at,status,last_checked_at,last_error,created_at FROM rsshub_articles ORDER BY created_at DESC LIMIT 500"),
-    rsshubArticleCounts: all("SELECT route_id,count(*) AS total FROM rsshub_articles GROUP BY route_id"),
+    rsshubArticles: all("SELECT id,route_id,technology_id,technology_name,title,url,published_at,status,last_checked_at,last_error,created_at FROM rsshub_articles WHERE route_id IS NOT NULL ORDER BY created_at DESC LIMIT 500"),
+    rsshubArticleCounts: all("SELECT route_id,count(*) AS total FROM rsshub_articles WHERE route_id IS NOT NULL GROUP BY route_id"),
     profiles: all(
       "SELECT id,name,base_url,model,task_model,api_key_cipher <> '' AS has_key,created_at,updated_at FROM ai_profiles ORDER BY created_at",
     ),
@@ -280,6 +279,18 @@ export function createDomain(db: DatabaseSync, name: unknown) {
   );
   audit(db, "domain", id, "create", { name });
   return id;
+}
+
+export function renameDomain(db: DatabaseSync, idValue: unknown, nameValue: unknown) {
+  const id = required(idValue, "一级领域ID", 100);
+  const name = required(nameValue, "一级领域名称", 80);
+  const previous = db.prepare("SELECT name FROM domains WHERE id=?").get(id) as Row | undefined;
+  if (!previous) throw new Error("一级领域不存在");
+  if (db.prepare("SELECT 1 FROM domains WHERE id<>? AND name=? COLLATE NOCASE").get(id, name))
+    throw new Error("一级领域名称已存在");
+  if (previous.name === name) return;
+  db.prepare("UPDATE domains SET name=? WHERE id=?").run(name, id);
+  audit(db, "domain", id, "rename", { from: previous.name, to: name });
 }
 
 const splitTags = (value: unknown, label: string, maxLength: number) => {

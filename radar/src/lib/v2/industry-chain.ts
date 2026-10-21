@@ -18,6 +18,8 @@ export type ChainScene = {
   title: string;
   note: string;
   items: ChainItem[];
+  columns?: Partial<Record<ChainStage, string>>;
+  links?: { source: string; target: string; sourceUrls: string[] }[];
 };
 
 const stages: ChainStage[] = ["material", "equipment", "process", "product", "application"];
@@ -52,6 +54,7 @@ export const actorStages = (actor: Row): ChainStage[] => {
 export function buildIndustryChainScenes(name: string, portrait: Row, demandMap: DemandMapView): ChainScene[] {
   const routes: Row[] = Array.isArray(portrait.routes) ? portrait.routes : [];
   const actors: Row[] = Array.isArray(portrait.actors) ? portrait.actors : [];
+  if (/^物理\s*AI$/i.test(name)) return buildPhysicalAiScenes(routes, actors);
   const scenes = demandMap.paths.map((path, pathIndex): ChainScene => {
     const focus = new Set(path.routeIds || []);
     const isGlass = /玻璃基板|TGV/i.test(name) && path.id === "p-glass";
@@ -137,5 +140,61 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
         pending("p-rf-mems", "application", "射频 / MEMS 器件"),
       ] });
   }
+  return scenes;
+}
+
+function buildPhysicalAiScenes(routes: Row[], actors: Row[]): ChainScene[] {
+  const actor = (pattern: RegExp) => actors.find((row) => pattern.test(`${row.company || ""} ${row.claim || ""} ${row.application || ""}`) && urls(row.sourceUrls).length);
+  const route = (pattern: RegExp) => routes.find((row) => pattern.test(clean(row.name)) && urls(row.sourceUrls).length);
+  const node = (id: string, stage: ChainStage, title: string, source?: Row, detail?: string): ChainItem => ({
+    id, stage, title, detail: detail || clean(source?.claim || source?.description || "环节作用和实际采用关系待核验"),
+    companies: source?.company ? [clean(source.company)] : [],
+    sourceUrls: urls(source?.sourceUrls), routeIds: [],
+    status: source && source.reviewState !== "carried_forward" && urls(source.sourceUrls).length ? "sourced" : "to_verify",
+  });
+  const nvidiaData = actor(/英伟达.*Cosmos|NVIDIA.*Cosmos|Cosmos.*模型|Cosmos.*数据/);
+  const nvidiaSim = actor(/英伟达.*Isaac Sim|NVIDIA.*Isaac Sim|Isaac Sim|Omniverse/);
+  const google = actor(/Google DeepMind.*Gemini Robotics|Gemini Robotics 2/);
+  const softbank = actor(/软银.*线束|线束/);
+  const abb = actor(/ABB.*RobotStudio|RobotStudio/);
+  const kuka = actor(/库卡.*KUKA AMP|KUKA AMP/);
+  const neura = actor(/NEURA.*4NE1|4NE1/);
+  const foundation = route(/机器人基础模型/);
+  const vla = route(/视觉语言动作|VLA/);
+  const magnet = route(/磁体/);
+  const scenes: ChainScene[] = [
+    { id: "physical-model", title: "模型与软件 → 真实任务", note: "模型类型是互补维度，不把基础模型、VLA 和世界模型当作互斥路线。演示不等于规模化部署。",
+      columns: { material: "输入 · 操作与训练数据", equipment: "支撑 · 训练算力", process: "核心 · 模型架构", product: "输出 · 动作与控制", application: "验证 · 真实任务" },
+      items: [
+        node("model:data", "material", "操作与合成训练数据", nvidiaData),
+        node("model:compute", "equipment", "模型训练与推理算力", undefined, "现有画像尚未把具体算力产品与本场景的训练流程逐一对应。"),
+        node("model:foundation", "process", "机器人基础模型", foundation),
+        node("model:vla", "process", "视觉—语言—动作模型（VLA）", vla),
+        node("model:action", "product", "Gemini Robotics 2 动作模型", google),
+        node("model:task", "application", "机器人抓取与放置演示", google, "有机器人抓取与放置演示来源，客户采购和生产线部署待验证。"),
+      ], links: google?.reviewState !== "carried_forward" && google ? [{ source: "model:action", target: "model:task", sourceUrls: urls(google.sourceUrls) }] : [] },
+    { id: "physical-hardware", title: "机器人硬件 → 工业任务", note: "整机是产品，汽车工厂和物流作业才是应用；磁材与具体机器人产品的供应关系尚未建立。",
+      columns: { material: "输入 · 零部件材料", equipment: "支撑 · 执行与感知", process: "核心 · 整机集成", product: "输出 · 机器人产品", application: "验证 · 工业任务" },
+      items: [
+        { ...node("hardware:magnet", "material", "磁性材料（用途待核验）", magnet), status: "to_verify" },
+        node("hardware:actuator", "equipment", "执行器与传感器", undefined, "当前画像缺少具体部件、供应商及其应用证据。"),
+        node("hardware:integration", "process", "机器人整机与系统集成", undefined),
+        node("hardware:robot", "product", "4NE1 人形机器人", neura),
+        node("hardware:factory", "application", "汽车工厂机器人调度", kuka),
+      ], links: [] },
+    { id: "physical-simulation", title: "仿真与数据 → 部署验证", note: "仿真平台和数据工具是支撑设施，不将其当作下游应用。仅画已有来源明确描述的集成或任务验证关系。",
+      columns: { material: "输入 · 真实与合成数据", equipment: "平台 · 仿真工具", process: "核心 · 训练与评估", product: "输出 · 开发工具", application: "验证 · 真实任务" },
+      items: [
+        node("simulation:data", "material", "物理AI训练数据工具", nvidiaData),
+        node("simulation:platform", "equipment", "Isaac Sim / Omniverse 仿真平台", nvidiaSim),
+        node("simulation:evaluation", "process", "仿真评估与 Sim-to-Real", softbank),
+        node("simulation:robotstudio", "product", "RobotStudio 仿真集成", abb),
+        node("simulation:softbank", "product", "机器人开发与部署工具", softbank),
+        node("simulation:task", "application", "线束处理任务演示", softbank, "线束处理演示有来源；工业规模部署、客户采购待核验。"),
+      ], links: [
+        ...(abb && nvidiaSim && abb.reviewState !== "carried_forward" && nvidiaSim.reviewState !== "carried_forward" ? [{ source: "simulation:platform", target: "simulation:robotstudio", sourceUrls: urls(abb.sourceUrls) }] : []),
+        ...(softbank && softbank.reviewState !== "carried_forward" ? [{ source: "simulation:softbank", target: "simulation:task", sourceUrls: urls(softbank.sourceUrls) }] : []),
+      ] },
+  ];
   return scenes;
 }

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "./direct-fetch";
-import { createTechnology } from "@/lib/v2/store";
 
 type Row = Record<string, unknown>;
 type Topic = {
@@ -480,30 +479,22 @@ export function followClsTopic(
     .get(topicId) as Row | undefined;
   if (!topic) throw new Error("财联社话题不存在，请先更新话题广场");
   if (isExcludedTopicName(String(topic.name)))
-    throw new Error("该话题已被后台过滤，不能关注为二级技术");
+    throw new Error("该话题已被后台过滤，不能关注");
   const domain = db
     .prepare("SELECT id,name FROM domains WHERE id=?")
     .get(String(domainIdInput || "")) as Row | undefined;
   if (!domain) throw new Error("一级领域不存在");
   const name = String(topic.name);
-  const existingTechnology = db
-    .prepare(
-      "SELECT id,domain_id,watch_state FROM technologies WHERE name=? COLLATE NOCASE",
-    )
-    .get(name) as Row | undefined;
-  if (existingTechnology && String(existingTechnology.domain_id) !== domain.id)
-    throw new Error(`该话题已归入其他一级领域，请选择对应领域`);
   const route = `/cls/subject/${topicId}`;
   const existingRoute = db
     .prepare(
-      "SELECT id,enabled FROM rsshub_routes WHERE domain_id=? AND path=?",
+      "SELECT id,domain_id,enabled FROM rsshub_routes WHERE path=?",
     )
-    .get(String(domain.id), route) as Row | undefined;
+    .get(route) as Row | undefined;
+  if (existingRoute && existingRoute.domain_id !== domain.id)
+    throw new Error("该话题路由已归入其他一级领域，请在 RSSHub 路由页修改归属");
   db.exec("SAVEPOINT follow_cls_topic");
   try {
-    const technologyId = existingTechnology
-      ? String(existingTechnology.id)
-      : createTechnology(db, { name, domainId: domain.id });
     const subscriptionId = existingRoute
       ? String(existingRoute.id)
       : String(
@@ -527,11 +518,8 @@ export function followClsTopic(
       db.prepare(
         "UPDATE rsshub_routes SET enabled=1,updated_at=? WHERE id=?",
       ).run(new Date().toISOString(), subscriptionId);
-    db.prepare(
-      "UPDATE technologies SET watch_state='watched',updated_at=? WHERE id=?",
-    ).run(new Date().toISOString(), technologyId);
     db.exec("RELEASE SAVEPOINT follow_cls_topic");
-    return { technologyId, subscriptionId, route };
+    return { subscriptionId, route };
   } catch (error) {
     db.exec("ROLLBACK TO SAVEPOINT follow_cls_topic");
     db.exec("RELEASE SAVEPOINT follow_cls_topic");

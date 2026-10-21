@@ -54,7 +54,7 @@ const necessityStateLabel: Record<NecessityState, string> = {
 function CommercialNecessityPanel({ name, view }: { name: string; view: NecessityView }) {
   return <section className="research-card research-necessity">
     <div className="research-card-head"><div><h4>商业必要性验证</h4><small>{name} · 六维证据诊断</small></div><span className={`research-necessity-badge ${view.verdict === "商业逻辑成立" ? "supported" : view.verdict === "商业逻辑被削弱/证伪" ? "negative" : "partial"}`}>{view.badge}</span></div>
-    <p className="research-panel-intro">不采用会损失什么？采用后的收益足以支撑量产吗？</p>
+    <p className="research-panel-intro">{/^物理\s*AI$/i.test(name) ? "不部署会损失什么？真实任务的收益足以覆盖部署和运维成本吗？" : "不采用会损失什么？采用后的收益足以支撑量产吗？"}</p>
     <div className="research-necessity-dimensions">{view.dimensions.map((item) => <div className="research-necessity-row" key={item.id}>
       <div className="research-necessity-row-head"><strong>{item.title}</strong><span className={item.state}>{necessityStateLabel[item.state]}</span></div>
       <div className={`research-necessity-track ${item.state}`} aria-hidden="true" />
@@ -95,7 +95,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, evidence, 
     catch { return []; }
   }, [technology?.core_leaders_json]);
   const participantTiers = buildParticipantTiers(String(technology?.name || ""), summary.leaders, aiLeaders, actors);
-  const commercialNecessity = buildCommercialNecessity(portrait, summary.leaders);
+  const commercialNecessity = buildCommercialNecessity(portrait, summary.leaders, String(technology?.name || ""));
   const knownEvidence = evidence.filter((item) => item.technology_id === technology?.id);
   const demandMap = useMemo(() => buildDemandMapView(String(technology?.name || ""), portrait, knownEvidence), [technology?.name, portrait, evidence]);
   const chainScenes = useMemo(() => buildIndustryChainScenes(String(technology?.name || ""), portrait, demandMap), [technology?.name, portrait, demandMap]);

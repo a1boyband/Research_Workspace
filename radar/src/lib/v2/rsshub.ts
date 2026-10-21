@@ -13,11 +13,12 @@ import { audit } from "./store";
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
 export function recordRsshubCandidate(db: DatabaseSync, input: {
-  routeId: string | null; technologyId: string; technologyName: string; title: string;
+  routeId: string | null; technologyId: string | null; technologyName: string; title: string;
   url: string; publishedAt: string | null; summary: string; content?: string;
 }) {
-  const existing = db.prepare("SELECT id FROM rsshub_articles WHERE technology_id=? AND url=?")
-    .get(input.technologyId, input.url) as Row | undefined;
+  const existing = input.technologyId
+    ? db.prepare("SELECT id FROM rsshub_articles WHERE technology_id=? AND url=?").get(input.technologyId, input.url)
+    : db.prepare("SELECT id FROM rsshub_articles WHERE technology_id IS NULL AND route_id IS ? AND url=?").get(input.routeId, input.url);
   if (existing) return false;
   db.prepare(`INSERT INTO rsshub_articles(id,route_id,technology_id,technology_name,title,url,published_at,summary,content_text,created_at)
     VALUES(?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), input.routeId, input.technologyId, input.technologyName,
@@ -64,8 +65,17 @@ export function saveRoute(db: DatabaseSync, input: Row) {
   return id;
 }
 export function deleteRoute(db: DatabaseSync, id: string) {
-  db.prepare("DELETE FROM rsshub_routes WHERE id=?").run(id);
-  audit(db, "rsshub_route", id, "delete", {});
+  db.exec("SAVEPOINT rsshub_route_delete");
+  try {
+    const deletedArticles = db.prepare("DELETE FROM rsshub_articles WHERE route_id=?").run(id).changes;
+    db.prepare("DELETE FROM rsshub_routes WHERE id=?").run(id);
+    audit(db, "rsshub_route", id, "delete", { deletedArticles });
+    db.exec("RELEASE SAVEPOINT rsshub_route_delete");
+  } catch (error) {
+    db.exec("ROLLBACK TO SAVEPOINT rsshub_route_delete");
+    db.exec("RELEASE SAVEPOINT rsshub_route_delete");
+    throw error;
+  }
 }
 export async function previewRoute(path: string) {
   return previewLocalRssHub(localRssHubRoute(path));
@@ -127,6 +137,7 @@ export async function pullRoutes(db: DatabaseSync) {
         const syncDays = Number(route.sync_range);
         if ([30, 60, 90].includes(syncDays) && (!Number.isFinite(Date.parse(published)) ||
           Date.parse(published) < Date.now() - syncDays * 86_400_000)) continue;
+        let matchedTechnology = false;
         for (const technology of technologies) {
           if (
             topic &&
@@ -140,8 +151,19 @@ export async function pullRoutes(db: DatabaseSync) {
           )
             continue;
           try {
+            matchedTechnology = true;
             if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
               technologyName: String(technology.name), title, url,
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
+              summary: summaryText })) summary.added++;
+          } catch {
+            continue;
+          }
+        }
+        if (topic && !matchedTechnology) {
+          try {
+            if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: null,
+              technologyName: String(topic.name), title, url,
               publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
               summary: summaryText })) summary.added++;
           } catch {

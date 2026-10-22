@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Stage } from "./domain";
+import { validateDemandLayout, validateParticipantLayout, type MapPanel } from "./industry-map-edits";
 
 type Row = Record<string, any>;
 const stamp = () => new Date().toISOString();
@@ -33,6 +34,7 @@ export function openStore(file: string) {
     CREATE TABLE IF NOT EXISTS technology_proposals(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,definition TEXT NOT NULL,leaders_json TEXT NOT NULL,evidence_urls_json TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'proposed',decision_note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS theses(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,bottleneck TEXT NOT NULL DEFAULT '',demand_driver TEXT NOT NULL DEFAULT '',solution TEXT NOT NULL DEFAULT '',alternatives TEXT NOT NULL DEFAULT '',commercial_necessity TEXT NOT NULL DEFAULT '',economics TEXT NOT NULL DEFAULT '',scores_json TEXT NOT NULL DEFAULT '{}',score INTEGER,coverage INTEGER NOT NULL DEFAULT 0,review_state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,evidence_urls_json TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,score_model_version INTEGER NOT NULL DEFAULT 1,floor_score REAL,scored_weight_coverage INTEGER NOT NULL DEFAULT 0,verified_coverage INTEGER NOT NULL DEFAULT 0,levels_json TEXT NOT NULL DEFAULT '{}',score_details_json TEXT NOT NULL DEFAULT '{}',commercial_state TEXT NOT NULL DEFAULT 'S0',risk_state TEXT NOT NULL DEFAULT 'normal',missing_gates_json TEXT NOT NULL DEFAULT '[]',scope_route TEXT NOT NULL DEFAULT '',scope_application TEXT NOT NULL DEFAULT '',scope_bottleneck TEXT NOT NULL DEFAULT '',evidence_snapshot_json TEXT NOT NULL DEFAULT '[]',change_reason TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS industry_portraits(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,version INTEGER NOT NULL,portrait_json TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(technology_id,version));
+    CREATE TABLE IF NOT EXISTS industry_map_edits(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,panel TEXT NOT NULL CHECK(panel IN ('demand','participants')),data_json TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,panel));
     CREATE TABLE IF NOT EXISTS stock_profiles(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,company_name TEXT NOT NULL,quadrant TEXT NOT NULL,x REAL NOT NULL,y REAL NOT NULL,summary TEXT NOT NULL DEFAULT '',rationale TEXT NOT NULL DEFAULT '',factors_json TEXT NOT NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,UNIQUE(technology_id,ticker));
     CREATE TABLE IF NOT EXISTS stock_watch_history(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,watched INTEGER NOT NULL DEFAULT 1,first_watched_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,ticker));
     CREATE TABLE IF NOT EXISTS stock_quotes(ticker TEXT PRIMARY KEY,payload_json TEXT NOT NULL,fetched_at TEXT NOT NULL,last_error TEXT);
@@ -236,6 +238,7 @@ export function snapshot(db = getStore()) {
     discoveries: all("SELECT * FROM technology_discoveries ORDER BY updated_at DESC LIMIT 200"),
     discoveryProfiles: all("SELECT * FROM technology_discovery_profiles ORDER BY updated_at DESC"),
     industryPortraits: all("SELECT p.* FROM industry_portraits p JOIN (SELECT technology_id,max(version) AS version FROM industry_portraits GROUP BY technology_id) latest ON latest.technology_id=p.technology_id AND latest.version=p.version ORDER BY p.created_at DESC"),
+    industryMapEdits: all("SELECT * FROM industry_map_edits ORDER BY updated_at DESC"),
     evidence: all(
       "SELECT * FROM evidence ORDER BY collected_at DESC",
     ),
@@ -265,6 +268,22 @@ export function snapshot(db = getStore()) {
       "SELECT * FROM configuration_errors ORDER BY created_at DESC LIMIT 100",
     ),
   };
+}
+
+export function saveIndustryMapEdit(db: DatabaseSync, technologyId: unknown, panelValue: unknown, value: unknown, confirmedValue: unknown) {
+  const id = required(technologyId, "产业方向", 100);
+  const panel = String(panelValue) as MapPanel;
+  if (panel !== "demand" && panel !== "participants") throw new Error("画像面板无效");
+  if (!db.prepare("SELECT 1 FROM technologies WHERE id=? AND watch_state='watched'").get(id)) throw new Error("请选择已观察的产业方向");
+  const data = panel === "demand" ? validateDemandLayout(value) : validateParticipantLayout(value);
+  const previous = db.prepare("SELECT confirmed FROM industry_map_edits WHERE technology_id=? AND panel=?").get(id, panel) as Row | undefined;
+  if (previous?.confirmed && confirmedValue !== false) throw new Error("请先关闭人工已确认开关再编辑");
+  const confirmed = confirmedValue === true ? 1 : 0;
+  const updatedAt = stamp();
+  db.prepare("INSERT INTO industry_map_edits(technology_id,panel,data_json,confirmed,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(technology_id,panel) DO UPDATE SET data_json=excluded.data_json,confirmed=excluded.confirmed,updated_at=excluded.updated_at")
+    .run(id, panel, JSON.stringify(data), confirmed, updatedAt);
+  audit(db, "industry_map_edit", id, confirmed ? "confirm" : "save_draft", { panel });
+  return { technology_id: id, panel, data_json: JSON.stringify(data), confirmed, updated_at: updatedAt };
 }
 
 export function createDomain(db: DatabaseSync, name: unknown) {

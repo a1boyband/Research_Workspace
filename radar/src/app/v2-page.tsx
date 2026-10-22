@@ -23,6 +23,7 @@ import { InformationLibrary, InformationSources } from "./information-center";
 import { forecastEstimateUsable } from "@/lib/v2/forecast";
 import { displayCoreLeaders } from "@/lib/v2/candidate-summary";
 import { chipTone } from "@/lib/v2/tag-tone";
+import type { MapEditRow } from "@/lib/v2/industry-map-edits";
 import "./app-saas.css";
 import "./v2.css";
 
@@ -35,6 +36,7 @@ type Data = {
   discoveries: Row[];
   discoveryProfiles: Row[];
   industryPortraits: Row[];
+  industryMapEdits: MapEditRow[];
   evidence: Row[];
   legacyInformation: Row[];
   legacyDecisionAlerts: Row[];
@@ -59,6 +61,7 @@ const empty: Data = {
   discoveries: [],
   discoveryProfiles: [],
   industryPortraits: [],
+  industryMapEdits: [],
   evidence: [],
   legacyInformation: [],
   legacyDecisionAlerts: [],
@@ -851,6 +854,7 @@ export default function V2Page() {
               technologies={data.technologies}
               domains={data.domains}
               portraits={data.industryPortraits}
+              mapEdits={data.industryMapEdits}
               evidence={data.evidence}
               jobs={data.jobs}
               selectedId={selected?.id || ""}
@@ -858,6 +862,7 @@ export default function V2Page() {
               activeJob={selected ? activeJob("industry-portrait", selected.id) : undefined}
               busy={Boolean(busy)}
               onAnalyze={(id) => void run("industry.portrait", { id }, "产业画像任务已排队")}
+              onSaveMap={(id, panel, layout, confirmed) => run("industry.map.save", { id, panel, data: layout, confirmed }, confirmed ? "人工布局已确认" : "布局草稿已保存")}
             />
           )}
           {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs}

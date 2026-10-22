@@ -35,6 +35,7 @@ import {
   saveTechnology,
   saveDomain,
   saveForecastInstitutionRule,
+  saveIndustryMapEdit,
   deleteForecastInstitutionRule,
   setEvidenceScope,
   setRead,
@@ -187,6 +188,9 @@ export async function POST(request: Request) {
         break;
       case "industry.portrait":
         result = startIndustryPortrait(db, String(payload.id));
+        break;
+      case "industry.map.save":
+        result = saveIndustryMapEdit(db, payload.id, payload.panel, payload.data, payload.confirmed);
         break;
       case "evidence.verifyAll":
         result = verifyAllEvidence(db);

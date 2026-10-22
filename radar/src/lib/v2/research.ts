@@ -27,6 +27,7 @@ import { historicalParticipants, mergePortraitActors, mergePortraitRoutes, selec
 import { collectLocalResearchSources } from "./local-sources";
 import { refreshResearchRsshub, researchContext } from "./research-context";
 import { classifyInformation, intakeInformation } from "./information-intake";
+import { confirmedMapPrompt, parseMapEdit, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -466,14 +467,30 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const profile = loadProfile(db);
     const name = String(technology.name);
     const context = await refreshResearchRsshub(db, technologyId);
+    const mapEditRows = db.prepare("SELECT * FROM industry_map_edits WHERE technology_id=?").all(technologyId) as MapEditRow[];
+    const confirmedDemand = parseMapEdit<DemandLayout>(mapEditRows.find((row) => row.panel === "demand" && row.confirmed === 1));
+    const confirmedParticipants = parseMapEdit<ParticipantLayout>(mapEditRows.find((row) => row.panel === "participants" && row.confirmed === 1));
+    const manualMapContext = confirmedMapPrompt(confirmedDemand, confirmedParticipants);
+    const confirmedCompanyNames = [...new Set((confirmedParticipants?.tiers || []).flatMap((tier) => tier.companies.map((company) => company.name)))];
     const physicalAi = /^物理\s*AI$/i.test(name);
     const humanoid = /^人形机器人$/.test(name);
     const physicalAiRouteGuidance = physicalAi ? "物理AI请分别研究模型/软件、机器人硬件、仿真/数据基础设施三条相互支撑的链；机器人基础模型、VLA、世界模型属于不同技术维度，不得写成互斥落地方案。下游应用必须是真实任务，机器人整机是产品，仿真训练和机器人开发是支撑流程。明确区分演示、试点、付费部署。" : "";
     const physicalAiCompanyGuidance = physicalAi ? "物理AI的 L1/L2/L3 表示参与深度，不表示上中下游位置。chainStages 在模型链中分别对应输入数据、算力或工具、模型/训练方法、可部署模型或平台、真实任务；公司名称不能代替产品或技术节点。一个企业可跨多链多环节，只有资料明确说明的集成/合作才建立关系。" : "";
     const humanoidRouteGuidance = humanoid ? "人形机器人先按组成和工程依赖识别材料、关键组件（电机、减速器、丝杠、灵巧手、传感器、控制器）、制造设备、运动与操作控制、整机产品、真实下游任务，再检索对应企业。产品形态、控制能力、VLA 模型不得列为同一级互斥路线；关节和传动部件不得写成下游应用。区分产品适用、演示、客户试点、付费部署。没有来源的环节保持待核验。" : "";
     const humanoidCompanyGuidance = humanoid ? "人形机器人逐项说明企业实际提供的产品或技术、所属组件/控制/整机/任务环节和商业化证据。电机、减速器、传感器、灵巧手、控制器属于上游组件，不因面向人形机器人而自动标为整机厂商。application 只能写客户实际作业或明确标为产品适用任务，不能写关节、传动等部件。参与深度 L1/L2/L3 不等于上下游位置；只有明确的供货、集成或客户来源才能建立企业之间的关系。" : "";
-    const askPortrait = (kind: string, prompt: string) =>
-      cachedAnalysis(db, profile, kind, technologyId, prompt, () => askModel(db, profile, kind, prompt, jobId));
+    const askPortrait = (kind: string, prompt: string) => {
+      const withManual = manualMapContext ? `${prompt}\n${manualMapContext}\n人工确认的是展示结构和企业定位，沿用这些人工判断继续研究；不要要求用户为人工确认的节点再次提供证据。新增客观事实仍按原要求引用来源。` : prompt;
+      return cachedAnalysis(db, profile, kind, technologyId, withManual, () => askModel(db, profile, kind, withManual, jobId));
+    };
+    const manualCompanyContext = (company: string) => (confirmedParticipants?.tiers || [])
+      .filter((tier) => tier.companies.some((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()))
+      .map((tier) => `${tier.level} ${tier.title}：${tier.companies.find((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase())?.role || "人工定位"}`)
+      .join("；").slice(0, 350);
+    const askCompanyWithManual = (kind: string, prompt: string, _jobId?: string) => {
+      const company = prompt.match(/^只核查「([^」]+)」/)?.[1] || "";
+      const context = manualCompanyContext(company);
+      return askModel(db, profile, kind, context ? `${prompt}\n该企业人工已确认定位：${context}。按此定位继续研究，无须重复核验人工布局；新增企业事实仍须引用来源。` : prompt, jobId);
+    };
     const priorRows = db.prepare(
       "SELECT version,created_at,portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC",
     ).all(technologyId) as { version: number; created_at: string; portrait_json: string }[];
@@ -481,7 +498,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const manualLeaders = JSON.parse(String(technology.manual_core_leaders_json || "[]"));
     const aiLeaders = JSON.parse(String(technology.leaders_json || "[]"));
     // Five setup units, one per company, two commercial checks, and final save.
-    planJobSteps(db, jobId, 8 + selectPortraitCompanies(manualLeaders, aiLeaders, history, []).length);
+    planJobSteps(db, jobId, 8 + selectPortraitCompanies([...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, []).length);
     const citedItems = new Map<string, ResearchItem>();
     const remember = (items: ResearchItem[]) => items.forEach((item) => citedItems.set(item.url, item));
     const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
@@ -496,6 +513,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const demandSearch = await collect(db, profile, [
       `${name} 下游需求 工程瓶颈 原始公告 技术报告 ${context.mediaTags.slice(0, 3).join(" ")}`,
       `${name} 替代路线 失败风险 成本 良率 客户验证`,
+      ...(confirmedDemand ? [confirmedDemand.layers.flatMap((layer) => layer.nodes.map((node) => node.title)).slice(0, 6).join(" ").slice(0, 128)] : []),
     ], jobId);
     completeJobStep(db, jobId);
     const demandSources = [...new Map([...mapLocalSources, ...demandSearch].map((item) => [item.url, item])).values()].slice(0, 8);
@@ -536,7 +554,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
 
     const routes = mergePortraitRoutes(freshRoutes, priorRows);
     const candidates = selectPortraitCompanies(
-      manualLeaders,
+      [...confirmedCompanyNames, ...manualLeaders],
       aiLeaders,
       history,
       routeRaw.companies,
@@ -557,7 +575,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
         if (!sources.length) continue;
         const companyCacheKey = `industry-company:${technologyId}:${company.normalize("NFKC").trim().toLocaleLowerCase()}`;
         const companyFingerprint = analysisFingerprint(profile, "industry-company-positions", {
-          company, name, routeNames: routes.map((route) => route.name), sources,
+          company, name, routeNames: routes.map((route) => route.name), sources, manualContext: manualCompanyContext(company),
         });
         const cachedActors = readAnalysisCache<Row[]>(db, companyCacheKey, companyFingerprint);
         if (cachedActors?.length) {
@@ -567,7 +585,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           remember(sources);
           continue;
         }
-        const raw = await askModel(db, profile, "industry-company",
+        const raw = await askCompanyWithManual("industry-company",
           `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
         const companyActors: Row[] = [];
         for (const position of (Array.isArray(raw.positions) ? raw.positions : []).slice(0, 6)) {
@@ -654,6 +672,9 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const id = randomUUID();
     db.prepare("INSERT INTO industry_portraits(id,technology_id,version,portrait_json,created_at) VALUES(?,?,?,?,?)")
       .run(id, technologyId, Number(latest.version) + 1, JSON.stringify(portrait), now());
+    for (const edit of mapEditRows.filter((row) => !row.confirmed))
+      db.prepare("DELETE FROM industry_map_edits WHERE technology_id=? AND panel=? AND confirmed=0 AND updated_at=?")
+        .run(technologyId, edit.panel, edit.updated_at);
     const negativeUrls = new Set<string>(counterEvidence.flatMap((item) => item.sourceUrls || []));
     addCitedEvidence(db, technologyId, [...citedItems.values()].filter((item) => citedUrls.has(item.url)), profile, negativeUrls);
     audit(db, "industry_portrait", id, "generate", {technologyId, routeCount: routes.length, actorCount: actors.length});

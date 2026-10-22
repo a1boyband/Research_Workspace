@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { candidateDecisionSummary, leaderRole, stageName } from "@/lib/v2/candidate-summary";
 import { buildDemandMapView } from "@/lib/v2/demand-map";
 import { buildIndustryChainScenes } from "@/lib/v2/industry-chain";
-import { buildParticipantTiers, type ParticipantTier } from "@/lib/v2/industry-participants";
+import { buildParticipantTiers } from "@/lib/v2/industry-participants";
+import { type DemandLayout, type MapEditRow, type MapPanel, type ParticipantLayout } from "@/lib/v2/industry-map-edits";
+import { DemandMapPanel, ParticipantMapPanel } from "./industry-map-panels";
 import { buildCommercialNecessity, type NecessityView, type NecessityState } from "@/lib/v2/commercial-necessity";
 import { chipTone } from "@/lib/v2/tag-tone";
 import { IndustryChainFlow } from "./industry-chain-flow";
@@ -28,26 +30,6 @@ const cite = (urls?: string[]) => <span className="research-cites">{distinct(url
   <a key={url} href={url} target="_blank" rel="noopener noreferrer" title={url}>原文 {index + 1}<ExternalLink size={12} aria-hidden="true" /></a>
 )}</span>;
 
-function IndustryParticipants({ tiers }: { tiers: ParticipantTier[] }) {
-  const [selected, setSelected] = useState("");
-  const current = tiers.flatMap((tier) => tier.companies.map((company) => ({ ...company, level: tier.level })))
-    .find((company) => `${company.level}:${company.name}` === selected);
-  return <section className="research-card research-participants">
-    <div className="research-card-head"><h4>产业参与者</h4><span className="research-pill blue">按路线分层</span></div>
-    <p className="research-panel-intro">谁提出需求、谁推动产业化、谁补齐关键环节</p>
-    <div className="research-participant-legend" aria-label="企业标签颜色说明">
-      <span className="sourced">本轮有来源</span>
-      <span className="carried_forward">历史有来源，本轮未复核</span>
-      <span className="candidate">观察候选，角色待核验</span>
-    </div>
-    <div className="research-participant-tiers">{tiers.map((tier) => <div className="research-participant-tier" key={tier.level}>
-      <div className="research-tier-heading"><b>{tier.level}</b><div><strong>{tier.title}</strong><small>{tier.focus}</small></div></div>
-      {tier.companies.length ? <div className="research-participant-chips">{tier.companies.map((company) => <button type="button" key={company.name} className={`research-participant-chip ${company.status}${selected === `${tier.level}:${company.name}` ? " active" : ""}`} aria-pressed={selected === `${tier.level}:${company.name}`} onClick={() => setSelected(selected === `${tier.level}:${company.name}` ? "" : `${tier.level}:${company.name}`)}>{company.name}</button>)}</div> : <small>该层参与企业待核验</small>}
-    </div>)}</div>
-    {current ? <div className="research-participant-detail" aria-live="polite"><strong>{current.name} · {current.level} · {current.role}</strong><p>{current.scope}</p><small>{current.status === "sourced" ? "本轮画像有对应来源；角色仍限定在所述路线。" : current.status === "carried_forward" ? "沿用历史来源，本轮未取得新的角色证据；原有定位尚待复核。" : "来自研究名单，尚无当前画像中的角色证据。"}</small>{cite(current.sourceUrls)}</div> : <p className="research-panel-foot">点击企业查看定位；候选名单不等于已证实的产业角色。</p>}
-  </section>;
-}
-
 const necessityStateLabel: Record<NecessityState, string> = {
   supported: "有来源", partial: "部分证据", missing: "关键证据缺失", negative: "反向证据",
 };
@@ -65,9 +47,10 @@ function CommercialNecessityPanel({ name, view }: { name: string; view: Necessit
   </section>;
 }
 
-export function IndustryWorkspace({ technologies, domains, portraits, evidence, jobs, selectedId, onSelect, activeJob, busy, onAnalyze }: {
-  technologies: Row[]; domains: Row[]; portraits: Row[]; evidence: Row[]; jobs: Row[];
+export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, evidence, jobs, selectedId, onSelect, activeJob, busy, onAnalyze, onSaveMap }: {
+  technologies: Row[]; domains: Row[]; portraits: Row[]; mapEdits: MapEditRow[]; evidence: Row[]; jobs: Row[];
   selectedId: string; onSelect: (id: string) => void; activeJob?: Row; busy: boolean; onAnalyze: (id: string) => void;
+  onSaveMap: (id: string, panel: MapPanel, layout: DemandLayout | ParticipantLayout, confirmed: boolean) => Promise<unknown>;
 }) {
   const watched = technologies.filter((item) => item.watch_state === "watched");
   const technology = watched.find((item) => item.id === selectedId) || watched[0];
@@ -86,7 +69,6 @@ export function IndustryWorkspace({ technologies, domains, portraits, evidence, 
   }, [selectionRestored, selectedId, technology?.id, onSelect]);
   const saved = portraits.find((item) => item.technology_id === technology?.id);
   const portrait = useMemo(() => parsePortrait(saved?.portrait_json), [saved?.portrait_json]);
-  const routes = portrait.routes || [];
   const actors = portrait.actors || [];
   const domain = domains.find((item) => item.id === technology?.domain_id);
   const summary = candidateDecisionSummary(technology || {});
@@ -94,20 +76,16 @@ export function IndustryWorkspace({ technologies, domains, portraits, evidence, 
     try { const value = JSON.parse(String(technology?.core_leaders_json || "[]")); return Array.isArray(value) ? value : []; }
     catch { return []; }
   }, [technology?.core_leaders_json]);
-  const participantTiers = buildParticipantTiers(String(technology?.name || ""), summary.leaders, aiLeaders, actors);
+  const participantTiers = useMemo(() => buildParticipantTiers(String(technology?.name || ""), summary.leaders, aiLeaders, actors), [technology?.name, technology?.leaders_json, technology?.manual_core_leaders_json, technology?.core_leaders_json, portrait.actors]);
   const commercialNecessity = buildCommercialNecessity(portrait, summary.leaders, String(technology?.name || ""));
   const knownEvidence = evidence.filter((item) => item.technology_id === technology?.id);
   const demandMap = useMemo(() => buildDemandMapView(String(technology?.name || ""), portrait, knownEvidence), [technology?.name, portrait, evidence]);
   const chainScenes = useMemo(() => buildIndustryChainScenes(String(technology?.name || ""), portrait, demandMap), [technology?.name, portrait, demandMap]);
-  const [nodeKey, setNodeKey] = useState("");
   const [selectedLeaderName, setSelectedLeaderName] = useState("");
-  useEffect(() => { setNodeKey(""); setSelectedLeaderName(""); }, [technology?.id]);
+  useEffect(() => { setSelectedLeaderName(""); }, [technology?.id]);
   const selectedLeader = summary.leaders.find((item) => item.name === selectedLeaderName);
-  const mapNode = [demandMap.demand, ...demandMap.bottlenecks, ...demandMap.paths].find((item) => item.id === nodeKey);
-  const rawRoute = routes.find((route) => route.id === nodeKey);
-  const selectedNode = mapNode
-    ? { title: mapNode.title, detail: mapNode.detail, urls: mapNode.sourceUrls, status: mapNode.status }
-    : { title: rawRoute?.name || "候选路线", detail: `${rawRoute?.description || ""} ${rawRoute?.advantage ? `相对优势：${rawRoute.advantage}` : ""} ${rawRoute?.risk ? `关键风险：${rawRoute.risk}` : ""}`.trim() || "待核验", urls: rawRoute?.sourceUrls || [], status: "sourced" };
+  const demandEdit = mapEdits.find((item) => item.technology_id === technology?.id && item.panel === "demand");
+  const participantEdit = mapEdits.find((item) => item.technology_id === technology?.id && item.panel === "participants");
   const latestJob = jobs.find((item) => item.kind === "industry-portrait" && item.subject_id === technology?.id);
   const running = activeJob?.status === "running";
   const stepTotal = Number(activeJob?.steps_total || 0);
@@ -156,19 +134,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, evidence, 
       </div>
 
       <div className="research-section" id="research-demand-map"><h3>01 / 产业需求地图</h3><small>点击节点，查看商业假设、反证与原始来源</small></div>
-      <div className="research-grid3"><section className="research-card"><div className="research-card-head"><h4>需求 → 瓶颈 → 落地场景</h4><span className="research-pill blue">因果推演</span></div>
-        <div className="research-demand">
-          <button type="button" className={`research-node root ${nodeKey === "driver" ? "active" : ""}`} onClick={() => setNodeKey("driver")}> <strong>{demandMap.demand.title}</strong><em>下游系统需求</em></button>
-          <ArrowDown size={18} aria-hidden="true" />
-          <div className="research-node-grid">{demandMap.bottlenecks.map((item) => <button type="button" className={`research-node ${item.status === "to_verify" ? "pending" : ""} ${nodeKey === item.id ? "active" : ""}`} key={item.id} onClick={() => setNodeKey(item.id)}><strong>{item.title}</strong><em>{item.note || item.detail}</em></button>)}{!demandMap.bottlenecks.length && <div className="research-placeholder">工程瓶颈待核验</div>}</div>
-          <ArrowDown size={18} aria-hidden="true" />
-          <div className="research-node-grid">{demandMap.paths.map((item) => <button type="button" className={`research-node ${item.status === "to_verify" ? "pending" : ""} ${nodeKey === item.id ? "active" : ""}`} key={item.id} onClick={() => setNodeKey(item.id)}><strong>{item.title}</strong><em>{item.note || "候选落地场景"}</em></button>)}{!demandMap.paths.length && <div className="research-placeholder">方案级路径待核验；原始工艺资料可在下方查看。</div>}</div>
-        </div>
-        {nodeKey && <div className="research-insight" aria-live="polite"><strong>{selectedNode.title}</strong>{selectedNode.status === "to_verify" && <span className="research-pending-label">研究场景 · 待补证</span>}<p>{selectedNode.detail}</p>{cite(selectedNode.urls)}</div>}
-        {demandMap.rawRouteCount > 0 && <details className="research-map-details"><summary>查看完整研究资料 · {demandMap.rawRouteCount} 项</summary><p>以下按方案、工艺、设备和应用归类；不把每项工艺当作独立落地场景。</p>{demandMap.details.map((group) => <div className="research-map-group" key={group.title}><h5>{group.title}</h5>{group.routes.map((route) => <button type="button" key={route.id} className={nodeKey === route.id ? "active" : ""} onClick={() => setNodeKey(route.id)}><strong>{route.name}</strong><span>{route.reviewState === "carried_forward" ? "历史来源·本轮未复核" : route.application || "应用待核验"}</span></button>)}</div>)}</details>}
-      </section>
-        <IndustryParticipants key={technology.id} tiers={participantTiers} />
-        <CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
+      <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
       <IndustryChainFlow key={technology.id} scenes={chainScenes} />
       <div className="research-footer">{saved ? `画像 v${saved.version} · ${new Date(saved.created_at).toLocaleString("zh-CN")} · ` : "尚未生成画像 · "}{portrait.sourceStatus || "正向资料自动入库；反向线索待人工核验"}。</div>
     </>}

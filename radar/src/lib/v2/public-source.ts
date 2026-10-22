@@ -1,13 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
-import type { DatabaseSync } from "node:sqlite";
-import { enqueue, progress } from "./research";
-import { audit } from "./store";
-
-type Row = Record<string, any>;
-const now = () => new Date().toISOString();
 
 export function publicInformationUrl(input: unknown) {
   let url: URL;
@@ -32,47 +25,6 @@ export function publicInformationUrl(input: unknown) {
   )
     throw new Error("仅允许不含账号、端口及片段的公网 HTTPS 地址");
   return url.toString();
-}
-
-export function saveManualInformationUrl(db: DatabaseSync, input: Row) {
-  const technologyId = String(input.technologyId || "");
-  const technology = db
-    .prepare(
-      "SELECT name FROM technologies WHERE id=? AND watch_state='watched'",
-    )
-    .get(technologyId) as Row | undefined;
-  if (!technology) throw new Error("请先观察该产业方向，再录入 URL 信息源");
-  const url = publicInformationUrl(input.url);
-  const existing = db
-    .prepare(
-      "SELECT id FROM manual_information_urls WHERE technology_id=? AND url=?",
-    )
-    .get(technologyId, url) as Row | undefined;
-  if (existing) return String(existing.id);
-  const id = randomUUID();
-  db.prepare(
-    "INSERT INTO manual_information_urls(id,technology_id,technology_name,url,title,created_at) VALUES(?,?,?,?,?,?)",
-  ).run(
-    id,
-    technologyId,
-    technology.name,
-    url,
-    String(input.title || "")
-      .trim()
-      .slice(0, 240),
-    now(),
-  );
-  audit(db, "manual_information_url", id, "create", { technologyId, url });
-  return id;
-}
-
-export function deleteManualInformationUrl(db: DatabaseSync, id: string) {
-  const row = db
-    .prepare("SELECT url FROM manual_information_urls WHERE id=?")
-    .get(id) as Row | undefined;
-  if (!row) throw new Error("URL 信息源不存在");
-  db.prepare("DELETE FROM manual_information_urls WHERE id=?").run(id);
-  audit(db, "manual_information_url", id, "delete", { url: row.url });
 }
 
 function publicIPv4(address: string) {
@@ -180,30 +132,3 @@ export async function checkPublicInformationUrl(input: string) {
   });
 }
 
-export function startManualInformationCheck(db: DatabaseSync) {
-  return enqueue(db, "manual-url-check", "all", async (jobId) => {
-    const rows = db
-      .prepare("SELECT id,url FROM manual_information_urls ORDER BY created_at")
-      .all() as Row[];
-    if (!rows.length) throw new Error("暂无已录入的 URL 信息源");
-    let succeeded = 0;
-    let failed = 0;
-    for (const [index, row] of rows.entries()) {
-      progress(db, jobId, `核查 URL ${index + 1}/${rows.length}`);
-      try {
-        const page = await checkPublicInformationUrl(String(row.url));
-        db.prepare(
-          "UPDATE manual_information_urls SET title=CASE WHEN title='' THEN ? ELSE title END,content_text=?,last_checked_at=?,last_error=NULL WHERE id=?",
-        ).run(page.title.slice(0, 240), page.content, now(), row.id);
-        succeeded++;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        db.prepare(
-          "UPDATE manual_information_urls SET last_checked_at=?,last_error=? WHERE id=?",
-        ).run(now(), message.slice(0, 500), row.id);
-        failed++;
-      }
-    }
-    progress(db, jobId, `完成：成功 ${succeeded} 条，失败 ${failed} 条`);
-  });
-}

@@ -5,16 +5,15 @@ import {
   createDomain,
   createTechnology,
   addEvidence,
+  addCoreCompanyTags,
+  addMediaTags,
   deleteTechnology,
   snapshot,
 } from "../src/lib/v2/store";
-import {
-  saveManualInformationUrl,
-  deleteManualInformationUrl,
-  publicInformationUrl,
-} from "../src/lib/v2/manual-information";
 import { mergedInformation } from "../src/app/information-center";
-import { recordRsshubCandidate, saveRoute, deleteRoute } from "../src/lib/v2/rsshub";
+import { articleMatchesIndustry, recordRsshubCandidate, saveRoute, deleteRoute } from "../src/lib/v2/rsshub";
+import { classifyInformation, intakeInformation } from "../src/lib/v2/information-intake";
+import { researchContext } from "../src/lib/v2/research-context";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "../src/lib/v2/information-display";
 
 test("information types have exactly three display filters and event prefixes are presentation-only", () => {
@@ -101,43 +100,34 @@ test("deleted industry legacy information remains archived but disappears from c
   db.close();
 });
 
-test("manual URLs require observed industry and public HTTPS, and deduplicate", () => {
+test("RSSHub association validates domain and monitoring content needs reading", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "芯片半导体");
+  const otherDomain = createDomain(db, "物理AI");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  assert.throws(() => saveRoute(db, { domainId: otherDomain, technologyId, name: "错配", path: "/cls/subject/11626" }), /不属于/);
+  const id = saveRoute(db, { domainId, technologyId, name: "玻璃基板", path: "/cls/subject/11626" });
+  assert.equal((db.prepare("SELECT technology_id FROM rsshub_routes WHERE id=?").get(id) as { technology_id: string }).technology_id, technologyId);
+  assert.equal(articleMatchesIndustry("玻璃基板/TGV", "海目星 TGV 量产"), true);
+  assert.equal(articleMatchesIndustry("玻璃基板/TGV", "OpenAI 安全诉讼"), false);
+  assert.equal(classifyInformation("玻璃基板业务受阻 客户认证失败"), "exit");
+  intakeInformation(db, { technologyId, title: "玻璃基板业务受阻 客户认证失败", url: "https://example.com/negative" });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE technology_id=? AND read_at IS NULL").get(technologyId) as { n: number }).n, 1);
+  assert.equal((db.prepare("SELECT review_state FROM evidence WHERE url=?").get("https://example.com/negative") as { review_state: string }).review_state, "unreviewed");
+  db.close();
+});
+
+test("industry core companies take priority while media tags stay scoped to their domain", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
-  assert.throws(
-    () =>
-      saveManualInformationUrl(db, {
-        technologyId,
-        url: "https://example.com/news",
-      }),
-    /观察/,
-  );
-  db.prepare("UPDATE technologies SET watch_state='watched' WHERE id=?").run(
-    technologyId,
-  );
-  assert.throws(
-    () => publicInformationUrl("http://example.com/news"),
-    /公网 HTTPS/,
-  );
-  assert.throws(
-    () => publicInformationUrl("https://127.0.0.1/news"),
-    /公网 HTTPS/,
-  );
-  const id = saveManualInformationUrl(db, {
-    technologyId,
-    url: "https://example.com/news",
-  });
-  assert.equal(
-    saveManualInformationUrl(db, {
-      technologyId,
-      url: "https://example.com/news",
-    }),
-    id,
-  );
-  assert.equal(snapshot(db).manualInformationUrls.length, 1);
-  deleteManualInformationUrl(db, id);
-  assert.equal(snapshot(db).manualInformationUrls.length, 0);
+  addCoreCompanyTags(db, domainId, "NVIDIA、Intel");
+  addMediaTags(db, domainId, "OFC、IEEE ECTC");
+  assert.deepEqual(researchContext(db, technologyId).coreCompanies, ["Intel", "NVIDIA"]);
+  db.prepare("UPDATE technologies SET manual_core_leaders_json=? WHERE id=?")
+    .run(JSON.stringify(["京东方", "沃格光电"]), technologyId);
+  assert.deepEqual(researchContext(db, technologyId).coreCompanies, ["京东方", "沃格光电"]);
+  assert.deepEqual(researchContext(db, technologyId).mediaTags, ["IEEE ECTC", "OFC"]);
   db.close();
 });
 

@@ -11,7 +11,6 @@ export function importV1Information(v1File: string, v2File: string) {
     information: 0,
     alerts: 0,
     localRoutes: 0,
-    manualUrls: 0,
     archivedDocuments: 0,
   };
   try {
@@ -141,28 +140,6 @@ export function importV1Information(v1File: string, v2File: string) {
             row.updated_at,
             row.channel || "media",
             row.sync_range || "all",
-          ).changes,
-        );
-      }
-      const urlInsert =
-        target.prepare(`INSERT OR IGNORE INTO manual_information_urls
-        (id,technology_id,technology_name,url,title,last_checked_at,last_error,content_text,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?)`);
-      for (const row of source
-        .prepare("SELECT * FROM manual_information_urls")
-        .all() as Row[]) {
-        const tech = mapTechnology(row.technology_id);
-        counts.manualUrls += Number(
-          urlInsert.run(
-            row.id,
-            tech.id,
-            tech.name,
-            row.url,
-            row.title || "",
-            row.last_checked_at,
-            row.last_error,
-            "",
-            row.created_at,
           ).changes,
         );
       }

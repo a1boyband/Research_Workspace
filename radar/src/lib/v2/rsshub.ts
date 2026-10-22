@@ -9,6 +9,7 @@ import {
   readLocalRssHubFeed,
 } from "@/lib/server/local-rsshub";
 import { audit } from "./store";
+import { intakeInformation } from "./information-intake";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -20,6 +21,15 @@ export function recordRsshubCandidate(db: DatabaseSync, input: {
     ? db.prepare("SELECT id FROM rsshub_articles WHERE technology_id=? AND url=?").get(input.technologyId, input.url)
     : db.prepare("SELECT id FROM rsshub_articles WHERE technology_id IS NULL AND route_id IS ? AND url=?").get(input.routeId, input.url);
   if (existing) return false;
+  if (input.technologyId) {
+    const domainLead = db.prepare("SELECT id FROM rsshub_articles WHERE technology_id IS NULL AND route_id IS ? AND url=?")
+      .get(input.routeId, input.url) as Row | undefined;
+    if (domainLead) {
+      db.prepare("UPDATE rsshub_articles SET technology_id=?,technology_name=? WHERE id=?")
+        .run(input.technologyId, input.technologyName, domainLead.id);
+      return true;
+    }
+  }
   db.prepare(`INSERT INTO rsshub_articles(id,route_id,technology_id,technology_name,title,url,published_at,summary,content_text,created_at)
     VALUES(?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), input.routeId, input.technologyId, input.technologyName,
     input.title, input.url, input.publishedAt, input.summary, input.content || "", now());
@@ -30,6 +40,9 @@ export function saveRoute(db: DatabaseSync, input: Row) {
   const domainId = String(input.domainId || "");
   if (!db.prepare("SELECT 1 FROM domains WHERE id=?").get(domainId))
     throw new Error("一级领域不存在");
+  const technologyId = String(input.technologyId || "") || null;
+  if (technologyId && !db.prepare("SELECT 1 FROM technologies WHERE id=? AND domain_id=?").get(technologyId, domainId))
+    throw new Error("二级产业方向不属于所选一级领域");
   const name = String(input.name || "")
     .trim()
     .slice(0, 120);
@@ -43,10 +56,11 @@ export function saveRoute(db: DatabaseSync, input: Row) {
   const channel = ["media", "conference", "leader"].includes(String(input.channel)) ? String(input.channel) : "media";
   const syncRange = ["30", "60", "90", "all"].includes(String(input.syncRange)) ? String(input.syncRange) : "all";
   db.prepare(
-    `INSERT INTO rsshub_routes(id,domain_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at,channel,sync_range) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id,name=excluded.name,path=excluded.path,enabled=excluded.enabled,channel=excluded.channel,sync_range=excluded.sync_range,updated_at=excluded.updated_at`,
+    `INSERT INTO rsshub_routes(id,domain_id,technology_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at,channel,sync_range) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET domain_id=excluded.domain_id,technology_id=excluded.technology_id,name=excluded.name,path=excluded.path,enabled=excluded.enabled,channel=excluded.channel,sync_range=excluded.sync_range,updated_at=excluded.updated_at`,
   ).run(
     id,
     domainId,
+    technologyId,
     name,
     path,
     input.enabled === false ? 0 : 1,
@@ -59,6 +73,7 @@ export function saveRoute(db: DatabaseSync, input: Row) {
   );
   audit(db, "rsshub_route", id, existing ? "update" : "create", {
     domainId,
+    technologyId,
     name,
     path,
   });
@@ -90,10 +105,24 @@ const link = (input: unknown) => {
     return String((input as Row)["@_href"] || (input as Row)["#text"] || "");
   return String(input || "");
 };
-export async function pullRoutes(db: DatabaseSync) {
+const industryKeywords: Record<string, RegExp> = {
+  "玻璃基板/TGV": /玻璃基板|TGV|玻璃芯|封装基板/u,
+  "人形机器人": /人形机器人|Optimus|宇树|智元|双足机器人|Isaac/u,
+  "具身智能": /具身智能|具身公司|具身数据/u,
+  "智能工业机器人": /工业机器人|智能制造|工业智能体|机器人进工厂/u,
+  "自动驾驶": /自动驾驶|智能驾驶|智驾|智能网联|Robotaxi|Cybercab|L3级|L4|Waymo|小马智行|无人车/u,
+};
+export function articleMatchesIndustry(name: string, title: string, summary = "") {
+  const pattern = industryKeywords[name];
+  return pattern ? pattern.test(title) || pattern.test(summary) :
+    title.includes(name) || summary.includes(name);
+}
+export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; technologyId?: string } = {}) {
   const routes = db
-    .prepare("SELECT * FROM rsshub_routes WHERE enabled=1 ORDER BY created_at")
-    .all() as Row[];
+    .prepare(`SELECT * FROM rsshub_routes WHERE enabled=1
+      AND (? IS NULL OR domain_id=?)
+      AND (? IS NULL OR technology_id IS NULL OR technology_id=?) ORDER BY created_at`)
+    .all(scope.domainId || null, scope.domainId || null, scope.technologyId || null, scope.technologyId || null) as Row[];
   const summary = {
     routes: routes.length,
     added: 0,
@@ -115,15 +144,11 @@ export async function pullRoutes(db: DatabaseSync) {
         0,
         100,
       ) as Row[];
-      const topicId = /^\/cls\/subject\/(\d+)$/.exec(String(route.path))?.[1];
-      const topic = topicId
-        ? (db
-            .prepare("SELECT name FROM cls_topics WHERE id=?")
-            .get(Number(topicId)) as Row | undefined)
-        : undefined;
-      const technologies = db
+      const technologies = route.technology_id
+        ? db.prepare("SELECT id,name FROM technologies WHERE id=?").all(route.technology_id) as Row[]
+        : db
         .prepare(
-          "SELECT id,name FROM technologies WHERE domain_id=? AND watch_state='watched'",
+          "SELECT id,name FROM technologies WHERE domain_id=?",
         )
         .all(route.domain_id) as Row[];
       for (const item of items) {
@@ -139,36 +164,34 @@ export async function pullRoutes(db: DatabaseSync) {
           Date.parse(published) < Date.now() - syncDays * 86_400_000)) continue;
         let matchedTechnology = false;
         for (const technology of technologies) {
-          if (
-            topic &&
-            technology.name !== topic.name &&
-            !`${title} ${summaryText}`.includes(String(technology.name))
-          )
-            continue;
-          if (
-            !topic &&
-            !`${title} ${summaryText}`.includes(String(technology.name))
-          )
-            continue;
+          if (!articleMatchesIndustry(String(technology.name), title, summaryText)) continue;
+          matchedTechnology = true;
+          if (route.technology_id) {
+            if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
+              technologyName: String(technology.name), title, url,
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(), summary: summaryText })) summary.added++;
+            intakeInformation(db, { technologyId: String(technology.id), title, url, summary: summaryText,
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString() });
+            break;
+          }
           try {
-            matchedTechnology = true;
             if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
               technologyName: String(technology.name), title, url,
               publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
               summary: summaryText })) summary.added++;
+            intakeInformation(db, { technologyId: String(technology.id), title, url, summary: summaryText,
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString() });
           } catch {
             continue;
           }
         }
-        if (topic && !matchedTechnology) {
-          try {
-            if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: null,
-              technologyName: String(topic.name), title, url,
-              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
-              summary: summaryText })) summary.added++;
-          } catch {
-            continue;
-          }
+        // A route without a chosen industry can retain a domain-level lead for
+        // later research. It is never auto-filed as industry evidence.
+        if (!matchedTechnology && !route.technology_id) {
+          if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: null,
+            technologyName: String(route.name), title, url,
+            publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
+            summary: summaryText })) summary.added++;
         }
       }
       db.prepare(

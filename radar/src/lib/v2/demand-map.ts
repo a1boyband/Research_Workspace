@@ -74,6 +74,43 @@ export function buildDemandMapView(name: string, portrait: Row, evidence: Row[] 
     };
   }
 
+  if (/^人形机器人$/.test(name)) {
+    const humanoidCategory = (route: Row) => {
+      const title = String(route.name || "");
+      if (/传统工业机器人|固定机械臂|AMR|传统自动化/.test(title)) return "替代或竞争方案";
+      if (/VLA|模型|控制|平台化/.test(title)) return "模型与控制能力";
+      if (/电机|减速器|丝杠|执行机构|传感器|灵巧手|组件/.test(title)) return "关键组件";
+      if (/人形机器人|整机/.test(title)) return "产品形态";
+      return routeCategory(route);
+    };
+    const humanoidDetails = ["产品形态", "替代或竞争方案", "模型与控制能力", "关键组件", "材料与组件", "制造加工工艺", "设备与检测", "下游应用", "待分类资料"]
+      .map((title) => ({ title, routes: rawRoutes.filter((route) => humanoidCategory(route) === title) }))
+      .filter((group) => group.routes.length);
+    const actors: Row[] = Array.isArray(portrait.actors) ? portrait.actors : [];
+    const matching = (pattern: RegExp) => actors.filter((actor) =>
+      pattern.test(`${actor.company || ""} ${actor.product || ""} ${actor.application || ""} ${actor.claim || ""}`) && urlsOf([actor]).length);
+    const logistics = matching(/X1-PRO|拣选|分拣|搬运/);
+    const factory = matching(/精灵G2|质检工段/);
+    const bottleneck = (id: string, title: string, pattern: RegExp, note: string): DemandMapNode => {
+      const rows = rawBottlenecks.filter((row) => pattern.test(`${row.name || ""} ${row.impact || ""}`));
+      return { id, title, detail: rows.map((row) => String(row.impact || "")).filter(Boolean).join("；") || note,
+        sourceUrls: urlsOf(rows), note, status: rows.length ? "sourced" : "to_verify" };
+    };
+    return {
+      demand: { ...demand, title: "物流与制造中的柔性作业自动化", note: "有潜在需求；实际采购规模待核验" },
+      bottlenecks: [
+        bottleneck("h-accuracy", "任务速度与操作精度", /速度|精度/, "需核查成功率和每小时有效处理量"),
+        bottleneck("h-adaptation", "变化环境中的适应与校准", /适应|校准|多用途|通用性/, "需核查异常处理和人工接管率"),
+        bottleneck("h-economics", "连续运行与部署经济性", /成本|效益|可靠|稳定/, "需核查故障率、单件成本和付费部署"),
+      ],
+      paths: [
+        { id: "h-logistics", title: "物流拣选与搬运", detail: "已有机器人产品与适用场景资料；真实客户验收、连续运行和部署数量尚未证实。", sourceUrls: urlsOf(logistics), note: "产品适用 ≠ 付费部署", status: logistics.length ? "sourced" : "to_verify", routeIds: [] },
+        { id: "h-factory", title: "工厂质检与柔性操作", detail: "已有机器人在质检工段作业资料；该产品是否为人形机器人、任务经济性仍待核验。", sourceUrls: urlsOf(factory), note: "机器人形态待核验", status: "to_verify", routeIds: [] },
+      ],
+      details: humanoidDetails, rawRouteCount: rawRoutes.length,
+    };
+  }
+
   // Glass substrate research currently contains both solution architectures and their
   // manufacturing steps. Keep every source in details, but show the two industry
   // scenarios as a small decision map. The optical scenario remains explicitly unverified.

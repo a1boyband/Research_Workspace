@@ -6,6 +6,6 @@
 
 后续 UI 设计与开发使用项目内的 [UI/UX Pro Max 技能](.agents/skills/ui-ux-pro-max/SKILL.md)；现有视觉风格和用户的具体要求仍为优先约束。
 
-需要 Node.js 24。首次运行 `npm ci`，之后双击上级目录的 `打开雷达.cmd`；也可以分别运行 `npm run rsshub:start`、`npm run dev`。启动不会自动拉取公网资料，需在页面主动更新。v2 数据库默认 `data/radar-v2.db`，用 `npm run backup` 创建备份。迁移候选资料可运行 `npm run migrate:v2 -- <旧库绝对路径> <v2库绝对路径>`；仅合并旧信息库、RSSHub 配置、URL 与历史文章时先备份，再运行 `npm run import:v1-information -- <旧库绝对路径> <v2库绝对路径>`。迁移不会覆盖旧库，信息合并可重复执行。
+需要 Node.js 24。首次运行 `npm ci`，之后双击上级目录的 `打开雷达.cmd`；也可以分别运行 `npm run rsshub:start`、`npm run dev`。网页启动不会自动拉取公网资料；候选池 AI 分析、产业链画像和赢家地图画像各自在任务开始时拉取一次所属领域的 RSSHub。v2 数据库默认 `data/radar-v2.db`，用 `npm run backup` 创建备份。迁移候选资料可运行 `npm run migrate:v2 -- <旧库绝对路径> <v2库绝对路径>`；合并旧信息库、RSSHub 配置与历史文章时先备份，再运行 `npm run import:v1-information -- <旧库绝对路径> <v2库绝对路径>`。迁移不会覆盖旧库。
 
 本地验证：`npm test`、`npm run typecheck`、`npm run build`。自动检查通过后无需额外打开浏览器核对页面。

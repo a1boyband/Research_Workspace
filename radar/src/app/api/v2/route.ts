@@ -1,6 +1,5 @@
 import { checkAccess } from "@/lib/server/access";
 import { followClsTopic } from "@/lib/server/cls-topics";
-import { deleteManualInformationUrl, saveManualInformationUrl, startManualInformationCheck } from "@/lib/v2/manual-information";
 import {
   activateProfile,
   deleteProfile,
@@ -221,7 +220,7 @@ export async function POST(request: Request) {
         );
         break;
       case "topic.follow":
-        result = followClsTopic(db, payload.topicId, payload.domainId);
+        result = followClsTopic(db, payload.topicId, payload.domainId, payload.technologyId);
         break;
       case "route.save":
         result = saveRoute(db, payload);
@@ -234,15 +233,6 @@ export async function POST(request: Request) {
         break;
       case "route.pull":
         result = await pullRoutes(db);
-        break;
-      case "manualUrl.save":
-        result = saveManualInformationUrl(db, payload);
-        break;
-      case "manualUrl.delete":
-        deleteManualInformationUrl(db, String(payload.id || ""));
-        break;
-      case "manualUrl.checkAll":
-        result = startManualInformationCheck(db);
         break;
       case "profile.save":
         result = saveProfile(db, payload);

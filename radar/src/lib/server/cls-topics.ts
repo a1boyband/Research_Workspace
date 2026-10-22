@@ -469,6 +469,7 @@ export function followClsTopic(
   db: DatabaseSync,
   topicIdInput: unknown,
   domainIdInput: unknown,
+  technologyIdInput?: unknown,
 ) {
   tables(db);
   const topicId = Number(topicIdInput);
@@ -484,6 +485,9 @@ export function followClsTopic(
     .prepare("SELECT id,name FROM domains WHERE id=?")
     .get(String(domainIdInput || "")) as Row | undefined;
   if (!domain) throw new Error("一级领域不存在");
+  const technologyId = String(technologyIdInput || "") || null;
+  if (technologyId && !db.prepare("SELECT 1 FROM technologies WHERE id=? AND domain_id=?").get(technologyId, String(domain.id)))
+    throw new Error("二级产业方向不属于所选一级领域");
   const name = String(topic.name);
   const route = `/cls/subject/${topicId}`;
   const existingRoute = db
@@ -500,11 +504,12 @@ export function followClsTopic(
       : String(
           db
             .prepare(
-              "INSERT INTO rsshub_routes(id,domain_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
+              "INSERT INTO rsshub_routes(id,domain_id,technology_id,name,path,enabled,last_pull_at,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id",
             )
             .get(
               crypto.randomUUID(),
               String(domain.id),
+              technologyId,
               `财联社话题：${name}`,
               route,
               1,
@@ -514,10 +519,10 @@ export function followClsTopic(
               new Date().toISOString(),
             )?.id,
         );
-    if (existingRoute && !existingRoute.enabled)
+    if (existingRoute)
       db.prepare(
-        "UPDATE rsshub_routes SET enabled=1,updated_at=? WHERE id=?",
-      ).run(new Date().toISOString(), subscriptionId);
+        "UPDATE rsshub_routes SET enabled=1,technology_id=?,updated_at=? WHERE id=?",
+      ).run(technologyId, new Date().toISOString(), subscriptionId);
     db.exec("RELEASE SAVEPOINT follow_cls_topic");
     return { subscriptionId, route };
   } catch (error) {

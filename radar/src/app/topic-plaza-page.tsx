@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, RefreshCw, ExternalLink, Rss } from "lucide-react";
 type Domain = { id: string; name: string };
+type Technology = { id: string; domain_id: string; name: string };
 type Route = { id: string; domain_id: string; path: string; enabled: number };
 
 type Topic = {
@@ -39,12 +40,14 @@ type Result = {
 
 export function TopicPlazaPage({
   domains,
+  technologies,
   subscriptions,
   onFollow,
 }: {
   domains: Domain[];
+  technologies: Technology[];
   subscriptions: Route[];
-  onFollow: (topicId: number, domainId: string) => Promise<boolean>;
+  onFollow: (topicId: number, domainId: string, technologyId: string) => Promise<boolean>;
 }) {
   const [page, setPage] = useState(1);
   const [scope, setScope] = useState<"plate" | "all">("plate");
@@ -52,6 +55,7 @@ export function TopicPlazaPage({
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
   const [domainId, setDomainId] = useState("");
+  const [technologyId, setTechnologyId] = useState("");
   const [pendingTopic, setPendingTopic] = useState<Topic | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Result | null>(null);
@@ -333,7 +337,7 @@ export function TopicPlazaPage({
             if (!pendingTopic || !selectedDomain || adding !== null) return;
             setAdding(pendingTopic.id);
             try {
-              const done = await onFollow(pendingTopic.id, selectedDomain.id);
+              const done = await onFollow(pendingTopic.id, selectedDomain.id, technologyId);
               if (done) dialogRef.current?.close();
             } finally {
               setAdding(null);
@@ -343,7 +347,7 @@ export function TopicPlazaPage({
           <h3 id="topic-add-title">关注财联社话题</h3>
           <p>
             关注“{pendingTopic?.name}
-            ”后，仅在所选一级领域配置本机 RSSHub 路由，不会新增二级产业方向。
+            ”后，配置所选一级领域和可选二级产业的本机 RSSHub 路由。
           </p>
           <code>{pendingTopic ? routeFor(pendingTopic) : ""}</code>
           <label htmlFor="topic-add-domain">一级领域</label>
@@ -352,7 +356,7 @@ export function TopicPlazaPage({
             value={domainId}
             required
             disabled={adding !== null}
-            onChange={(event) => setDomainId(event.target.value)}
+            onChange={(event) => { setDomainId(event.target.value); setTechnologyId(""); }}
           >
             <option value="">请选择一级领域</option>
             {domains.map((domain) => (
@@ -360,6 +364,13 @@ export function TopicPlazaPage({
                 {domain.name}
               </option>
             ))}
+          </select>
+          <label htmlFor="topic-add-technology">二级产业方向（可选）</label>
+          <select id="topic-add-technology" value={technologyId} disabled={!domainId || adding !== null}
+            onChange={(event) => setTechnologyId(event.target.value)}>
+            <option value="">仅关联一级领域</option>
+            {technologies.filter((item) => item.domain_id === domainId).map((item) =>
+              <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           <div className="topic-add-dialog-actions">
             <button

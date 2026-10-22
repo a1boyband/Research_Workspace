@@ -13,6 +13,8 @@ import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stoc
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
 import { everWatchedTickers, markQuoteError, saveQuote, saveStockValuation, saveValuationGap, upsertStockProfile, type StockProfile } from "./store";
 import { valuationCredibility, type InvestmentValueAssumptions } from "./investment-value";
+import { refreshResearchRsshub, researchContext } from "../v2/research-context";
+import { intakeInformation } from "../v2/information-intake";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -72,7 +74,24 @@ function existingFactors(db: DatabaseSync, technologyId: string, ticker: string)
 async function analyzeCompany(db: DatabaseSync, jobId: string, technology: Row, query: string, tickerHint = "", verifiedIdentityUrls: string[] = []) {
   const profile = loadProfile(db);
   const name = compact(query, 100);
-  const sources = await collect(db, profile, [`${name} ${tickerHint} ${technology.name} A股 公司公告 产品 客户 验证 量产 订单`], jobId, 4, 4);
+  const context = researchContext(db, String(technology.id));
+  const companyRss = (technologyScoped: boolean) => db.prepare(`SELECT a.title,a.url,a.summary,a.published_at
+    FROM rsshub_articles a JOIN rsshub_routes r ON r.id=a.route_id WHERE r.domain_id=?
+    AND ${technologyScoped ? "a.technology_id=?" : "a.technology_id IS NULL AND r.technology_id IS NULL"}
+    AND (a.title LIKE ? OR a.summary LIKE ?) ORDER BY a.published_at DESC LIMIT 3`)
+    .all(...(technologyScoped ? [context.domainId, technology.id, `%${name}%`, `%${name}%`] :
+      [context.domainId, `%${name}%`, `%${name}%`])) as Row[];
+  const directRss = companyRss(true);
+  const rss = (directRss.length ? directRss : companyRss(false))
+    .map((item) => ({ title: String(item.title), url: String(item.url), summary: String(item.summary || ""),
+      content: "", publisher: "RSSHub 文章", date: String(item.published_at || "") }));
+  const searched = await collect(db, profile, [`${name} ${tickerHint} ${technology.name} A股 公司公告 产品 客户 验证 量产 订单 ${context.mediaTags.slice(0, 2).join(" ")}`.slice(0, 128)], jobId, 4, 4);
+  for (const item of searched) {
+    try { intakeInformation(db, { technologyId: String(technology.id), title: item.title, url: item.url,
+      summary: item.content || item.summary, publishedAt: item.date }, "ai"); }
+    catch { /* A malformed search lead cannot block company analysis. */ }
+  }
+  const sources = [...new Map([...rss, ...searched].map((item) => [item.url, item])).values()].slice(0, 6);
   if (!sources.length) return { applied: false, reason: "未取得公司资料来源" };
   const cacheKey = `stock-winner-company:${technology.id}:${tickerHint || name.normalize("NFKC").toLocaleLowerCase()}`;
   const fingerprint = analysisFingerprint(profile, "stock-winner-company-result", {
@@ -82,7 +101,7 @@ async function analyzeCompany(db: DatabaseSync, jobId: string, technology: Row, 
   if (cached?.ticker && db.prepare("SELECT 1 FROM stock_profiles WHERE technology_id=? AND ticker=?")
     .get(technology.id, cached.ticker)) return { applied: true, reason: "沿用未变化证据" };
   const raw = await askModel(db, profile, "stock-winner-company",
-    `只核查「${name}」是否为「${technology.name}」相关 A 股上市公司，逐项评估六维能力与直接业务关联。股票代码须有给定来源支持；不要把同行、题材概念或产业链推断当作已实际经营。每个大于 0 的分数都须有给定 URL 的逐字引文，引用通过 sourceQuotes 给出 url、quote。未知维度填 0，不因搜索稀疏推翻历史事实。量表 0–100。维度：technicalReadiness 技术与工艺成熟度、customerValidation 客户验证、deliveryCapability 稳定交付、themeRelevance 当前技术直接关联、committedCapacity 专属投入、signedDemand 已签订单。返回 JSON：{"companyName":"","ticker":"六位A股代码或空","summary":"","rationale":"","tickerEvidence":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"factors":{"technicalReadiness":{"value":0,"reason":"","sourceUrls":[],"sourceQuotes":[]},"customerValidation":{},"deliveryCapability":{},"themeRelevance":{},"committedCapacity":{},"signedDemand":{}}}。股票线索：${tickerHint || "无"}。\n${evidenceBlock(sources, 4)}`, jobId);
+    `只核查「${name}」是否为「${technology.name}」相关 A 股上市公司，逐项评估六维能力与直接业务关联。一级领域核心企业名单仅作为间接检索线索，不作为股票入选名单：${context.coreCompanies.join("、") || "无"}。媒体标签：${context.mediaTags.join("、") || "无"}。股票代码须有给定来源支持；不要把同行、题材概念或产业链推断当作已实际经营。每个大于 0 的分数都须有给定 URL 的逐字引文，引用通过 sourceQuotes 给出 url、quote。未知维度填 0，不因搜索稀疏推翻历史事实。量表 0–100。维度：technicalReadiness 技术与工艺成熟度、customerValidation 客户验证、deliveryCapability 稳定交付、themeRelevance 当前技术直接关联、committedCapacity 专属投入、signedDemand 已签订单。返回 JSON：{"companyName":"","ticker":"六位A股代码或空","summary":"","rationale":"","tickerEvidence":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"factors":{"technicalReadiness":{"value":0,"reason":"","sourceUrls":[],"sourceQuotes":[]},"customerValidation":{},"deliveryCapability":{},"themeRelevance":{},"committedCapacity":{},"signedDemand":{}}}。股票线索：${tickerHint || "无"}。\n${evidenceBlock(sources, 6)}`, jobId);
   const identity = resolveStockIdentity(raw.ticker, tickerHint, proofUrls(raw.tickerEvidence || {}, sources), verifiedIdentityUrls);
   if (!identity) return { applied: false, reason: "A 股代码证据不足或代码不一致" };
   const ticker = identity.ticker;
@@ -140,6 +159,7 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     .map((item) => [item.name.normalize("NFKC").trim().toLocaleLowerCase(), item.name])).values()];
   if (!participants.length) throw new Error("当前产业画像尚无产业参与者，请先补充产业链画像");
   return enqueue(db, "stock-portrait", technologyId, async (jobId) => {
+    await refreshResearchRsshub(db, technologyId);
     const profile = loadProfile(db);
     const current = (db.prepare("SELECT ticker,company_name,source_urls_json FROM stock_profiles WHERE technology_id=?")
       .all(technologyId) as Row[]).map((row) => {

@@ -38,8 +38,6 @@ type Data = {
   evidence: Row[];
   legacyInformation: Row[];
   legacyDecisionAlerts: Row[];
-  eventStockNames: Row[];
-  manualInformationUrls: Row[];
   gates: Row[];
   events: Row[];
   routes: Row[];
@@ -64,8 +62,6 @@ const empty: Data = {
   evidence: [],
   legacyInformation: [],
   legacyDecisionAlerts: [],
-  eventStockNames: [],
-  manualInformationUrls: [],
   gates: [],
   events: [],
   routes: [],
@@ -84,7 +80,7 @@ const sections = [
   {
     label: "产业发现",
     icon: Search,
-    children: ["产业候选池", "话题广场", "标签管理"],
+    children: ["产业候选池", "话题广场", "标签管理", "RSSHub路由"],
   },
   {
     label: "产业研究",
@@ -94,7 +90,7 @@ const sections = [
   {
     label: "信息中心",
     icon: Database,
-    children: ["信息库", "信息源配置"],
+    children: ["信息库", "催化剂监控", "退出与再评估"],
   },
   { label: "系统配置", icon: Settings, children: ["AI 服务配置", "任务日志"] },
 ] as const;
@@ -440,7 +436,7 @@ export default function V2Page() {
           {view !== "产业链研究" && <div className="title-row">
             <div className="app-title-line">
               <h1>{view === "总览" ? "从技术信号，看见产业拐点。" : view}</h1>
-              {["话题广场", "信息源配置"].includes(view) && (
+              {["话题广场", "RSSHub路由"].includes(view) && (
                 <span className="app-direct-network-warning">
                   <CircleAlert size={17} />
                   请在网络直连情况下更新
@@ -759,16 +755,17 @@ export default function V2Page() {
                 id: item.id,
                 name: item.name,
               }))}
+              technologies={data.technologies.map((item) => ({ id: item.id, domain_id: item.domain_id, name: item.name }))}
               subscriptions={data.routes.map((item) => ({
                 id: item.id,
                 domain_id: item.domain_id,
                 path: item.path,
                 enabled: item.enabled,
               }))}
-              onFollow={async (topicId, domainId) => {
+              onFollow={async (topicId, domainId, technologyId) => {
                 const result = await run(
                   "topic.follow",
-                  { topicId, domainId },
+                  { topicId, domainId, technologyId },
                   "已关注话题并添加本机 RSSHub 路由",
                 );
                 return result !== null;
@@ -865,8 +862,9 @@ export default function V2Page() {
           )}
           {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs}
             selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
-          {view === "信息库" && <InformationLibrary data={data} busy={Boolean(busy)} onAction={run} />}
-          {view === "信息源配置" && <InformationSources data={data} busy={Boolean(busy)} onAction={run} />}
+          {["信息库", "催化剂监控", "退出与再评估"].includes(view) &&
+            <InformationLibrary key={view} section={view} data={data} busy={Boolean(busy)} onAction={run} />}
+          {view === "RSSHub路由" && <InformationSources data={data} busy={Boolean(busy)} onAction={run} />}
           {view === "AI 服务配置" && (
             <Panel
               title="AI 服务配置"

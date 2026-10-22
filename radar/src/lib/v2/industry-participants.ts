@@ -42,6 +42,15 @@ const unique = (companies: Participant[]) => {
 export function buildParticipantTiers(name: string, leaders: CandidateLeader[], aiLeaders: CandidateLeader[], actors: Row[]): ParticipantTier[] {
   const glass = /玻璃基板|TGV/i.test(name);
   const physicalAi = /^物理\s*AI$/i.test(name);
+  const humanoid = /^人形机器人$/.test(name);
+  const levelsFor = (row: Row): Array<ParticipantTier["level"]> => {
+    if (!humanoid) return actorLevels(row);
+    const role = `${row.segment || ""} ${row.role || ""} ${row.product || ""}`;
+    // A sourced motor, sensor or hand is an ecosystem position, even when an
+    // older portrait labelled the company L2. Do not alter the stored research.
+    if (/电机|减速器|传感器|灵巧手|关节模组|控制器/.test(role) && !/整机/.test(role)) return ["L3"];
+    return actorLevels(row);
+  };
   const allLeaders = unique([...leaders, ...aiLeaders].filter((item) => item?.name).map((item) => ({
     name: item.name, role: item.influence === "manual" ? "路线观察" : item.influence === "route_choice" ? "路线选择" : "需求 / 架构",
     scope: item.scope || "目标路线待核验", sourceUrls: urls(item.sourceUrls),
@@ -54,7 +63,7 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
     byCompany.set(key, [...(byCompany.get(key) || []), actor]);
   }
   const actor = (company: string, level: ParticipantTier["level"]): Participant => {
-    const rows = (byCompany.get(normalize(company)) || []).filter((row) => actorLevels(row).includes(level));
+    const rows = (byCompany.get(normalize(company)) || []).filter((row) => levelsFor(row).includes(level));
     const sourced = rows.filter((row) => urls(row.sourceUrls).length);
     const primary = sourced.find((row) => row.reviewState !== "carried_forward") || sourced[0];
     return {
@@ -65,7 +74,7 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
     };
   };
   const inLevel = (level: ParticipantTier["level"]) => [...byCompany.entries()]
-    .filter(([, rows]) => rows.some((row) => actorLevels(row).includes(level)))
+    .filter(([, rows]) => rows.some((row) => levelsFor(row).includes(level)))
     .map(([, rows]) => actor(String(rows[0].company), level));
   const hasRole = (company: string) => byCompany.has(normalize(company)) || allLeaders.some((item) => normalize(item.name) === normalize(company));
   return [
@@ -73,11 +82,11 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
       ...allLeaders, ...inLevel("L1"),
       ...(glass && !allLeaders.some((item) => normalize(item.name) === "tsmc") ? [{ name: "TSMC", role: "替代路线观察", scope: "CoWoS / CoPoS 与玻璃路线的选择待核验", sourceUrls: [], status: "candidate" as const }] : []),
     ]) },
-    { level: "L2", title: "技术与产业化牵头企业", focus: physicalAi ? "模型、机器人产品及部署验证" : "中试、良率、客户验证与量产", companies: unique([
+    { level: "L2", title: "技术与产业化牵头企业", focus: humanoid ? "整机产品与任务适配；适用场景不等于付费部署" : physicalAi ? "模型、机器人产品及部署验证" : "中试、良率、客户验证与量产", companies: unique([
       ...inLevel("L2"),
       ...(glass ? ["Absolics / SKC", "Samsung Electro-Mechanics", "京东方", "蓝思科技", "康宁"].filter((item) => !hasRole(item)).map((item) => actor(item, "L2")) : []),
     ]) },
-    { level: "L3", title: "关键生态参与企业", focus: physicalAi ? "算力、数据、仿真、零部件与集成服务" : "材料、设备、加工和项目交付", companies: unique([
+    { level: "L3", title: "关键生态参与企业", focus: humanoid ? "电机、减速器、灵巧手、传感器与控制器" : physicalAi ? "算力、数据、仿真、零部件与集成服务" : "材料、设备、加工和项目交付", companies: unique([
       ...inLevel("L3"),
       ...(glass ? ["沃格光电"].filter((item) => !hasRole(item)).map((item) => actor(item, "L3")) : []),
     ]) },

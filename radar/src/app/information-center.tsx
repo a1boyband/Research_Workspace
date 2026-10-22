@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bell, Database, Link as LinkIcon, RefreshCw, Rss } from "lucide-react";
+import { RefreshCw, Rss } from "lucide-react";
 import { TableMultiSelectFilter } from "./table-multi-select-filter";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "@/lib/v2/information-display";
 
@@ -13,11 +13,9 @@ type Data = {
   legacyInformation: Row[];
   events: Row[];
   legacyDecisionAlerts: Row[];
-  eventStockNames: Row[];
   routes: Row[];
   rsshubArticles: Row[];
   rsshubArticleCounts: Row[];
-  manualInformationUrls: Row[];
   activeJobs: Row[];
   jobs: Row[];
 };
@@ -65,7 +63,7 @@ export function mergedInformation(
     ]),
   );
   const matched = new Set<string>();
-  const rows = data.evidence.map((item): InformationRow => {
+  const rows = data.evidence.filter((item) => !["rsshub_event", "ai_event"].includes(String(item.source_kind))).map((item): InformationRow => {
     const name = technologyName.get(String(item.technology_id)) || "未知产业";
     const lookup = key(name, String(item.url));
     const old = legacy.get(lookup);
@@ -104,46 +102,6 @@ export function mergedInformation(
     });
   }
   return rows;
-}
-
-function Subnav({
-  names,
-  selected,
-  onSelect,
-  counts,
-}: {
-  names: string[];
-  selected: string;
-  onSelect: (name: string) => void;
-  counts?: Record<string, number>;
-}) {
-  return (
-    <nav className="app-info-subnav" aria-label="信息中心页签">
-      {names.map((name) => (
-        <button
-          type="button"
-          key={name}
-          className={selected === name ? "active" : ""}
-          aria-current={selected === name ? "page" : undefined}
-          onClick={() => onSelect(name)}
-        >
-          {name === "重要论证信息" ? (
-            <Database size={15} />
-          ) : name === "RSSHub路由" ? (
-            <Rss size={15} />
-          ) : name === "URL信息录入" ? (
-            <LinkIcon size={15} />
-          ) : (
-            <Bell size={15} />
-          )}
-          {name}
-          {counts?.[name] != null && (
-            <span className="app-info-count">{counts[name]}</span>
-          )}
-        </button>
-      ))}
-    </nav>
-  );
 }
 
 function Paging({
@@ -193,12 +151,14 @@ export function InformationLibrary({
   data,
   busy,
   onAction,
+  section = "信息库",
 }: {
   data: Data;
   busy: boolean;
   onAction: Action;
+  section?: string;
 }) {
-  const [tab, setTab] = useState("重要论证信息");
+  const tab = section === "信息库" ? "重要论证信息" : section;
   const [filter, setFilter] = useState("");
   const [technology, setTechnology] = useState<string[]>([]);
   const [sourceType, setSourceType] = useState<string[]>([]);
@@ -238,39 +198,19 @@ export function InformationLibrary({
     ...data.events.map((item) => ({ ...item, origin: "v2" })),
     ...data.legacyDecisionAlerts.map((item) => ({ ...item, origin: "v1" })),
   ];
-  const catalystCount = eventRows.filter(
-    (item) => item.kind === "catalyst" && !item.read_at,
-  ).length;
-  const reassessmentCount = eventRows.filter(
-    (item) => item.kind !== "catalyst" && !item.read_at,
-  ).length;
   const pendingReverse = data.evidence.filter(
     (item) =>
       item.stance === "contradicts" && item.review_state === "unreviewed",
   ).length;
-  const choose = (name: string) => {
-    setTab(name);
-    setPage(1);
-  };
   return (
     <div className="app-information-center v2-information-center">
-      <Subnav
-        names={["重要论证信息", "催化剂监控", "退出与再评估"]}
-        selected={tab}
-        onSelect={choose}
-        counts={{
-          重要论证信息: rows.length,
-          催化剂监控: catalystCount,
-          退出与再评估: reassessmentCount,
-        }}
-      />
       {tab === "重要论证信息" ? (
         <section className="panel v2-panel">
           <div className="panel-title">
             <div>
               <h2>重要论证信息</h2>
               <p>
-                产业研究、RSSHub、手工 URL 与 v1.0
+                产业研究、RSSHub 与 v1.0
                 历史资料合并展示；原始证据和复核状态保留。
               </p>
             </div>
@@ -588,7 +528,7 @@ function EventTable({
           <thead>
             <tr>
               <th>事件</th>
-              <th>股票</th>
+              <th>产业方向</th>
               <th>日期</th>
               <th>可能影响</th>
               <th>建议动作</th>
@@ -616,10 +556,7 @@ function EventTable({
                     )}
                   </td>
                   <td>
-                    {item.ticker
-                      ? data.eventStockNames.find((stock) => stock.ticker === item.ticker)?.company_name || item.ticker
-                      : "未关联股票"}
-                    {item.ticker && data.eventStockNames.some((stock) => stock.ticker === item.ticker) && <small>{item.ticker}</small>}
+                    {data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"}
                   </td>
                   <td>{shortDate(item.source_date || item.created_at)}</td>
                   <td>{item.impact || "—"}</td>
@@ -653,39 +590,18 @@ function EventTable({
   );
 }
 
-export function InformationSources({
-  data,
-  busy,
-  onAction,
-}: {
-  data: Data;
-  busy: boolean;
-  onAction: Action;
-}) {
-  const [tab, setTab] = useState("RSSHub路由");
+export function InformationSources({ data, busy, onAction }: { data: Data; busy: boolean; onAction: Action }) {
   const [draft, setDraft] = useState<Row>({});
+  const [domainChoice, setDomainChoice] = useState("");
   const [preview, setPreview] = useState("");
   const [pullStatus, setPullStatus] = useState("");
-  const checkJob = data.activeJobs.find(
-    (job) => job.kind === "manual-url-check",
-  );
-  const lastCheck = data.jobs.find((job) => job.kind === "manual-url-check");
-  const watched = data.technologies.filter(
-    (item) => item.watch_state === "watched",
-  );
   return (
     <div className="app-information-center v2-information-center">
-      <Subnav
-        names={["RSSHub路由", "URL信息录入"]}
-        selected={tab}
-        onSelect={setTab}
-      />
-      {tab === "RSSHub路由" ? (
         <section className="panel v2-panel app-rsshub-routes">
           <div className="panel-title">
             <div>
               <h2>本机 RSSHub 路由</h2>
-              <p>仅已启用的本机路径参与一键拉取；打开系统不会自动抓取文章。</p>
+              <p>已启用的本机路径在产业研究任务启动时拉取一次最新文章。</p>
             </div>
             <div className="app-row-actions">
               <span>{data.routes.length} 条路径</span>
@@ -733,6 +649,7 @@ export function InformationSources({
               );
               if (result) {
                 setDraft({});
+                setDomainChoice("");
                 setPreview("");
               }
             }}
@@ -742,7 +659,8 @@ export function InformationSources({
               <select
                 name="domainId"
                 required
-                defaultValue={draft.domain_id || ""}
+                value={domainChoice || draft.domain_id || ""}
+                onChange={(event) => setDomainChoice(event.target.value)}
               >
                 <option value="">选择一级领域</option>
                 {data.domains.map((item) => (
@@ -750,6 +668,14 @@ export function InformationSources({
                     {item.name}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label>
+              二级产业方向（可选）
+              <select name="technologyId" defaultValue={draft.technology_id || ""}>
+                <option value="">仅关联一级领域</option>
+                {data.technologies.filter((item) => item.domain_id === (domainChoice || draft.domain_id)).map((item) =>
+                  <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
             <label>
@@ -828,6 +754,7 @@ export function InformationSources({
                   className="app-action-button"
                   onClick={() => {
                     setDraft({});
+                    setDomainChoice("");
                     setPreview("");
                   }}
                 >
@@ -846,7 +773,7 @@ export function InformationSources({
               <thead>
                 <tr>
                   <th>来源与路径</th>
-                  <th>领域 / 范围</th>
+                  <th>一级领域 / 二级产业</th>
                   <th>最近拉取</th>
                   <th>已入库</th>
                   <th>操作</th>
@@ -872,6 +799,7 @@ export function InformationSources({
                     <td>
                       {data.domains.find((item) => item.id === route.domain_id)
                         ?.name || "未知"}
+                      <small>{data.technologies.find((item) => item.id === route.technology_id)?.name || "整个一级领域"}</small>
                       <small>
                         {route.sync_range === "all"
                           ? "所有（增量）"
@@ -912,13 +840,7 @@ export function InformationSources({
                                     rel="noopener noreferrer"
                                   >
                                     {item.title}
-                                  </a>{" "}
-                                  ·{" "}
-                                  {item.status === "verified"
-                                    ? "已核查原文"
-                                    : item.status === "irrelevant"
-                                      ? "不相关"
-                                      : "待研判"}
+                                  </a>
                                 </li>
                               ))}
                           </ul>
@@ -930,7 +852,7 @@ export function InformationSources({
                         <button
                           type="button"
                           className="app-action-button"
-                          onClick={() => setDraft(route)}
+                          onClick={() => { setDraft(route); setDomainChoice(String(route.domain_id)); }}
                         >
                           编辑
                         </button>
@@ -960,166 +882,6 @@ export function InformationSources({
             )}
           </div>
         </section>
-      ) : (
-        <section className="panel v2-panel">
-          <div className="panel-title">
-            <div>
-              <h2>URL 信息录入</h2>
-              <p>
-                录入重要公开原文，按需核查可访问性；是否构成产业证据由研究流程另行判断。
-              </p>
-            </div>
-            <div className="app-row-actions">
-              <span>{data.manualInformationUrls.length} 个 URL</span>
-              <button
-                type="button"
-                className="app-action-button"
-                disabled={
-                  busy ||
-                  Boolean(checkJob) ||
-                  !data.manualInformationUrls.length
-                }
-                onClick={() =>
-                  void onAction("manualUrl.checkAll", {}, "URL 核查任务已排队")
-                }
-              >
-                <RefreshCw size={15} />
-                {checkJob?.status === "running"
-                  ? "核查中…"
-                  : checkJob
-                    ? "排队中…"
-                    : "一键核查所有 URL"}
-              </button>
-            </div>
-          </div>
-          {lastCheck && (
-            <p className="app-source-note" role="status">
-              最近核查：
-              {lastCheck.status === "success"
-                ? lastCheck.progress
-                : lastCheck.status === "error"
-                  ? lastCheck.error
-                  : lastCheck.progress}
-            </p>
-          )}
-          <form
-            className="app-source-form app-url-source-form"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const form = event.currentTarget;
-              const values = Object.fromEntries(new FormData(form).entries());
-              const result = await onAction(
-                "manualUrl.save",
-                values,
-                "URL 信息源已录入",
-              );
-              if (result) form.reset();
-            }}
-          >
-            <label>
-              产业方向
-              <select name="technologyId" required>
-                <option value="">选择已观察产业</option>
-                {watched.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="wide">
-              重要新闻 URL
-              <input
-                name="url"
-                type="url"
-                required
-                placeholder="https://company.com/news/..."
-              />
-            </label>
-            <button
-              type="submit"
-              className="primary"
-              disabled={busy || !watched.length}
-            >
-              <LinkIcon size={15} />
-              录入 URL 信息源
-            </button>
-          </form>
-          <div className="table-scroll">
-            <table className="app-source-table">
-              <thead>
-                <tr>
-                  <th>产业方向</th>
-                  <th>URL</th>
-                  <th>URL 核查 / 引用状态</th>
-                  <th>录入日期</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.manualInformationUrls.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      {item.technology_name ||
-                        data.technologies.find(
-                          (tech) => tech.id === item.technology_id,
-                        )?.name ||
-                        "历史产业"}
-                    </td>
-                    <td>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {item.title || item.url} ↗
-                      </a>
-                    </td>
-                    <td>
-                      {item.last_error ? (
-                        <span className="app-source-error">
-                          {item.last_error}
-                        </span>
-                      ) : data.evidence.some(
-                          (evidence) =>
-                            evidence.technology_id === item.technology_id &&
-                            evidence.url === item.url,
-                        ) ? (
-                        "已被产业研究引用"
-                      ) : item.last_checked_at ? (
-                        "已核查 · 待分析引用"
-                      ) : (
-                        "待核查 / 等待 AI 分析"
-                      )}
-                    </td>
-                    <td>{shortDate(item.created_at)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="app-action-button danger"
-                        disabled={busy}
-                        onClick={() => {
-                          if (window.confirm("确认删除这条 URL 信息源？"))
-                            void onAction(
-                              "manualUrl.delete",
-                              { id: item.id },
-                              "URL 信息源已删除",
-                            );
-                        }}
-                      >
-                        删除
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {!data.manualInformationUrls.length && (
-              <p className="empty">尚未录入重要新闻 URL。</p>
-            )}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

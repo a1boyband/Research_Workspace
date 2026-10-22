@@ -203,8 +203,6 @@ const migrate = () => {
       try { body=JSON.parse(text(raw.body)); } catch { continue; }
       importCandidate(raw.technology_id,body.title || raw.url,raw.url,body.publisher,body.date,body.summary || body.content || "",raw.observed_at,"legacy_research");
     }
-    for (const manual of rows("manual_information_urls"))
-      importCandidate(manual.technology_id,manual.title || manual.url,manual.url,"",null,"",manual.created_at,"legacy_manual_url");
     target.exec("COMMIT");
   } catch (error) {
     target.exec("ROLLBACK");

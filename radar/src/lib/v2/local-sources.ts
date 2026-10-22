@@ -7,7 +7,7 @@ import {
   searchWithResponses,
   type Profile,
 } from "./ai";
-import { checkPublicInformationUrl } from "./manual-information";
+import { checkPublicInformationUrl } from "./public-source";
 import { addEvidence } from "./store";
 
 type Row = Record<string, any>;
@@ -30,19 +30,21 @@ export async function collectLocalResearchSources(
   jobId: string,
   limit = 3,
 ): Promise<LocalResearchItem[]> {
-  const manual = db
-    .prepare(
-      `SELECT id,title,url,content_text,last_checked_at,last_error,created_at AS published_at,
-      'manual' AS source_kind FROM manual_information_urls WHERE technology_id=? ORDER BY created_at DESC LIMIT 3`,
-    )
-    .all(technologyId) as Row[];
-  const rss = db
+  const directRss = db
     .prepare(
       `SELECT id,title,url,content_text,last_checked_at,last_error,published_at,status,
       'rsshub' AS source_kind FROM rsshub_articles WHERE technology_id=? AND status IN ('pending','verified')
-      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,COALESCE(published_at,created_at) DESC LIMIT 5`,
+      ORDER BY COALESCE(published_at,created_at) DESC LIMIT 12`,
     )
     .all(technologyId) as Row[];
+  const domainRss = directRss.length ? [] : db.prepare(`SELECT a.id,a.title,a.url,a.summary,a.content_text,
+      a.last_checked_at,a.last_error,a.published_at,a.status,'rsshub' AS source_kind
+      FROM rsshub_articles a JOIN rsshub_routes r ON r.id=a.route_id
+      JOIN technologies t ON t.domain_id=r.domain_id
+      WHERE t.id=? AND a.technology_id IS NULL AND r.technology_id IS NULL
+      AND a.status IN ('pending','verified') ORDER BY COALESCE(a.published_at,a.created_at) DESC LIMIT 12`)
+    .all(technologyId) as Row[];
+  const rss = [...directRss, ...domainRss];
   const legacy = db.prepare(`SELECT id,title,url,summary,published_at,
     'legacy' AS source_kind FROM legacy_information AS info
     WHERE (technology_id=? OR (technology_id IS NULL AND technology_name=?)) AND is_key=1
@@ -51,11 +53,10 @@ export async function collectLocalResearchSources(
       AND e.source_kind='manual_url' AND e.review_state<>'rejected' AND length(e.claim)>=8
     ), COALESCE(published_at,created_at) DESC LIMIT 50`)
     .all(technologyId, technologyName, technologyId) as Row[];
-  const firstLegacy = legacy.find((item) =>
-    ![manual[0], rss[0]].some((prior) => prior && String(prior.url) === String(item.url)));
+  const firstLegacy = legacy.find((item) => !rss.some((prior) => String(prior.url) === String(item.url)));
   const selected = [
     ...new Map(
-      [manual[0], rss[0], firstLegacy, ...manual, ...rss, ...legacy]
+      [rss[0], firstLegacy, ...rss, ...legacy]
         .filter((item): item is Row => Boolean(item)).map((item) => [String(item.url), item]),
     ).values(),
   ].slice(0, limit);
@@ -65,7 +66,7 @@ export async function collectLocalResearchSources(
       item.last_checked_at &&
       !item.last_error &&
       String(item.content_text || "").length >= 80 &&
-      (item.source_kind === "manual" || item.status === "verified");
+      item.status === "verified";
     let content = checkedCached ? String(item.content_text) : "";
     let title = String(item.title || "");
     if (!content) {
@@ -73,22 +74,22 @@ export async function collectLocalResearchSources(
         const page = await checkPublicInformationUrl(String(item.url));
         content = page.content;
         title = page.title || title;
-        const table =
-          item.source_kind === "manual"
-            ? "manual_information_urls"
-            : "rsshub_articles";
+        const table = "rsshub_articles";
         if (item.source_kind !== "legacy") db.prepare(
           `UPDATE ${table} SET title=?,content_text=?,last_checked_at=?,last_error=NULL WHERE id=?`,
         ).run(title.slice(0, 240), content, new Date().toISOString(), item.id);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const table =
-          item.source_kind === "manual"
-            ? "manual_information_urls"
-            : "rsshub_articles";
+        const table = "rsshub_articles";
         if (item.source_kind !== "legacy") db.prepare(
           `UPDATE ${table} SET last_checked_at=?,last_error=? WHERE id=?`,
         ).run(new Date().toISOString(), message.slice(0, 500), item.id);
+        if (item.source_kind === "rsshub" && String(item.summary || "").length >= 20) {
+          results.push({ origin: "rsshub", title, url: String(item.url),
+            summary: String(item.summary).slice(0, 1000), content: "",
+            publisher: "RSSHub 摘要（原文未取得）", date: String(item.published_at || "") });
+          continue;
+        }
         try {
           const query = String(item.url).slice(0, 128);
           const searched = isOfficialDeepSeek(profile)
@@ -134,13 +135,12 @@ export async function collectLocalResearchSources(
     if (content.length < 80) continue;
     const prior = db
       .prepare(
-        `SELECT claim FROM evidence WHERE technology_id=? AND url=? AND source_kind=?
+      `SELECT claim FROM evidence WHERE technology_id=? AND url=? AND source_kind IN ('rsshub_article','rsshub_verified','manual_url')
       AND review_state<>'rejected' ORDER BY collected_at DESC LIMIT 1`,
       )
       .get(
         technologyId,
         item.url,
-        item.source_kind === "rsshub" ? "rsshub_verified" : "manual_url",
       ) as Row | undefined;
     if (prior?.claim && content.includes(String(prior.claim))) {
       results.push({

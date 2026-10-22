@@ -8,3 +8,4 @@ out/
 data/
 backups/
 .visual-qa/
+logs/next-3000-*.log

@@ -55,6 +55,7 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
   const routes: Row[] = Array.isArray(portrait.routes) ? portrait.routes : [];
   const actors: Row[] = Array.isArray(portrait.actors) ? portrait.actors : [];
   if (/^物理\s*AI$/i.test(name)) return buildPhysicalAiScenes(routes, actors);
+  if (/^人形机器人$/.test(name)) return buildHumanoidScenes(actors);
   const scenes = demandMap.paths.map((path, pathIndex): ChainScene => {
     const focus = new Set(path.routeIds || []);
     const isGlass = /玻璃基板|TGV/i.test(name) && path.id === "p-glass";
@@ -141,6 +142,43 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
       ] });
   }
   return scenes;
+}
+
+function buildHumanoidScenes(actors: Row[]): ChainScene[] {
+  const matching = (pattern: RegExp) => actors.filter((row) =>
+    pattern.test(`${row.segment || ""} ${row.product || ""}`) && urls(row.sourceUrls).length);
+  const item = (id: string, stage: ChainStage, title: string, rows: Row[], detail: string, verified = true): ChainItem => ({
+    id, stage, title, detail,
+    companies: unique(rows.map((row) => clean(row.company))),
+    historicalCompanies: unique(rows.filter((row) => row.reviewState === "carried_forward").map((row) => clean(row.company))),
+    sourceUrls: unique(rows.flatMap((row) => urls(row.sourceUrls))), routeIds: [],
+    status: verified && rows.some((row) => row.reviewState !== "carried_forward") ? "sourced" : "to_verify",
+  });
+  const drive = matching(/无框电机|谐波减速器|关节模组/);
+  const sensing = matching(/灵巧手|力矩传感器|六维力|触觉传感器|IMU/);
+  const control = matching(/SRC-5000|具身智能控制器|视觉语义地图/);
+  const x1 = matching(/X1-PRO/);
+  const g2 = matching(/精灵G2|远征A3/);
+  return [{
+    id: "humanoid-tasks", title: "整机与真实作业", note: "先按产品组成和任务分类，再挂载有来源的企业。适用场景、产品展示和付费部署分别判断；当前资料未证实图中企业之间的供货关系。",
+    columns: { material: "上游 · 材料", equipment: "上游 · 关键组件/制造设备", process: "核心 · 控制与整机集成", product: "中游 · 机器人产品", application: "下游 · 实际作业" },
+    items: [
+      item("h:material", "material", "永磁与结构材料（待补证）", [], "当前画像没有明确材料品类、供应商和对应机器人产品的来源。", false),
+      item("h:drive", "equipment", "电机、减速器与关节模组", drive, "上游驱动与传动组件。企业产品有来源；对应整机客户及供货关系需单独证明。"),
+      item("h:sensing", "equipment", "灵巧手与感知组件", sensing, "末端执行器、力/触觉和惯性感知组件；不得当作下游应用。"),
+      item("h:control", "equipment", "具身控制器", control, "控制器属于关键组件；是否已集成到具体人形机器人型号须另证。"),
+      item("h:motion", "process", "关节驱动与运动控制", drive, "技术类别来自有来源的电机及关节产品；不以公司名代替技术节点。"),
+      item("h:perception", "process", "感知与操作控制", [...sensing, ...control], "感知和控制是整机能力；现有资料不足以证明不同企业产品已组成同一系统。"),
+      item("h:integration", "process", "整机集成与任务适配", [...x1, ...g2], "整机产品与任务适配须分别核验；精灵 G2 的人形形态尚未在当前来源中确认。"),
+      item("h:x1", "product", "X1-PRO 轮式人形机器人", x1, "有产品资料，拣选、搬运及检测属于适用场景；真实部署数量与付费验收待核验。"),
+      item("h:g2", "product", "精灵 G2 机器人（形态待核验）", g2, "有工厂质检作业资料，但当前来源未确认该型号属于人形机器人。", false),
+      item("h:logistics", "application", "物流拣选、搬运与检测", x1, "产品资料列为适用任务，尚无对应客户验收、连续运行或采购规模证据。", false),
+      item("h:factory", "application", "工厂平板质检", g2, "有机器人作业资料；该型号是否属于人形机器人及部署经济性待核验。", false),
+    ],
+    // Product suitability does not prove deployment, and component compatibility
+    // does not prove a supplier relationship. No inferred arrows are drawn.
+    links: [],
+  }];
 }
 
 function buildPhysicalAiScenes(routes: Row[], actors: Row[]): ChainScene[] {

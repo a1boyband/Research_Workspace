@@ -25,6 +25,8 @@ import { forecastEstimateUsable } from "./forecast";
 import { analysisFingerprint, cachedAnalysis, readAnalysisCache, writeAnalysisCache } from "./incremental-cache";
 import { historicalParticipants, mergePortraitActors, mergePortraitRoutes, selectPortraitCompanies } from "./portrait-incremental";
 import { collectLocalResearchSources } from "./local-sources";
+import { refreshResearchRsshub, researchContext } from "./research-context";
+import { classifyInformation, intakeInformation } from "./information-intake";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -210,7 +212,12 @@ function addCitedEvidence(
   const ids: string[] = [];
   for (const item of items) {
     try {
-      if (db.prepare("SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND source_kind IN ('manual_url','rsshub_verified')").get(technologyId, item.url)) continue;
+      if (classifyInformation(item.title) !== "important") {
+        intakeInformation(db, { technologyId, title: item.title, url: item.url,
+          summary: item.content || item.summary, publishedAt: item.date }, "ai");
+        continue;
+      }
+      if (db.prepare("SELECT 1 FROM evidence WHERE technology_id=? AND url=? AND source_kind IN ('manual_url','rsshub_verified','rsshub_article','rsshub_event')").get(technologyId, item.url)) continue;
       ids.push(
         addEvidence(db, {
           technologyId,
@@ -243,18 +250,17 @@ export function startTechnologyResearch(
     if (!technology) throw new Error("技术不存在");
     const profile = loadProfile(db);
     const name = String(technology.name);
-    const tags = (
-      db
-        .prepare(
-          "SELECT label FROM research_tags WHERE domain_id=? ORDER BY label LIMIT 12",
-        )
-        .all(technology.domain_id) as Row[]
-    ).map((row) => String(row.label));
+    const context = await refreshResearchRsshub(db, technologyId);
+    const tags = context.mediaTags;
     const queries = [
       `${name} 技术瓶颈 商业化 龙头企业 原文`,
-      `${name} 客户验证 订单 量产 延期 竞争技术 ${tags.slice(0, 2).join(" ")}`,
+      `${name} 客户验证 订单 量产 延期 竞争技术 ${tags.slice(0, 4).join(" ")}`,
+      ...Array.from({ length: Math.ceil(context.coreCompanies.length / 4) }, (_, index) =>
+        `${name} ${context.coreCompanies.slice(index * 4, index * 4 + 4).join(" ")} 技术进展`),
+      ...Array.from({ length: Math.ceil(tags.length / 4) }, (_, index) =>
+        `${name} ${tags.slice(index * 4, index * 4 + 4).join(" ")} 产业分析`),
     ].map((query) => query.slice(0, 128));
-    const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 3);
+    const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
     const searched = await collect(db, profile, queries, jobId);
     const items = [...new Map([...localSources, ...searched].map((item) => [item.url, item])).values()].slice(0, 8);
     if (!items.length) throw new Error("未找到可追溯原文，保留原画像");
@@ -264,7 +270,7 @@ export function startTechnologyResearch(
       db,
       profile,
       "technology-profile",
-      `只分析当前这一项二级技术：${name}；领域：${technology.domain_name}。本次只更新牵头企业、技术阶段、技术介绍。只依据给定资料，不确定留空或 null，引用只能来自给定 URL。definition 只写技术原理、架构、解决的问题和应用，不写最新新闻或订单；definitionSourceUrls 必须直接支持它。阶段定义：${stageGuide}。stageProposal 必须描述整项技术，不能把单家公司、产品或部署的进展当作整项技术阶段；stageReason 与 stageSourceUrls 给出直接依据。leaderHints 只列来源明确显示牵头研发、主导架构或产业化的企业，各自列 URL；一般客户、供应商或检索词企业不能自动算牵头企业。返回 JSON：{"definition":"","definitionSourceUrls":[],"stageProposal":null,"stageReason":"","stageSourceUrls":[],"leaderHints":[{"name":"","sourceUrls":[]}],"sourceUrls":[]}。\n${evidenceBlock(items)}`,
+      `只分析当前这一项二级技术：${name}；领域：${technology.domain_name}。一级领域核心企业检索线索：${context.coreCompanies.join("、") || "无"}；媒体标签：${tags.join("、") || "无"}。这些只是检索线索，不是事实。本次只更新牵头企业、技术阶段、技术介绍。只依据给定资料，不确定留空或 null，引用只能来自给定 URL。definition 只写技术原理、架构、解决的问题和应用，不写最新新闻或订单；definitionSourceUrls 必须直接支持它。阶段定义：${stageGuide}。stageProposal 必须描述整项技术，不能把单家公司、产品或部署的进展当作整项技术阶段；stageReason 与 stageSourceUrls 给出直接依据。leaderHints 只列来源明确显示牵头研发、主导架构或产业化的企业，各自列 URL；一般客户、供应商或检索词企业不能自动算牵头企业。返回 JSON：{"definition":"","definitionSourceUrls":[],"stageProposal":null,"stageReason":"","stageSourceUrls":[],"leaderHints":[{"name":"","sourceUrls":[]}],"sourceUrls":[]}。\n${evidenceBlock(items)}`,
       jobId,
     );
     const cited = [...new Set([
@@ -324,21 +330,31 @@ async function assessCoreLeaders(db: DatabaseSync, technology: Row, profile: Pro
   const technologyId = String(technology.id);
   const name = String(technology.name);
   progress(db, jobId, "按需求与架构影响力筛选核心企业");
-  const companyLeads = (() => { try { return JSON.parse(String(technology.leaders_json || "[]")) as string[]; } catch { return []; } })();
-  const l1Queries = [
-    ...companyLeads.slice(0, 8).map((company) => `${name} ${company} 下游需求 产品架构 技术路线 采用`),
-    `${name} 下游客户 产品架构 规格 技术路线 采购 采用`,
-  ].map((query) => query.slice(0, 128));
-  // Each legacy company gets a search slot, so a broad result ranking cannot hide a later lead.
-  const l1Items = await collect(db, profile, l1Queries, jobId, 1, 10);
-  if (!l1Items.length) return { coreLeaders: [] as Row[], coreCount: 0 };
-  addCitedEvidence(db, technologyId, l1Items, profile);
-  const l1Result = await askModel(db, profile, "technology-l1-screen", `只筛选「${name}」具体技术路线或应用的 L1 需求与架构牵头企业，不做 L2-L4 分级。旧企业名单只是搜索线索：${companyLeads.slice(0, 20).join("、") || "无"}；也可发现名单外企业。本轮资料可能是已执行联网搜索的结果摘要，不要求再次抓取或逐字核对网页原文；根据有来源 URL 的搜索结果做初步 L1 判断，并在 basis 中写明不确定性。L1 应能影响下游是否采用目标技术，或对产品架构、规格、采购、路线选择有重大影响。研发投资、试验线、材料/设备供应、一般关联、媒体提及和市值大小不足以单独成为 L1。身份须绑定具体路线/应用；AI 算力需求不等于已决定采用玻璃基板；竞争路线不能冒充目标路线已采用方。只引用本轮给定的 URL，找不到相关搜索结果才返回空数组。adoptionConfirmed 只有搜索结果明确称已采用目标路线才填 true；企业别名归并为一家。返回 JSON：{"coreLeaders":[{"name":"","influence":"demand|architecture|specification|procurement|route_choice","scope":"具体路线与应用","basis":"搜索结果支持的影响力和仍未证实的事项","adoptionConfirmed":false,"sourceUrls":[""]}]}。最多 8 家。\n${evidenceBlock(l1Items, 10)}`, jobId);
-  const coreLeaders = (Array.isArray(l1Result.coreLeaders) ? l1Result.coreLeaders : []).slice(0, 8).map((hint: Row) => ({
-    ...hint, sourceUrls: candidateL1SourceUrls(hint, l1Items),
-  })).filter((hint: Row) => hint.sourceUrls.length);
+  const domainLeads = researchContext(db, technologyId).coreCompanies;
+  const historicalLeads = (() => { try { return JSON.parse(String(technology.leaders_json || "[]")) as string[]; } catch { return []; } })();
+  const companyLeads = [...new Set([...domainLeads, ...historicalLeads])];
+  const batches = Array.from({ length: Math.max(1, Math.ceil(companyLeads.length / 4)) },
+    (_, index) => companyLeads.slice(index * 4, index * 4 + 4));
+  const searchedUrls = new Set<string>();
+  const findings: Row[] = [];
+  for (const [index, companies] of batches.entries()) {
+    progress(db, jobId, `核心企业 L1 核查 ${index + 1}/${batches.length}`);
+    const queries = [
+      ...companies.map((company) => `${name} ${company} 下游需求 产品架构 技术路线 采用`),
+      ...(index === 0 ? [`${name} 下游客户 产品架构 规格 技术路线 采购 采用`] : []),
+    ].map((query) => query.slice(0, 128));
+    const items = await collect(db, profile, queries, jobId, 1, 6);
+    if (!items.length) continue;
+    items.forEach((item) => searchedUrls.add(item.url));
+    addCitedEvidence(db, technologyId, items, profile);
+    const result = await askModel(db, profile, "technology-l1-screen", `只筛选「${name}」具体技术路线或应用的 L1 需求与架构牵头企业，不做 L2-L4 分级。本批检索企业：${companies.join("、") || "无"}；也可发现本批来源明确支持的名单外企业。企业名称只是检索线索，不是参与证据。根据有来源 URL 的本批搜索结果做初步 L1 判断，并在 basis 中写明不确定性。L1 应能影响下游是否采用目标技术，或对产品架构、规格、采购、路线选择有重大影响。研发投资、试验线、材料/设备供应、一般关联、媒体提及和市值大小不足以单独成为 L1。身份须绑定具体路线/应用；AI 算力需求不等于已决定采用玻璃基板；竞争路线不能冒充目标路线已采用方。只引用本批给定 URL。adoptionConfirmed 只有搜索结果明确称已采用目标路线才填 true；企业别名归并为一家。返回 JSON：{"coreLeaders":[{"name":"","influence":"demand|architecture|specification|procurement|route_choice","scope":"具体路线与应用","basis":"搜索结果支持的影响力和仍未证实的事项","adoptionConfirmed":false,"sourceUrls":[""]}]}。最多 4 家。\n${evidenceBlock(items, 6)}`, jobId);
+    findings.push(...(Array.isArray(result.coreLeaders) ? result.coreLeaders : []).slice(0, 4)
+      .map((hint: Row) => ({ ...hint, sourceUrls: candidateL1SourceUrls(hint, items) }))
+      .filter((hint: Row) => hint.sourceUrls.length));
+  }
+  const coreLeaders = [...new Map(findings.map((hint) => [String(hint.name).normalize("NFKC").trim().toLocaleLowerCase(), hint])).values()].slice(0, 20);
   const coreCount = applyCandidateL1Assessment(db, technologyId, coreLeaders);
-  audit(db, "technology", technologyId, "l1_search_screen", { searchedUrls: l1Items.map((item) => item.url), coreCount });
+  audit(db, "technology", technologyId, "l1_search_screen", { searchedUrls: [...searchedUrls], coreCount, batches: batches.length });
   return { coreLeaders, coreCount };
 }
 
@@ -347,6 +363,7 @@ export function startCoreLeaderResearch(db: DatabaseSync, technologyId: string) 
     const technology = db.prepare("SELECT t.*,d.name AS domain_name FROM technologies t JOIN domains d ON d.id=t.domain_id WHERE t.id=?")
       .get(technologyId) as Row | undefined;
     if (!technology) throw new Error("产业方向不存在");
+    await refreshResearchRsshub(db, technologyId);
     await assessCoreLeaders(db, technology, loadProfile(db), jobId);
   });
 }
@@ -448,9 +465,13 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     if (technology.watch_state !== "watched") throw new Error("只有已观察的产业方向可以生成产业研究画像");
     const profile = loadProfile(db);
     const name = String(technology.name);
+    const context = await refreshResearchRsshub(db, technologyId);
     const physicalAi = /^物理\s*AI$/i.test(name);
+    const humanoid = /^人形机器人$/.test(name);
     const physicalAiRouteGuidance = physicalAi ? "物理AI请分别研究模型/软件、机器人硬件、仿真/数据基础设施三条相互支撑的链；机器人基础模型、VLA、世界模型属于不同技术维度，不得写成互斥落地方案。下游应用必须是真实任务，机器人整机是产品，仿真训练和机器人开发是支撑流程。明确区分演示、试点、付费部署。" : "";
     const physicalAiCompanyGuidance = physicalAi ? "物理AI的 L1/L2/L3 表示参与深度，不表示上中下游位置。chainStages 在模型链中分别对应输入数据、算力或工具、模型/训练方法、可部署模型或平台、真实任务；公司名称不能代替产品或技术节点。一个企业可跨多链多环节，只有资料明确说明的集成/合作才建立关系。" : "";
+    const humanoidRouteGuidance = humanoid ? "人形机器人先按组成和工程依赖识别材料、关键组件（电机、减速器、丝杠、灵巧手、传感器、控制器）、制造设备、运动与操作控制、整机产品、真实下游任务，再检索对应企业。产品形态、控制能力、VLA 模型不得列为同一级互斥路线；关节和传动部件不得写成下游应用。区分产品适用、演示、客户试点、付费部署。没有来源的环节保持待核验。" : "";
+    const humanoidCompanyGuidance = humanoid ? "人形机器人逐项说明企业实际提供的产品或技术、所属组件/控制/整机/任务环节和商业化证据。电机、减速器、传感器、灵巧手、控制器属于上游组件，不因面向人形机器人而自动标为整机厂商。application 只能写客户实际作业或明确标为产品适用任务，不能写关节、传动等部件。参与深度 L1/L2/L3 不等于上下游位置；只有明确的供货、集成或客户来源才能建立企业之间的关系。" : "";
     const askPortrait = (kind: string, prompt: string) =>
       cachedAnalysis(db, profile, kind, technologyId, prompt, () => askModel(db, profile, kind, prompt, jobId));
     const priorRows = db.prepare(
@@ -463,7 +484,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     planJobSteps(db, jobId, 8 + selectPortraitCompanies(manualLeaders, aiLeaders, history, []).length);
     const citedItems = new Map<string, ResearchItem>();
     const remember = (items: ResearchItem[]) => items.forEach((item) => citedItems.set(item.url, item));
-    const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 3);
+    const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
     completeJobStep(db, jobId);
     const mapLocalSources = [...new Map([localSources.find((item) => item.origin === "manual"),
       localSources.find((item) => item.origin === "rsshub"),
@@ -473,7 +494,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
 
     progress(db, jobId, "识别下游需求与工程瓶颈");
     const demandSearch = await collect(db, profile, [
-      `${name} 下游需求 工程瓶颈 原始公告 技术报告`,
+      `${name} 下游需求 工程瓶颈 原始公告 技术报告 ${context.mediaTags.slice(0, 3).join(" ")}`,
       `${name} 替代路线 失败风险 成本 良率 客户验证`,
     ], jobId);
     completeJobStep(db, jobId);
@@ -493,14 +514,17 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     remember(demandSources);
 
     progress(db, jobId, "识别竞争技术路径");
-    const routeSearch = await collect(db, profile, [
+    const routeSearch = await collect(db, profile, humanoid ? [
+      `${name} 材料 电机 减速器 丝杠 灵巧手 传感器 控制器 整机 官方 公告`,
+      `${name} 物流 工厂 实际部署 传统自动化 成本 任务成功率 原文`,
+    ] : [
       `${name} 技术路线 竞争方案 下游应用 对比 原文`,
-      `${name} 产业链 材料 工艺 设备 封装 客户 参与企业`,
+      `${name} 产业链 材料 工艺 设备 封装 客户 参与企业 ${context.coreCompanies.slice(0, 3).join(" ")}`,
     ], jobId);
     completeJobStep(db, jobId);
     const routeSources = [...new Map([...mapLocalSources, ...routeSearch].map((item) => [item.url, item])).values()].slice(0, 8);
     const routeRaw = await askPortrait("industry-routes",
-      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。${physicalAiRouteGuidance}给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`);
+      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。一级领域核心企业检索名单：${context.coreCompanies.join("、") || "无"}；媒体标签：${context.mediaTags.join("、") || "无"}。名单和标签只是检索线索，不能据此直接认定企业参与。${physicalAiRouteGuidance}${humanoidRouteGuidance}给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`);
     completeJobStep(db, jobId);
     const freshRoutes = sourcedPortraitItems(routeRaw.routes, routeSources, (row, urls) => ({
       id: randomUUID(), name: portraitText(row.name, 120), application: portraitText(row.application, 160),
@@ -544,7 +568,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           continue;
         }
         const raw = await askModel(db, profile, "industry-company",
-          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
+          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
         const companyActors: Row[] = [];
         for (const position of (Array.isArray(raw.positions) ? raw.positions : []).slice(0, 6)) {
           const urls = portraitCitations(position, sources).filter((url) => {
@@ -591,23 +615,31 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       } catch (error) { audit(db, "industry_portrait", technologyId, "necessity_comparison_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
+    const taskDeployment = humanoid || physicalAi;
     const economicSources = [...citedItems.values()].filter((item) =>
-      /良率|成本|采购|订单|支付|量产|yield|cost|purchase|order/i.test(`${item.title} ${item.content || item.summary}`)).slice(0, 4);
+      /良率|成本|采购|订单|支付|量产|成功率|运行|故障|运维|yield|cost|purchase|order|uptime|deployment/i.test(`${item.title} ${item.content || item.summary}`)).slice(0, 4);
     if (economicSources.length) {
       try {
         progress(db, jobId, "核查量产经济性门禁");
         const raw = await askPortrait("industry-necessity-economics",
-          `只核查「${name}」同一目标技术路线的量产良率、完整制造成本和客户实际采购/付费。三个指标各自必须有给定资料的逐字引用和相同的 route；样品、规划、投资额及市场预测不能替代。返回 JSON：{"yield":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"cost":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4)}`);
-        const measures = ["yield", "cost", "buyer"] as const;
+          taskDeployment
+            ? `只核查「${name}」同一真实任务的任务成功率/连续运行表现、完整部署与运维成本、客户实际采购或付费。三个指标各自必须有给定资料的逐字引用和相同的 task；演示、产品适用、规划、投资额及市场预测不能替代。返回 JSON：{"taskSuccess":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"deploymentCost":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4)}`
+            : `只核查「${name}」同一目标技术路线的量产良率、完整制造成本和客户实际采购/付费。三个指标各自必须有给定资料的逐字引用和相同的 route；样品、规划、投资额及市场预测不能替代。返回 JSON：{"yield":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"cost":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4)}`);
+        const measures = taskDeployment ? ["taskSuccess", "deploymentCost", "buyer"] as const : ["yield", "cost", "buyer"] as const;
         const verified = measures.map((key) => {
           const item = raw[key] as Row | undefined;
-          return {route: portraitText(item?.route, 120), text: portraitText(item?.text), urls: item ? portraitCitations(item, economicSources) : []};
+          return {route: portraitText(taskDeployment ? item?.task : item?.route, 120), text: portraitText(item?.text), urls: item ? portraitCitations(item, economicSources) : []};
         });
-        if (verified.every((item) => item.route && item.route === verified[0].route && item.text && item.urls.length)) commercialNecessity.economics = {
-          route: verified[0].route,
-          yieldEvidence: verified[0].text, costEvidence: verified[1].text, buyerEvidence: verified[2].text,
-          sourceUrls: [...new Set(verified.flatMap((item) => item.urls))],
-        };
+        if (verified.every((item) => item.route && item.route === verified[0].route && item.text && item.urls.length))
+          commercialNecessity.economics = taskDeployment ? {
+            task: verified[0].route, taskSuccessEvidence: verified[0].text,
+            deploymentCostEvidence: verified[1].text, buyerEvidence: verified[2].text,
+            sourceUrls: [...new Set(verified.flatMap((item) => item.urls))],
+          } : {
+            route: verified[0].route, yieldEvidence: verified[0].text,
+            costEvidence: verified[1].text, buyerEvidence: verified[2].text,
+            sourceUrls: [...new Set(verified.flatMap((item) => item.urls))],
+          };
       } catch (error) { audit(db, "industry_portrait", technologyId, "necessity_economics_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);

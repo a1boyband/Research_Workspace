@@ -471,6 +471,10 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const confirmedDemand = parseMapEdit<DemandLayout>(mapEditRows.find((row) => row.panel === "demand" && row.confirmed === 1));
     const confirmedParticipants = parseMapEdit<ParticipantLayout>(mapEditRows.find((row) => row.panel === "participants" && row.confirmed === 1));
     const manualMapContext = confirmedMapPrompt(confirmedDemand, confirmedParticipants);
+    const participantLevelGuidance = "participantLevel 只能填 L1、L2 或 L3，分别表示核心、重要、生态参与企业的重要性；须依据企业对需求、技术路线及产业化的实际影响判断，不代表产业参与者画像中第几层。";
+    const tierDefinitions = confirmedParticipants?.tiers.map((tier, index) => `第${index + 1}层=${tier.title}（${tier.focus || "无补充解释"}）`)
+      || ["第1层=需求与应用方", "第2层=整机与集成商或产业化方", "第3层=关键零部件与生态参与方"];
+    const manualTierGuidance = `产业参与者位置层：${tierDefinitions.join("；")}。AI 应独立判断 displayTier（1–${tierDefinitions.length}），表示企业所在的展示层；无法判断填 null。企业可在多个位置分别记录。displayTier 与重要性 participantLevel 独立判断；人工已确认的位置与重要性在界面保留，AI 新发现只作增量补充。`;
     const confirmedCompanyNames = [...new Set((confirmedParticipants?.tiers || []).flatMap((tier) => tier.companies.map((company) => company.name)))];
     const physicalAi = /^物理\s*AI$/i.test(name);
     const humanoid = /^人形机器人$/.test(name);
@@ -484,12 +488,12 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     };
     const manualCompanyContext = (company: string) => (confirmedParticipants?.tiers || [])
       .filter((tier) => tier.companies.some((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()))
-      .map((tier) => `${tier.level} ${tier.title}：${tier.companies.find((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase())?.role || "人工定位"}`)
+      .map((tier) => { const item = tier.companies.find((entry) => entry.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()); return `${tier.title}（人工层级，不代表重要性），重要性${item?.importance || "L3"}，角色${item?.role || "人工定位"}`; })
       .join("；").slice(0, 350);
     const askCompanyWithManual = (kind: string, prompt: string, _jobId?: string) => {
       const company = prompt.match(/^只核查「([^」]+)」/)?.[1] || "";
       const context = manualCompanyContext(company);
-      return askModel(db, profile, kind, context ? `${prompt}\n该企业人工已确认定位：${context}。按此定位继续研究，无须重复核验人工布局；新增企业事实仍须引用来源。` : prompt, jobId);
+      return askModel(db, profile, kind, `${prompt}\n${manualTierGuidance}${context ? `该企业人工已确认定位：${context}。按此定位继续研究，无须重复核验人工布局；新增企业事实仍须引用来源。` : ""}`, jobId);
     };
     const priorRows = db.prepare(
       "SELECT version,created_at,portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC",
@@ -497,8 +501,8 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const history = historicalParticipants(priorRows);
     const manualLeaders = JSON.parse(String(technology.manual_core_leaders_json || "[]"));
     const aiLeaders = JSON.parse(String(technology.leaders_json || "[]"));
-    // Five setup units, one per company, two commercial checks, and final save.
-    planJobSteps(db, jobId, 8 + selectPortraitCompanies([...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, []).length);
+    // Setup, one per company, two commercial checks, contrarian synthesis, and final save.
+    planJobSteps(db, jobId, 9 + selectPortraitCompanies([...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, []).length);
     const citedItems = new Map<string, ResearchItem>();
     const remember = (items: ResearchItem[]) => items.forEach((item) => citedItems.set(item.url, item));
     const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
@@ -559,7 +563,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       history,
       routeRaw.companies,
     );
-    planJobSteps(db, jobId, 8 + candidates.length);
+    planJobSteps(db, jobId, 9 + candidates.length);
     const freshActors: Row[] = [];
     for (const [index, company] of candidates.entries()) {
       progress(db, jobId, `逐家公司定位产业链位置 ${index + 1}/${candidates.length}：${company}`);
@@ -586,7 +590,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           continue;
         }
         const raw = await askCompanyWithManual("industry-company",
-          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。participantLevel 只能填 L1、L2 或 L3，分别表示需求/架构、技术/产业化、关键生态角色；chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
+          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。${participantLevelGuidance}chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","displayTier":null,"chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
         const companyActors: Row[] = [];
         for (const position of (Array.isArray(raw.positions) ? raw.positions : []).slice(0, 6)) {
           const urls = portraitCitations(position, sources).filter((url) => {
@@ -597,6 +601,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           const routeNames = Array.isArray(position.routeNames) ? position.routeNames.map((value: unknown) => portraitText(value, 120)) : [];
           companyActors.push({ id: randomUUID(), company, segment: portraitText(position.segment, 100), role: portraitText(position.role, 120),
             participantLevel: ["L1", "L2", "L3"].includes(String(position.participantLevel)) ? position.participantLevel : null,
+            displayTier: Number.isInteger(Number(position.displayTier)) && Number(position.displayTier) >= 1 && Number(position.displayTier) <= (confirmedParticipants?.tiers.length || 3) ? Number(position.displayTier) : null,
             chainStages: Array.isArray(position.chainStages) ? position.chainStages.filter((value: unknown) =>
               ["material", "equipment", "process", "product", "application"].includes(String(value))) : [],
             routeNames, routeIds: routes.filter((route) => routeNames.includes(route.name)).map((route) => route.id),
@@ -661,12 +666,26 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       } catch (error) { audit(db, "industry_portrait", technologyId, "necessity_economics_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
-    const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity,
+    const contrarianSources = [...new Map([...demandSources, ...routeSources, ...economicSources].map((item) => [item.url, item])).values()].slice(0, 6);
+    let contrarian: Row[] = [];
+    if (contrarianSources.length) {
+      try {
+        progress(db, jobId, "提炼最重要的反共识判断");
+        const raw = await askPortrait("industry-contrarian",
+          `针对「${name}」提出最多2条最重要、可证伪的反共识判断。先写普遍预期，再写公开资料支持的相反判断及会改变判断的验证条件。优先挑战商业化速度、替代方案、成本/良率或真实需求，不写泛泛风险，不把资料不足说成已证伪，不臆造市场共识。每条需有给定 URL 的逐字摘录；同质观点合并，证据不足可返回空数组。标题不超过24字，判断不超过90字。返回 JSON：{"contrarian":[{"title":"","consensus":"","thesis":"","test":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(contrarianSources, 4)}`);
+        contrarian = sourcedPortraitItems(raw.contrarian, contrarianSources, (row, urls) => ({
+          title: portraitText(row.title, 24), consensus: portraitText(row.consensus, 90),
+          thesis: portraitText(row.thesis, 90), test: portraitText(row.test, 90), sourceUrls: urls,
+        }), 2).filter((row) => row.title && row.consensus && row.thesis && row.test);
+      } catch (error) { audit(db, "industry_portrait", technologyId, "contrarian_failed", {error: String(error)}); }
+    }
+    completeJobStep(db, jobId);
+    const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity, contrarian,
       coverage: {companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
         companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
         companyLimitReached: candidates.length === 20},
       sourceStatus: "正向资料自动入库；反向线索待人工核验" };
-    const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, commercialNecessity.comparison, commercialNecessity.economics]
+    const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, ...contrarian, commercialNecessity.comparison, commercialNecessity.economics]
       .flatMap((item) => item?.sourceUrls || []));
     const latest = db.prepare("SELECT coalesce(max(version),0) AS version FROM industry_portraits WHERE technology_id=?").get(technologyId) as Row;
     const id = randomUUID();

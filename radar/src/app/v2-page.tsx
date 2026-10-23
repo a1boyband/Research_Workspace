@@ -865,7 +865,7 @@ export default function V2Page() {
               onSaveMap={(id, panel, layout, confirmed) => run("industry.map.save", { id, panel, data: layout, confirmed }, confirmed ? "人工布局已确认" : "布局草稿已保存")}
             />
           )}
-          {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs}
+          {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs} portraits={data.industryPortraits}
             selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
           {["信息库", "催化剂监控", "退出与再评估"].includes(view) &&
             <InformationLibrary key={view} section={view} data={data} busy={Boolean(busy)} onAction={run} />}

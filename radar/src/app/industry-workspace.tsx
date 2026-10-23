@@ -19,6 +19,7 @@ type Portrait = {
   bottlenecks?: Row[];
   routes?: Row[];
   actors?: Row[];
+  contrarian?: Array<{ title: string; consensus: string; thesis: string; test: string; sourceUrls: string[] }>;
   sourceStatus?: string;
 };
 const STAGES = "ABCDEFGHIJK".split("");
@@ -125,16 +126,13 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
           {selectedLeader ? <div className="research-leader-detail"><b>{selectedLeader.name} · {leaderRole(selectedLeader.influence)}</b><p>{selectedLeader.scope}</p><small>{selectedLeader.basis}</small>{cite(selectedLeader.sourceUrls)}</div> : <small>人工指定的企业同步展示；点击企业查看角色依据</small>}
         </article>
         <article className="research-metric-card">
-          <div className="research-metric-title"><h4>关键催化 / 下一验证门禁</h4><span>{summary.catalysts.length} 项催化</span></div>
-          <strong>{summary.nextGate?.criterion || "下一验证门禁待明确"}</strong>
-          {summary.catalysts.length > 0 && <ul className="research-catalyst-list">{summary.catalysts.map((item) => <li key={item.title}>{item.title}</li>)}</ul>}
-          {summary.catalysts.length === 0 && <small>暂无带来源的关键催化</small>}
-          {cite(summary.nextGate?.sourceUrls)}
+          <div className="research-metric-title"><h4>产业反共识</h4><span>{Math.min(portrait.contrarian?.length || 0, 2)} 项判断</span></div>
+          {portrait.contrarian?.length ? <ol className="research-contrarian-list">{portrait.contrarian.slice(0, 2).map((item, index) => <li key={`${item.title}-${index}`}><strong>{item.title}</strong><p><b>常见预期：</b>{item.consensus}</p><p><b>反向判断：</b>{item.thesis}</p><small>验证：{item.test}</small>{cite(item.sourceUrls)}</li>)}</ol> : <p>暂无带来源的反共识判断；重新生成画像后研判。</p>}
         </article>
       </div>
 
       <div className="research-section" id="research-demand-map"><h3>01 / 产业需求地图</h3><small>点击节点，查看商业假设、反证与原始来源</small></div>
-      <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
+      <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} actors={actors} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
       <IndustryChainFlow key={technology.id} scenes={chainScenes} />
       <div className="research-footer">{saved ? `画像 v${saved.version} · ${new Date(saved.created_at).toLocaleString("zh-CN")} · ` : "尚未生成画像 · "}{portrait.sourceStatus || "正向资料自动入库；反向线索待人工核验"}。</div>
     </>}

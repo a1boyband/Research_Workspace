@@ -22,7 +22,7 @@ function Test-ManagedProcess($state) {
 }
 
 function Test-PortAvailable([int]$port) {
-  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $port)
   try { $listener.Start(); return $true }
   catch { return $false }
   finally { $listener.Stop() }
@@ -118,7 +118,7 @@ if ($port -gt ($PreferredPort + 20)) { throw '没有可用的本地端口。' }
 $stdout = Join-Path $dataDir 'standalone.out.log'
 $stderr = Join-Path $dataDir 'standalone.err.log'
 $process = Start-Process -FilePath $node.Source -ArgumentList @(
-  'node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', [string]$port
+  'node_modules/next/dist/bin/next', 'start', '--hostname', '0.0.0.0', '--port', [string]$port
 ) -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
 if (-not (Wait-ForRadar $port 60)) {
   $process.Refresh()

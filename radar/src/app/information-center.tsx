@@ -325,118 +325,6 @@ export function InformationLibrary({
                         >
                           <strong>{item.title}</strong> ↗
                         </a>
-                        <small>
-                          {item.publisher || "未知来源"} ·{" "}
-                          {item.summary || "暂无摘要"}
-                        </small>
-                        {item.evidence && (
-                          <details className="v2-information-detail">
-                            <summary>查看证据状态与范围</summary>
-                            <p>
-                              {item.evidence.stance === "contradicts"
-                                ? "反向证据"
-                                : item.evidence.stance === "supports"
-                                  ? "正向证据"
-                                  : "中性资料"}{" "}
-                              ·{" "}
-                              {item.evidence.review_state === "unreviewed"
-                                ? "待人工核验"
-                                : item.evidence.review_state === "verified"
-                                  ? "已人工核验"
-                                  : item.evidence.review_state === "rejected"
-                                    ? "不采用"
-                                    : "自动入库"}
-                            </p>
-                            <form
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void onAction(
-                                  "evidence.scope",
-                                  {
-                                    id: item.evidence!.id,
-                                    ...Object.fromEntries(
-                                      new FormData(
-                                        event.currentTarget,
-                                      ).entries(),
-                                    ),
-                                  },
-                                  "证据范围已保存",
-                                );
-                              }}
-                            >
-                              <input
-                                name="route"
-                                aria-label="技术路线"
-                                defaultValue={item.evidence.scope_route || ""}
-                                placeholder="技术路线"
-                              />
-                              <input
-                                name="application"
-                                aria-label="下游应用"
-                                defaultValue={
-                                  item.evidence.scope_application || ""
-                                }
-                                placeholder="下游应用"
-                              />
-                              <input
-                                name="bottleneck"
-                                aria-label="工程瓶颈"
-                                defaultValue={
-                                  item.evidence.scope_bottleneck || ""
-                                }
-                                placeholder="工程瓶颈"
-                              />
-                              <input
-                                name="factGroup"
-                                aria-label="事实组"
-                                defaultValue={item.evidence.fact_group || ""}
-                                placeholder="事实组"
-                              />
-                              <button type="submit" disabled={busy}>
-                                保存范围
-                              </button>
-                            </form>
-                            {item.evidence.stance === "contradicts" &&
-                              item.evidence.review_state === "unreviewed" && (
-                                <div className="app-row-actions">
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void onAction(
-                                        "review",
-                                        {
-                                          entity: "evidence",
-                                          id: item.evidence!.id,
-                                          decision: "verified",
-                                        },
-                                        "已核验通过",
-                                      )
-                                    }
-                                  >
-                                    核验通过
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void onAction(
-                                        "review",
-                                        {
-                                          entity: "evidence",
-                                          id: item.evidence!.id,
-                                          decision: "rejected",
-                                        },
-                                        "已标记不采用",
-                                      )
-                                    }
-                                  >
-                                    不采用
-                                  </button>
-                                </div>
-                              )}
-                          </details>
-                        )}
                       </td>
                       <td>{item.technologyName}</td>
                       <td>
@@ -491,9 +379,19 @@ function EventTable({
   pendingReverse: number;
 }) {
   const [page, setPage] = useState(1);
-  const ordered = [...rows].sort((a, b) =>
-    String(b.created_at).localeCompare(String(a.created_at)),
-  );
+  const [eventFilter, setEventFilter] = useState("");
+  const [industryFilter, setIndustryFilter] = useState<string[]>([]);
+  const [actionFilter, setActionFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [descending, setDescending] = useState(true);
+  const industries = [...new Set(rows.map((item) => data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"))].sort();
+  const ordered = rows.filter((item) => {
+    const industry = data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向";
+    return (!eventFilter || eventDisplayTitle(item.title).toLocaleLowerCase().includes(eventFilter.trim().toLocaleLowerCase())) &&
+      (!industryFilter.length || industryFilter.includes(industry)) &&
+      (!actionFilter || String(item.action || item.suggested_action || "").toLocaleLowerCase().includes(actionFilter.trim().toLocaleLowerCase())) &&
+      (!statusFilter.length || statusFilter.includes(item.read_at ? "已读" : "未读"));
+  }).sort((a, b) => (descending ? -1 : 1) * String(a.source_date || a.created_at).localeCompare(String(b.source_date || b.created_at)));
   const currentPage = Math.min(
     page,
     Math.max(1, Math.ceil(ordered.length / 20)),
@@ -524,15 +422,14 @@ function EventTable({
         )}
       </div>
       <div className="app-monitor-table-wrap">
-        <table className="app-monitor-table">
+        <table className="app-monitor-table app-filter-table">
           <thead>
             <tr>
-              <th>事件</th>
-              <th>产业方向</th>
-              <th>日期</th>
-              <th>可能影响</th>
-              <th>建议动作</th>
-              <th>状态</th>
+              <th><span>事件</span><input aria-label="筛选事件" placeholder="筛选事件标题…" value={eventFilter} onChange={(event) => { setEventFilter(event.target.value); setPage(1); }} /></th>
+              <th><span>产业方向</span><TableMultiSelectFilter label="筛选产业方向" values={industries} selected={industryFilter} onChange={(values) => { setIndustryFilter(values); setPage(1); }} /></th>
+              <th aria-sort={descending ? "descending" : "ascending"}><button type="button" className="app-sort-button" onClick={() => setDescending(!descending)}>日期 {descending ? "↓" : "↑"}</button></th>
+              <th><span>建议动作</span><input aria-label="筛选建议动作" placeholder="筛选建议动作…" value={actionFilter} onChange={(event) => { setActionFilter(event.target.value); setPage(1); }} /></th>
+              <th><span>状态</span><TableMultiSelectFilter label="筛选状态" values={["未读", "已读"]} selected={statusFilter} onChange={(values) => { setStatusFilter(values); setPage(1); }} /></th>
               <th>操作</th>
             </tr>
           </thead>
@@ -559,7 +456,6 @@ function EventTable({
                     {data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"}
                   </td>
                   <td>{shortDate(item.source_date || item.created_at)}</td>
-                  <td>{item.impact || "—"}</td>
                   <td>{item.action || item.suggested_action || "—"}</td>
                   <td>{item.read_at ? "已读" : "未读"}</td>
                   <td>
@@ -789,7 +685,7 @@ export function InformationSources({ data, busy, onAction }: { data: Data; busy:
                         {route.path}
                       </small>
                       <a
-                        href={`http://127.0.0.1:1200${route.path}`}
+                        href={`/api/v2/rsshub-feed?id=${encodeURIComponent(route.id)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                       >

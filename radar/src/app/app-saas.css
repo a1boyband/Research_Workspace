@@ -2665,8 +2665,33 @@
   font-weight: 700;
 }
 .saas-shell .app-winner-detail-kpis {
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.saas-shell .app-quadrant-card:first-child .app-quadrant-content { grid-template-columns: minmax(0, 1.15fr) minmax(430px, 1fr); }
+.saas-shell .app-winner-score-note { display: block; margin-top: 7px; color: var(--app-muted); font-size: 12px; }
+.saas-shell .app-winner-quote-summary { margin: 12px 0; }
+.saas-shell .app-winner-quote-summary div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--app-line); }
+.saas-shell .app-winner-quote-summary dt { color: var(--app-muted); }
+.saas-shell .app-winner-quote-summary dd { margin: 0; font-weight: 700; text-align: right; }
+.saas-shell .app-winner-route-select { display: flex; align-items: center; gap: 8px; margin: 9px 0; }
+.saas-shell .app-winner-route-select select { min-width: 0; max-width: 70%; padding: 7px; border: 1px solid var(--app-line); border-radius: 7px; background: var(--app-surface); color: var(--app-text); }
+.saas-shell .app-winner-product-name { margin: 9px 0; font-weight: 600; }
+.saas-shell .app-winner-stage-status { margin: 12px 0 5px; }
+.saas-shell .app-winner-stage-status strong { color: var(--app-accent); }
+.saas-shell .app-winner-stage-status small { display: block; color: var(--app-muted); }
+.saas-shell .app-winner-timeline a { display: inline-flex; align-items: center; gap: 3px; margin-top: 4px; color: var(--app-accent); }
+.saas-shell .app-winner-stage-rail { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 3px; margin: 11px 0; }
+.saas-shell .app-winner-stage-rail span { padding: 4px 0; border: 1px solid var(--app-line); border-radius: 4px; background: var(--app-raised); color: var(--app-muted); text-align: center; font-size: 10px; }
+.saas-shell .app-winner-stage-rail span.active { background: #dff2e8; border-color: #78b999; color: #165f42; font-weight: 700; }
+.saas-shell .app-winner-timeline { margin: 10px 0; padding-left: 22px; border-left: 1px solid var(--app-line); list-style: none; }
+.saas-shell .app-winner-timeline li { position: relative; margin: 0 0 13px; padding-left: 8px; }
+.saas-shell .app-winner-timeline li::before { position: absolute; left: -27px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--app-accent); content: ""; }
+.saas-shell .app-winner-timeline p { margin: 3px 0; }
+.saas-shell .app-winner-timeline small { color: var(--app-muted); }
+.saas-shell .app-winner-gates { margin: 8px 0; padding: 0; list-style: none; }
+.saas-shell .app-winner-gates li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--app-line); }
+.saas-shell .app-winner-gates input { accent-color: var(--app-accent); }
+.saas-shell .app-winner-next { padding: 9px 11px; border-left: 3px solid var(--app-accent); background: var(--app-raised); }
 .saas-shell .app-quadrant-content .app-investment-drawer {
   width: 100%;
   max-width: none;
@@ -3149,7 +3174,7 @@
   background: var(--app-raised);
 }
 .saas-shell .app-winner-tabs {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-top: 18px;
 }
 .saas-shell .app-investment-tabs button {
@@ -3823,25 +3848,22 @@
   overflow-wrap: anywhere;
 }
 .saas-shell .app-monitor-table th:first-child {
-  width: 30%;
+  width: 36%;
 }
 .saas-shell .app-monitor-table th:nth-child(2) {
-  width: 12%;
+  width: 16%;
 }
 .saas-shell .app-monitor-table th:nth-child(3) {
-  width: 11%;
+  width: 12%;
 }
 .saas-shell .app-monitor-table th:nth-child(4) {
-  width: 17%;
+  width: 18%;
 }
 .saas-shell .app-monitor-table th:nth-child(5) {
-  width: 15%;
+  width: 8%;
 }
 .saas-shell .app-monitor-table th:nth-child(6) {
-  width: 6%;
-}
-.saas-shell .app-monitor-table th:nth-child(7) {
-  width: 9%;
+  width: 10%;
 }
 .saas-shell .app-monitor-table td:first-child strong {
   display: block;

@@ -159,7 +159,7 @@ function buildHumanoidScenes(actors: Row[]): ChainScene[] {
   const control = matching(/SRC-5000|具身智能控制器|视觉语义地图/);
   const x1 = matching(/X1-PRO/);
   const g2 = matching(/精灵G2|远征A3/);
-  return [{
+  const scenes: ChainScene[] = [{
     id: "humanoid-tasks", title: "整机与真实作业", note: "先按产品组成和任务分类，再挂载有来源的企业。适用场景、产品展示和付费部署分别判断；当前资料未证实图中企业之间的供货关系。",
     columns: { material: "上游 · 材料", equipment: "上游 · 关键组件/制造设备", process: "核心 · 控制与整机集成", product: "中游 · 机器人产品", application: "下游 · 实际作业" },
     items: [
@@ -179,6 +179,44 @@ function buildHumanoidScenes(actors: Row[]): ChainScene[] {
     // does not prove a supplier relationship. No inferred arrows are drawn.
     links: [],
   }];
+  const scene = scenes[0];
+  const placed = new Set(scene.items.flatMap((entry) => entry.companies.map((company) => `${company.normalize("NFKC").toLocaleLowerCase()}:${entry.stage}`)));
+  const additional = new Map<string, Row[]>();
+  for (const actor of actors) {
+    const company = clean(actor.company);
+    if (!company || !urls(actor.sourceUrls).length) continue;
+    additional.set(company, [...(additional.get(company) || []), actor]);
+  }
+  const position = (actor: Row): ChainStage => {
+    const description = `${actor.segment || ""} ${actor.role || ""} ${actor.product || ""}`;
+    const segment = `${actor.segment || ""} ${actor.role || ""}`;
+    if (/材料|永磁|骨骼/.test(segment)) return "material";
+    if (/仓库|仓储|物流|工厂|作业|试点|应用方|运营方/.test(segment) && !/提供方|开发商|软件商/.test(segment)) return "application";
+    if (/基础设施|使能方|参考平台/.test(segment)) return "process";
+    if (/电机|减速器|传感器|灵巧手|芯片|Jetson|控制器|硬件组件/.test(description)) return "equipment";
+    if (/模型|软件|仿真|算法|训练|Isaac|GR00T|安全系统/.test(description) && !/整机方案|人形机器人整机/.test(segment)) return "process";
+    if (/整机|机器人产品|机器人制造/.test(segment)) return "product";
+    return actorStages(actor)[0] || "process";
+  };
+  for (const [company, rows] of additional) {
+    const byStage = new Map<ChainStage, Row[]>();
+    for (const row of rows) {
+      const stage = position(row);
+      if (placed.has(`${company.normalize("NFKC").toLocaleLowerCase()}:${stage}`)) continue;
+      byStage.set(stage, [...(byStage.get(stage) || []), row]);
+    }
+    for (const [stage, group] of byStage) {
+      const first = group.find((row) => row.reviewState !== "carried_forward") || group[0];
+      const title = /参考平台|基础设施/.test(clean(first.role)) && /整机方案/.test(clean(first.segment)) ? "机器人开发与参考平台" :
+        clean(first.segment) || ({ material: "材料参与", equipment: "关键组件与设备", process: "模型、软件与系统技术", product: "机器人产品", application: "真实作业与应用验证" } as Record<ChainStage, string>)[stage];
+      scene.items.push({ id: `h:additional:${stage}:${scene.items.length}`, stage, title: title === company ? `${title}的产业位置` : title,
+        detail: `${unique(group.map((row) => clean(row.product || row.role))).slice(0, 3).join("；") || "具体产品与角色见来源"}。该节点仅表示该企业有此环节资料，不表示与图中其他企业存在供货关系。`,
+        companies: [company], historicalCompanies: group.every((row) => row.reviewState === "carried_forward") ? [company] : [],
+        sourceUrls: unique(group.flatMap((row) => urls(row.sourceUrls))), routeIds: unique(group.flatMap((row) => Array.isArray(row.routeIds) ? row.routeIds.map(clean) : [])),
+        status: group.some((row) => row.reviewState !== "carried_forward") ? "sourced" : "to_verify" });
+    }
+  }
+  return scenes;
 }
 
 function buildPhysicalAiScenes(routes: Row[], actors: Row[]): ChainScene[] {

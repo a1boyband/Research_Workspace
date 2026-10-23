@@ -22,8 +22,8 @@ const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message 
 const lastClickedKey = (technologyId: string, map: "winner" | "investment") =>
   `radar-v2-last-clicked-stock:${technologyId}:${map}`;
 
-export function StockResearchPage({ technologies, domains, jobs, selectedIndustryId, onIndustrySelect, onJobsRefresh }: {
-  technologies: Row[]; domains: Row[]; jobs: Row[]; selectedIndustryId: string;
+export function StockResearchPage({ technologies, domains, jobs, portraits, selectedIndustryId, onIndustrySelect, onJobsRefresh }: {
+  technologies: Row[]; domains: Row[]; jobs: Row[]; portraits: Row[]; selectedIndustryId: string;
   onIndustrySelect: (id: string) => void; onJobsRefresh: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<"winner" | "quotes">("winner");
@@ -37,6 +37,10 @@ export function StockResearchPage({ technologies, domains, jobs, selectedIndustr
   const watchedTechnologies = technologies.filter((item) => item.watch_state === "watched");
   const selectedTechnology = watchedTechnologies.find((item) => item.id === selectedIndustryId) || watchedTechnologies[0];
   const currentId = String(selectedTechnology?.id || "");
+  const industryActors = useMemo(() => {
+    try { const row = portraits.find((item) => item.technology_id === currentId); const actors = JSON.parse(String(row?.portrait_json || "{}")).actors; return Array.isArray(actors) ? actors as Row[] : []; }
+    catch { return []; }
+  }, [portraits, currentId]);
   const profiles = useMemo(() => data.profiles.filter((item) => item.technologyId === currentId), [data.profiles, currentId]);
   const core = useMemo(() => profiles.filter((item) => item.quadrant === "核心赢家"), [profiles]);
   const investmentCandidates = core.length ? core : profiles;
@@ -165,7 +169,7 @@ export function StockResearchPage({ technologies, domains, jobs, selectedIndustr
         <div className="app-dual-quadrants">
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>技术赢家四象限</h3><p>沪深主板 · 创业板 · 科创板</p></div><span>{profiles.length} 家</span></div>
             <div className="app-quadrant-content"><WinnerQuadrantMap profiles={profiles} quotes={data.quotes} onSelect={selectWinner} />
-              {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} watched={isWatched(selectedWinner)}
+              {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} model={data.valuations.find((item) => item.profileId === selectedWinner.id)} actors={industryActors} watched={isWatched(selectedWinner)}
                 onWatch={() => void run("watch.set", { technologyId: currentId, ticker: selectedWinner.ticker, watched: !isWatched(selectedWinner) }, isWatched(selectedWinner) ? "已取消观察" : "已加入观察")} />
                 : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分、来源并设置观察。</div>}</div></section>
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>核心赢家 · 情景价值与市场定价</p></div><span>{core.length} 家候选</span></div>

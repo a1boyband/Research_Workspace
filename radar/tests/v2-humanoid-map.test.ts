@@ -58,3 +58,21 @@ test("component specialists appear in ecosystem tier and deployment economics st
   assert.ok(necessity.missingGates.includes("部署经济性"));
   assert.match(necessity.dimensions.find((item) => item.id === "advantage")?.explanation || "", /固定机械臂/);
 });
+
+test("new sourced companies extend the graph and AI judges placement separately from importance", () => {
+  const expanded = { ...portrait, actors: [
+    ...portrait.actors,
+    { company: "新模型公司", segment: "人形机器人模型与软件", role: "模型软件商", product: "基础模型", participantLevel: "L1", displayTier: 3, sourceUrls: source("model") },
+    { company: "新平台公司", segment: "整机方案", role: "人形机器人参考平台与使能方", product: "参考平台", participantLevel: "L2", displayTier: 1, sourceUrls: source("platform") },
+  ] };
+  const oldScene = buildIndustryChainScenes("人形机器人", portrait, buildDemandMapView("人形机器人", portrait))[0];
+  const scene = buildIndustryChainScenes("人形机器人", expanded, buildDemandMapView("人形机器人", expanded))[0];
+  assert.equal(scene.items.length, oldScene.items.length + 2);
+  assert.ok(scene.items.some((item) => item.stage === "process" && item.companies.includes("新模型公司")));
+  assert.ok(scene.items.some((item) => item.stage === "process" && item.companies.includes("新平台公司")));
+  assert.deepEqual(scene.links, []);
+  const tiers = buildParticipantTiers("人形机器人", [{ name: "新模型公司", influence: "route_choice", scope: "模型路线", basis: "有来源", sourceUrls: source("model") }], [], expanded.actors);
+  assert.equal(tiers[2].companies.find((item) => item.name === "新模型公司")?.importance, "L1");
+  assert.ok(!tiers[0].companies.some((item) => item.name === "新模型公司"));
+  assert.equal(tiers[0].companies.find((item) => item.name === "新平台公司")?.importance, "L2");
+});

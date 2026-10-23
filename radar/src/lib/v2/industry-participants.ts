@@ -7,12 +7,17 @@ export type Participant = {
   scope: string;
   sourceUrls: string[];
   status: "sourced" | "manual" | "candidate" | "carried_forward";
+  importance?: "L1" | "L2" | "L3";
 };
-export type ParticipantTier = { level: "L1" | "L2" | "L3"; title: string; focus: string; companies: Participant[] };
+export type ParticipantTier = { level: "L1" | "L2" | "L3" | "L4" | "L5"; title: string; focus: string; companies: Participant[] };
 
 const normalize = (name: string) => name.normalize("NFKC").toLocaleLowerCase().trim()
   .replace(/samsung e-m|samsung electro-mechanics/g, "samsung electro-mechanics")
   .replace(/^(nvidia|英伟达)$/, "nvidia")
+  .replace(/^(figure|figure ai)$/, "figure")
+  .replace(/^(boston dynamics|波士顿动力)$/, "boston dynamics")
+  .replace(/^(智元|智元机器人)$/, "智元")
+  .replace(/^(nsg|日本电气硝子)$/, "nsg")
   .replace(/^(kuka|库卡)$/, "kuka")
   .replace(/^(abb robotics|abb)$/, "abb")
   .replace(/^(neura robotics|neura)$/, "neura");
@@ -44,6 +49,8 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
   const physicalAi = /^物理\s*AI$/i.test(name);
   const humanoid = /^人形机器人$/.test(name);
   const levelsFor = (row: Row): Array<ParticipantTier["level"]> => {
+    const displayTier = Number(row.displayTier);
+    if (Number.isInteger(displayTier) && displayTier >= 1 && displayTier <= 3) return [`L${displayTier}` as ParticipantTier["level"]];
     if (!humanoid) return actorLevels(row);
     const role = `${row.segment || ""} ${row.role || ""} ${row.product || ""}`;
     // A sourced motor, sensor or hand is an ecosystem position, even when an
@@ -62,6 +69,10 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
     const key = normalize(String(actor.company));
     byCompany.set(key, [...(byCompany.get(key) || []), actor]);
   }
+  const unplacedLeaders = allLeaders.filter((item) => !(byCompany.get(normalize(item.name)) || []).some((row) => {
+    const tier = Number(row.displayTier);
+    return Number.isInteger(tier) && tier >= 1 && tier <= 3 && urls(row.sourceUrls).length;
+  }));
   const actor = (company: string, level: ParticipantTier["level"]): Participant => {
     const rows = (byCompany.get(normalize(company)) || []).filter((row) => levelsFor(row).includes(level));
     const sourced = rows.filter((row) => urls(row.sourceUrls).length);
@@ -71,15 +82,16 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
       scope: primary ? String(primary.segment || primary.role || "目标路线待核验") : "附件建议观察；当前画像缺少角色证据",
       sourceUrls: [...new Set(sourced.flatMap((row) => urls(row.sourceUrls)))],
       status: primary ? primary.reviewState === "carried_forward" ? "carried_forward" : "sourced" : "candidate",
+      importance: ["L1", "L2", "L3"].includes(String(primary?.participantLevel)) ? primary?.participantLevel : level === "L1" ? "L1" : level === "L2" ? "L2" : "L3",
     };
   };
   const inLevel = (level: ParticipantTier["level"]) => [...byCompany.entries()]
     .filter(([, rows]) => rows.some((row) => levelsFor(row).includes(level)))
     .map(([, rows]) => actor(String(rows[0].company), level));
   const hasRole = (company: string) => byCompany.has(normalize(company)) || allLeaders.some((item) => normalize(item.name) === normalize(company));
-  return [
+  const tiers: ParticipantTier[] = [
     { level: "L1", title: "需求与架构牵头企业", focus: physicalAi ? "需求、模型架构与平台方向；不代表采购关系" : "需求、架构选择与采用意愿", companies: unique([
-      ...allLeaders, ...inLevel("L1"),
+      ...unplacedLeaders, ...inLevel("L1"),
       ...(glass && !allLeaders.some((item) => normalize(item.name) === "tsmc") ? [{ name: "TSMC", role: "替代路线观察", scope: "CoWoS / CoPoS 与玻璃路线的选择待核验", sourceUrls: [], status: "candidate" as const }] : []),
     ]) },
     { level: "L2", title: "技术与产业化牵头企业", focus: humanoid ? "整机产品与任务适配；适用场景不等于付费部署" : physicalAi ? "模型、机器人产品及部署验证" : "中试、良率、客户验证与量产", companies: unique([
@@ -91,4 +103,5 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
       ...(glass ? ["沃格光电"].filter((item) => !hasRole(item)).map((item) => actor(item, "L3")) : []),
     ]) },
   ];
+  return tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company, importance: company.importance || tier.level as Participant["importance"] })) }));
 }

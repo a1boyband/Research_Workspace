@@ -58,6 +58,11 @@
 .research-leader-detail p { margin: 0; }
 .research-catalyst-list { margin: 0; padding-left: 18px; color: #536b60; font-size: 11px; line-height: 1.4; }
 .research-catalyst-list li + li { margin-top: 4px; }
+.research-contrarian-list { margin: 0; padding-left: 18px; color: #263e33; font-size: 12px; line-height: 1.45; }
+.research-contrarian-list li + li { margin-top: 9px; padding-top: 8px; border-top: 1px solid #e2ebe5; }
+.research-contrarian-list strong { display: block; font-size: 13px; }
+.research-contrarian-list p { margin: 3px 0; overflow-wrap: anywhere; }
+.research-contrarian-list small { color: #667c72; }
 .research-section { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 24px 0 11px; scroll-margin-top: 16px; }
 .research-section h3 { margin: 0; font-size: 16px; }
 .research-section > small,.research-section .research-tools { color: #667c72; font-size: 11px; }
@@ -130,6 +135,8 @@
 .research-tier-heading div:has(input) { flex: 1; }
 .research-tier-heading strong { font-size: 12px; line-height: 1.35; }
 .research-tier-heading small { color: #667c72; font-size: 11px; }
+.research-tier-heading > button { min-height: 34px; padding: 5px 9px; border: 1px solid #c5d6cd; border-radius: 7px; background: #fff; color: #267861; cursor: pointer; }
+.research-tier-heading > button:disabled { opacity: .5; cursor: not-allowed; }
 .research-participant-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .research-add-company { display: flex; gap: 6px; margin: 0 0 12px; }
 .research-add-company input { flex: 1; }
@@ -140,6 +147,7 @@
 .research-company-editor { display: grid; gap: 8px; }
 .research-company-editor label { display: grid; gap: 4px; color: #536b60; font-size: 11px; }
 .research-company-editor input { min-height: 35px; padding: 6px 8px; border: 1px solid #c5d6cd; border-radius: 6px; background: #fff; color: #172520; }
+.research-company-editor select { min-height: 35px; padding: 6px 8px; border: 1px solid #c5d6cd; border-radius: 6px; background: #fff; color: #172520; }
 .research-participant-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
 .research-participant-legend span { padding: 4px 7px; border: 1px solid #b9d9c9; border-radius: 6px; background: #eef7f1; color: #245e4a; font-size: 10px; }
 .research-participant-legend .carried_forward { border-color: #e5d1a9; background: #fff8e9; color: #865b1c; }
@@ -148,8 +156,15 @@
 .research-participant-chip.manual { border-style: dashed; border-color: #ccd7d1; background: #ffffff; color: #667c72; }
 .research-participant-chip.candidate { border-style: dashed; border-color: #ccd7d1; background: #ffffff; color: #667c72; }
 .research-participant-chip.carried_forward { border-color: #e5d1a9; background: #fff8e9; color: #865b1c; }
+.research-participant-legend .importance-l1,.research-participant-chip.importance-l1 { border: 1px solid #8cc9ac; background: #e5f5ec; color: #165f42; }
+.research-participant-legend .importance-l2,.research-participant-chip.importance-l2 { border: 1px solid #a8c4e5; background: #eaf3ff; color: #245783; }
+.research-participant-legend .importance-l3,.research-participant-chip.importance-l3 { border: 1px solid #dfc29b; background: #fff4e4; color: #82521a; }
 .research-participant-chip.active,.research-participant-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .research-participant-chip:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
+.research-discovered-companies { display: grid; gap: 7px; margin-top: 12px; padding: 10px; border: 1px solid #dae5df; border-radius: 9px; background: #f8faf9; font-size: 11px; }
+.research-discovered-companies > p { margin: 0; color: #667c72; line-height: 1.5; }
+.research-discovery-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.research-discovery-row select { min-height: 36px; max-width: 180px; padding: 6px 8px; border: 1px solid #c5d6cd; border-radius: 7px; background: #fff; color: #172520; }
 .research-participant-detail { display: grid; gap: 5px; margin-top: 13px; padding: 11px; border-radius: 8px; background: #f1f5f3; font-size: 11px; line-height: 1.5; }
 .research-participant-detail p { margin: 0; }
 .research-participant-detail small { color: #667c72; }

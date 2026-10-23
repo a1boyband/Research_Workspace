@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1",
+    "dev": "next dev --hostname 0.0.0.0",
     "rsshub:dev": "node --watch scripts/rsshub-server.mjs",
     "rsshub:start": "node scripts/rsshub-server.mjs",
     "build": "next build",
-    "start": "next start --hostname 127.0.0.1",
+    "start": "next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "node --require ./scripts/node-os-userinfo-shim.cjs --import tsx --test tests/*.test.ts",
     "migrate:v2": "tsx scripts/migrate-v2.ts",

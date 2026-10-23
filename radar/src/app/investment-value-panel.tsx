@@ -273,7 +273,7 @@ export function InvestmentValuePanel({
               {quote?.marketCapCny100m != null && <small>亿元</small>}
             </div>
             <div>
-              <span>概率加权估算价值</span>
+              <span>情景权重估算价值</span>
               <strong>{fmt(result?.fairEquityValueCny100m)}</strong>
               {result && <small>亿元</small>}
             </div>
@@ -324,8 +324,8 @@ export function InvestmentValuePanel({
           )}
           <p className="app-investment-context">
             {model
-              ? `估值假设更新于 ${new Date(model.updatedAt).toLocaleString("zh-CN")}；行情日期 ${quote?.asOf || "暂无"}。坐标为情景模型推导，不是市场一致预期或买卖建议。`
-              : "没有完整估值模型时不绘制投资象限点；旧版股价热度评分不再用于象限判定。"}
+                ? `估值假设更新于 ${new Date(model.updatedAt).toLocaleString("zh-CN")}；行情日期 ${quote?.asOf || "暂无"}。坐标为条件性情景推导，权重未经历史校准，不是市场一致预期或买卖建议。`
+              : "缺少可追溯的公司产品关联或现有业务独立估值时不绘制投资象限点。"}
           </p>
         </div>
       )}
@@ -343,7 +343,7 @@ export function InvestmentValuePanel({
                 <strong>{fmt(quote?.marketCapCny100m, "亿元")}</strong>
               </div>
               <div>
-                <span>概率加权估算现值</span>
+                <span>情景权重估算现值</span>
                 <strong>{fmt(result?.fairEquityValueCny100m, "亿元")}</strong>
               </div>
             </div>
@@ -374,12 +374,12 @@ export function InvestmentValuePanel({
           </div>
           <div className="app-investment-credibility">
             <strong>
-              估值可信度：{credibility.level} · 原文覆盖 {credibility.covered}/5
+              估值可信度：{credibility.level} · {model?.method === "opportunity-v4" ? "参数间接依据" : "原文覆盖"} {credibility.covered}/{model?.method === "opportunity-v4" ? 6 : 5}
             </strong>
             <p>
               {credibility.missing.length
                 ? `待补：${credibility.missing.map((key) => valuationEvidenceLabels[key]).join("、")}。`
-                : "五类关键依据均有引用。"}
+                : model?.method === "opportunity-v4" ? "公司产品关联和现有业务价值须有直接依据；其余参数保留假设边界。" : "五类关键依据均有引用。"}
               {!credibility.hasRiskInputs
                 ? " 融资稀释与失败损失仍有未知项。"
                 : ""}

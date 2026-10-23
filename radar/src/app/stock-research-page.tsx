@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChartNoAxesCombined, CircleAlert, MapPinned, RefreshCw, Sparkles } from "lucide-react";
 import { WinnerQuadrantMap } from "./winner-quadrant-map";
 import { InvestmentQuadrantMap } from "./investment-quadrant-map";
+import { OpportunityJudgmentCard } from "./opportunity-judgment-card";
 import { WinnerProfilePanel } from "./winner-profile-panel";
 import { InvestmentValuePanel } from "./investment-value-panel";
 import type { InvestmentValueAssumptions, InvestmentValueHistoryPoint } from "@/lib/stock/investment-value";
@@ -165,20 +166,20 @@ export function StockResearchPage({ technologies, domains, jobs, portraits, sele
           <button type="button" disabled={Boolean(busy) || portraitRunning} onClick={() => void run("revision.review", { id: item.id, decision: "reject" }, "已保留原画像")}>保留原画像</button>
         </div>)}</section>}
       <section className="panel"><div className="panel-title"><div><h2>{selectedTechnology?.name || "请选择产业方向"} · A 股赢家画像</h2>
-        <p>左图展示技术能力与业务映射；右图仅在行情与有来源的估值模型齐备时定位，不凭股价生成虚假坐标。</p></div><span>{profiles.length}/20 家公司</span></div>
+        <p>左图展示技术能力与业务映射；右图按现有业务、增量机会和当前市值形成分层情景判断，并标明假设与可信度。</p></div><span>{profiles.length}/20 家公司</span></div>
         <div className="app-dual-quadrants">
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>技术赢家四象限</h3><p>沪深主板 · 创业板 · 科创板</p></div><span>{profiles.length} 家</span></div>
             <div className="app-quadrant-content"><WinnerQuadrantMap profiles={profiles} quotes={data.quotes} onSelect={selectWinner} />
               {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} model={data.valuations.find((item) => item.profileId === selectedWinner.id)} actors={industryActors} watched={isWatched(selectedWinner)}
                 onWatch={() => void run("watch.set", { technologyId: currentId, ticker: selectedWinner.ticker, watched: !isWatched(selectedWinner) }, isWatched(selectedWinner) ? "已取消观察" : "已加入观察")} />
                 : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分、来源并设置观察。</div>}</div></section>
-          <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>核心赢家 · 情景价值与市场定价</p></div><span>{core.length} 家候选</span></div>
+          <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>增量经济价值 · 市场隐含预期 · 情景不确定性</p></div><span>{core.length} 家候选</span></div>
             <div className="app-quadrant-content"><InvestmentQuadrantMap profiles={core} quotes={data.quotes} models={data.valuations} onSelect={selectInvestment} />
               {selectedInvestment ? <div className="v2-stock-investment-detail">
                 {selectedInvestment.quadrant !== "核心赢家" && <small className="v2-stock-gap">当前产业暂无核心赢家；此公司尚未进入投资机会四象限，先展示已有资料。</small>}
                 <button type="button" className="app-action-button" disabled={Boolean(busy) || Boolean(selectedValuationJob)} aria-busy={Boolean(selectedValuationJob)}
                   onClick={() => void run("valuation.analyze", { profileId: selectedInvestment.id }, "估值证据核查已排队")}>{selectedValuationJob ? "估值分析中…" : "AI 估值分析"}</button>
-                {data.valuationGaps.find((item) => item.profileId === selectedInvestment.id)?.missing.map((item, index) => <small key={index} className="v2-stock-gap">{item}</small>)}
+                <OpportunityJudgmentCard model={data.valuations.find((item) => item.profileId === selectedInvestment.id)} quote={quoteFor(selectedInvestment)} missing={data.valuationGaps.find((item) => item.profileId === selectedInvestment.id)?.missing} />
                 <InvestmentValuePanel profile={selectedInvestment} quote={quoteFor(selectedInvestment)} technologyName={selectedTechnology?.name || ""}
                   technologyStage={selectedTechnology?.stage || "待判断"} model={data.valuations.find((item) => item.profileId === selectedInvestment.id)}
                   valuationGap={data.valuationGaps.find((item) => item.profileId === selectedInvestment.id)
@@ -189,7 +190,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraits, sele
                   watched={isWatched(selectedInvestment)} onWatch={() => void run("watch.set", { technologyId: currentId,
                     ticker: selectedInvestment.ticker, watched: !isWatched(selectedInvestment) }, isWatched(selectedInvestment) ? "已取消观察" : "已加入观察")} />
               </div>
-                : <div className="app-quadrant-detail app-quadrant-placeholder">点击有坐标的公司，查看估值依据。没有充分数据时保持待估值。</div>}</div></section>
+                : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或下方候选名称，查看情景判断及证据缺口。</div>}</div></section>
         </div>{!profiles.length && <p className="empty">当前产业方向尚无 A 股赢家画像。点击“重新生成赢家画像”或补充单家公司。</p>}
       </section>
     </> : <section className="panel app-stock-panel"><div className="panel-title"><div><h2>股票信息</h2><p>展示并更新当前及曾经观察的 A 股行情。</p></div>

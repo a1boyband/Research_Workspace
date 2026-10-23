@@ -7,8 +7,9 @@ import type { StockQuote } from "@/lib/stock/stock-market";
 import { winnerFactorKeys, winnerFactorLabels, type WinnerFactorKey } from "@/lib/stock/winner-scoring";
 import { xueqiuStockUrl } from "@/lib/stock/a-share";
 import { companyCommercialScore } from "@/lib/stock/company-commercial";
+import { productCommercialAssessment } from "@/lib/stock/product-commercial";
 import type { InvestmentValueAssumptions } from "@/lib/stock/investment-value";
-import { actorStage, directionStage, groupProductDirections, productTimeline, sourcePublishedDate, type ProductActor } from "@/lib/stock/product-timeline";
+import { actorStage, directionStage, groupProductDirections, nextProductGate, productTimeline, sourcePublishedDate, type ProductActor } from "@/lib/stock/product-timeline";
 
 type Actor = ProductActor & { routeNames?: string[]; role?: string };
 const companyMatch = (a: string, b: string) => { const x = a.replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase(); const y = b.replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase(); return Boolean(x && y && (x.includes(y) || y.includes(x))); };
@@ -30,7 +31,7 @@ export function WinnerProfilePanel({
   watched: boolean;
   onWatch: () => void;
 }) {
-  const [tab, setTab] = useState<"overview" | "timeline" | "gates" | "evidence">(
+  const [tab, setTab] = useState<"overview" | "timeline" | "evidence">(
     "overview",
   );
   const [route, setRoute] = useState("");
@@ -43,15 +44,9 @@ export function WinnerProfilePanel({
   const selectedDirection = directions.find((item) => item.name === route) || directions[0];
   const selectedStage = selectedDirection ? directionStage(selectedDirection.actors) : null;
   const timeline = productTimeline(selectedDirection?.actors || []);
-  const lifecycle = directions.length === 1 ? selectedStage?.letter : null;
+  const productCommercial = selectedDirection ? productCommercialAssessment(selectedDirection) : null;
+  const nextGate = selectedDirection ? nextProductGate(selectedDirection.name, selectedStage?.letter || null) : null;
   const commercial = companyCommercialScore(profile.factors, model);
-  const factors = profile.factors;
-  const gates = [
-    { title: "具体产品及应用边界明确", done: hasProof(factors?.themeRelevance?.sourceUrls) && factors.themeRelevance.value >= 50 },
-    { title: "特定客户认证有可靠证据", done: hasProof(factors?.customerValidation?.sourceUrls) && factors.customerValidation.value >= 50 },
-    { title: "重复批次的良率及可靠性可核实", done: hasProof(factors?.deliveryCapability?.sourceUrls) && factors.deliveryCapability.value >= 50 },
-    { title: "持续订单或收入证据可核实", done: hasProof(factors?.signedDemand?.sourceUrls) && factors.signedDemand.value >= 50 },
-  ];
   return (
     <section
       className="app-quadrant-detail app-winner-detail"
@@ -100,15 +95,7 @@ export function WinnerProfilePanel({
           aria-current={tab === "timeline" ? "page" : undefined}
           onClick={() => setTab("timeline")}
         >
-          产业化时间轴
-        </button>
-        <button
-          type="button"
-          className={tab === "gates" ? "active" : ""}
-          aria-current={tab === "gates" ? "page" : undefined}
-          onClick={() => setTab("gates")}
-        >
-          下一阶段门禁
+          产业化进展
         </button>
         <button
           type="button"
@@ -133,14 +120,13 @@ export function WinnerProfilePanel({
               <strong>{profile.y}</strong>
               <small>/ 100</small>
             </div>
-            <div><span>商业逻辑闭环评分</span><strong>{commercial?.score ?? "—"}</strong><small>/ 100 · 公司级证据</small></div>
+            <div><span>公司级商业逻辑闭环评分</span><strong>{commercial?.score ?? "—"}</strong><small>/ 100 · 公司级证据</small></div>
           </div>
           <small className="app-winner-score-note">六项证据覆盖评分；客户需求、方案优势或经济性未通过时最高 59 分。{commercial?.missingGates.length ? `待验证：${commercial.missingGates.join("、")}` : ""}</small>
           <dl className="app-winner-quote-summary">
             <div><dt>市值</dt><dd>{quote?.marketCapCny100m == null ? "暂无行情" : `${quote.marketCapCny100m.toFixed(1)} 亿元`}</dd></div>
             <div><dt>股价</dt><dd>{quote?.priceCny == null ? "暂无行情" : `${quote.priceCny.toFixed(2)} 元`}</dd></div>
             <div><dt>近 6 月涨幅</dt><dd>{quote?.return6mPct == null ? "暂无行情" : `${quote.return6mPct >= 0 ? "+" : ""}${quote.return6mPct.toFixed(1)}%`}</dd></div>
-            <div><dt>生命周期</dt><dd>{directions.length > 1 ? "按产品方向查看" : lifecycle ? `${lifecycle} 阶段` : "产品阶段待判断"}</dd></div>
           </dl>
           {quote && <small className="app-winner-score-note">行情日期：{quote.asOf}</small>}
           <h5>画像摘要</h5>
@@ -157,6 +143,21 @@ export function WinnerProfilePanel({
           {selectedDirection ? <>
             <p className="app-winner-stage-status">当前技术阶段（该产品）：<strong>{selectedStage ? `${selectedStage.letter} · ${stageNames[selectedStage.letter]}` : "待判断"}</strong>{selectedStage?.inferred && <small>依据公开资料中的产品进展自动研判</small>}</p>
             <div className="app-winner-stage-rail" aria-label={selectedStage ? `${selectedDirection.name} ${selectedStage.letter} 阶段` : `${selectedDirection.name} 阶段待判断`}>{"ABCDEFGHIJK".split("").map((item) => <span key={item} className={item === selectedStage?.letter ? "active" : ""} title={`${item} · ${stageNames[item]}`}>{item}</span>)}</div>
+            <div className="app-winner-product-cards">
+            {productCommercial && <section className="app-winner-product-commercial" aria-label={`${selectedDirection.name}商业逻辑闭环`}>
+              <div className="app-winner-product-commercial-head"><h5>产品级商业逻辑闭环</h5><strong role="status" aria-live="polite">{productCommercial.score == null ? "证据不足" : `${productCommercial.score}/100`}</strong></div>
+              <p>{productCommercial.status} · 六维证据覆盖 {productCommercial.covered}/6</p>
+              {productCommercial.missingGates.length > 0 && <p>关键缺口：{productCommercial.missingGates.join("、")}</p>}
+              <details><summary>查看六维证据与缺口</summary><ul>{productCommercial.dimensions.map((item) => <li key={item.key}><div><strong>{item.label}</strong><span>{item.state === "supported" ? "有直接线索" : item.state === "partial" ? "部分线索" : "缺少证据"}</span></div><small>{item.reason}</small>{item.sourceUrl && <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer">查看来源 <ExternalLink size={12} aria-hidden="true" /></a>}</li>)}</ul></details>
+              <small className="app-winner-product-commercial-note">仅使用当前产品方向的来源；关键维度不足时不计算分数，公司级评分不参与。</small>
+            </section>}
+            {nextGate && <section className="app-winner-product-gate" aria-label={`${selectedDirection.name}下一阶段门禁`}>
+              <div className="app-winner-product-gate-head"><h5>{selectedStage?.letter === "K" ? "持续观察" : "下一阶段门禁"}</h5><span>{nextGate.target ? `${selectedStage?.letter} → ${nextGate.target} · ${stageNames[nextGate.target]}` : selectedStage ? "已至 K 阶段" : "阶段待判断"}</span></div>
+              <p>{selectedStage?.letter === "K" ? "继续观察竞争力和需求变化。" : "以下是该产品方向下一步需要看到的公开证据，不代表条件已达成。"}</p>
+              {nextGate.checks.length > 0 && <ol>{nextGate.checks.map((check) => <li key={check}>{check}</li>)}</ol>}
+              <div className="app-winner-product-focus"><strong>下一观察重点</strong><span>{nextGate.focus}</span></div>
+            </section>}
+            </div>
             <ol className="app-winner-timeline">{timeline.map((item, index) => {
               const published = sourcePublishedDate(item.sourceUrls);
               const stage = actorStage(item);
@@ -164,14 +165,6 @@ export function WinnerProfilePanel({
             })}</ol>
             {!timeline.length && <p className="app-investment-context">该产品方向暂无可追溯的产业化进展。</p>}
           </> : <p className="app-investment-context">暂无可确认的公司产品方向；工艺和行业应用不会单独作为产品列出。</p>}
-        </div>
-      )}
-      {tab === "gates" && (
-        <div className="app-investment-tab-panel">
-          <h5>下一阶段进入门禁 <small>{gates.filter((item) => item.done).length}/4</small></h5>
-          <p className="app-winner-score-note">以下是下一次判断升级所需的公开证据，不代表公司内部未完成。</p>
-          <ul className="app-winner-gates">{gates.map((item) => <li key={item.title}><input type="checkbox" checked={item.done} readOnly aria-label={item.title} />{item.title}</li>)}</ul>
-          <p className="app-winner-next">下次重点观察：{gates.find((item) => !item.done)?.title || "复核已通过门禁的最新进展"}</p>
         </div>
       )}
       {tab === "evidence" && (

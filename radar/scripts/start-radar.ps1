@@ -18,7 +18,8 @@ function Test-ManagedProcess($state) {
   if (-not $state -or -not $state.pid -or -not $state.startedAt) { return $false }
   $running = Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue
   if (-not $running) { return $false }
-  return $running.StartTime.ToUniversalTime() -eq ([datetime]$state.startedAt).ToUniversalTime()
+  $runningStart = try { $running.StartTime } catch { $null }
+  return [bool]($runningStart -and $runningStart.ToUniversalTime() -eq ([datetime]$state.startedAt).ToUniversalTime())
 }
 
 function Test-PortAvailable([int]$port) {

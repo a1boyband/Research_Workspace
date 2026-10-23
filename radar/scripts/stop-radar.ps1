@@ -7,7 +7,8 @@ if (-not (Test-Path -LiteralPath $statePath)) {
 } else {
   $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
   $running = Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue
-  if ($running -and $running.StartTime.ToUniversalTime() -eq ([datetime]$state.startedAt).ToUniversalTime()) {
+  $runningStart = try { if ($running) { $running.StartTime } } catch { $null }
+  if ($runningStart -and $runningStart.ToUniversalTime() -eq ([datetime]$state.startedAt).ToUniversalTime()) {
     Stop-Process -Id $running.Id -Force
     Write-Host "已停止投资技术雷达（端口 $($state.port)）。"
   } else {
@@ -18,7 +19,8 @@ if (-not (Test-Path -LiteralPath $statePath)) {
 if (Test-Path -LiteralPath $rssStatePath) {
   $rssState = Get-Content -LiteralPath $rssStatePath -Raw | ConvertFrom-Json
   $rssProcess = Get-Process -Id ([int]$rssState.pid) -ErrorAction SilentlyContinue
-  if ($rssProcess -and [math]::Abs(($rssProcess.StartTime.ToUniversalTime() - ([datetime]$rssState.startedAt).ToUniversalTime()).TotalSeconds) -lt 5) {
+  $rssStart = try { if ($rssProcess) { $rssProcess.StartTime } } catch { $null }
+  if ($rssStart -and [math]::Abs(($rssStart.ToUniversalTime() - ([datetime]$rssState.startedAt).ToUniversalTime()).TotalSeconds) -lt 5) {
     Stop-Process -Id $rssProcess.Id -Force
     Write-Host '已停止本机 RSSHub。'
   }

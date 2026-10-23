@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actorStage, directionStage, groupProductDirections, sourcePublishedDate } from "../src/lib/stock/product-timeline";
+import { actorStage, directionStage, groupProductDirections, nextProductGate, sourcePublishedDate } from "../src/lib/stock/product-timeline";
 
 const url = "https://static.cninfo.com.cn/finalpage/2026-08-26/report.PDF";
 
@@ -29,4 +29,17 @@ test("company stage only uses sourced product evidence and distinguishes inferen
   assert.deepEqual(actorStage({ stage: "F", claim: "客户送样", sourceUrls: [url] }), { letter: "F", inferred: false });
   assert.equal(sourcePublishedDate([url]), "2026-08-26");
   assert.equal(sourcePublishedDate(["https://finance.eastmoney.com/a/202605253748410427.html"]), "2026-05-25");
+});
+
+test("next-stage gates follow both the selected product and its A–K stage", () => {
+  const cpo = nextProductGate("光模块/CPO玻璃基封装载板", "E");
+  const display = nextProductGate("显示用玻璃基线路板/灯板", "G");
+  assert.equal(cpo.target, "F");
+  assert.match(cpo.checks[0], /光模块或 CPO 系统/);
+  assert.match(cpo.checks[1], /首批商业订单或出货/);
+  assert.equal(display.target, "H");
+  assert.match(display.checks[0], /第二家及以上独立客户/);
+  assert.match(display.checks[1], /终端显示产品/);
+  assert.equal(nextProductGate("其他产品", null).target, null);
+  assert.deepEqual(nextProductGate("成熟产品", "K").checks, []);
 });

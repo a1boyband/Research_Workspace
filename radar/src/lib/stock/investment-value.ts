@@ -18,6 +18,14 @@ import {
   type MilestoneModel,
 } from "./milestone-value";
 export const INVESTMENT_VALUE_RULE_VERSION = "investment-value-v3";
+export const OPPORTUNITY_VALUE_RULE_VERSION = "opportunity-v4";
+export type ValuationSourceType = "observed" | "derived" | "inferred" | "assumed" | "unknown";
+export type ValuationInputBasis = {
+  sourceType: ValuationSourceType;
+  sourceUrls: string[];
+  explanation: string;
+};
+export type OpportunityInputKey = "existingBusiness" | "companyAnchor" | "serviceableMarket" | "profitability" | "multiple" | "scenarioWeights";
 
 export type ScenarioKey = "bear" | "base" | "bull";
 export type InvestmentValueScenario = {
@@ -31,7 +39,9 @@ export type ValuationEvidenceKey =
 export type ValuationEvidenceRefs = Record<ValuationEvidenceKey, string[]>;
 export type InvestmentValueAssumptions = {
   method?:
-    "earnings-v3" | typeof EARLY_VALUE_VERSION | typeof MILESTONE_VALUE_VERSION | typeof CONSERVATIVE_BASE_VERSION;
+    "earnings-v3" | typeof OPPORTUNITY_VALUE_RULE_VERSION | typeof EARLY_VALUE_VERSION | typeof MILESTONE_VALUE_VERSION | typeof CONSERVATIVE_BASE_VERSION;
+  inputBasis?: Record<OpportunityInputKey, ValuationInputBasis>;
+  valueTransmission?: { role: string; revenueDriver: string; marketScope: string; excludes: string };
   early?: EarlyModel;
   milestone?: MilestoneModel;
   baseOnly?: ConservativeBaseModel;
@@ -49,6 +59,9 @@ export type InvestmentValueAssumptions = {
   addressableMarketCny100m: number | null;
   scenarios: Record<ScenarioKey, InvestmentValueScenario>;
   rationale: string;
+  goldenTrigger?: string;
+  invalidation?: string;
+  nextVerification?: string;
   sourceUrls: string[];
   evidenceRefs?: ValuationEvidenceRefs;
   updatedAt: string;
@@ -72,6 +85,15 @@ const evidenceKeys = Object.keys(
 export function valuationCredibility(
   input: InvestmentValueAssumptions | undefined,
 ): ValuationCredibility {
+  if (input?.method === "opportunity-v4") {
+    const basis = input.inputBasis;
+    const keys: OpportunityInputKey[] = ["existingBusiness", "companyAnchor", "serviceableMarket", "profitability", "multiple", "scenarioWeights"];
+    const missing = evidenceKeys.filter((key) => !input.evidenceRefs?.[key]?.length);
+    const covered = keys.filter((key) => basis?.[key]?.sourceType !== "unknown" && basis?.[key]?.sourceType !== "assumed" && basis?.[key]?.sourceUrls.length).length;
+    const independentHosts = new Set(keys.flatMap((key) => basis?.[key]?.sourceUrls || []).flatMap((url) => { try { return [new URL(url).hostname]; } catch { return []; } }));
+    const level = covered >= 5 && independentHosts.size >= 2 && basis?.companyAnchor.sourceType === "observed" ? "较高" : covered >= 3 ? "中" : "低";
+    return { level, covered, missing, hasRiskInputs: input.dilutionPct != null && input.failureLossCny100m != null };
+  }
   if (input?.method === EARLY_VALUE_VERSION && input.early) {
     const quality = earlyCredibility(input.early);
     return {
@@ -127,6 +149,7 @@ export type InvestmentValueZone =
 export type InvestmentValueResult = {
   ruleVersion:
     | typeof INVESTMENT_VALUE_RULE_VERSION
+    | typeof OPPORTUNITY_VALUE_RULE_VERSION
     | typeof EARLY_VALUE_VERSION
     | typeof MILESTONE_VALUE_VERSION;
   early?: EarlyAssessment;
@@ -162,7 +185,7 @@ export function validateInvestmentValueAssumptions(
   if (!input.profileId?.trim()) throw new Error("公司画像不能为空");
   if (
     input.method != null &&
-    !["earnings-v3", EARLY_VALUE_VERSION, MILESTONE_VALUE_VERSION, CONSERVATIVE_BASE_VERSION].includes(
+    !["earnings-v3", "opportunity-v4", EARLY_VALUE_VERSION, MILESTONE_VALUE_VERSION, CONSERVATIVE_BASE_VERSION].includes(
       input.method,
     )
   )
@@ -320,6 +343,24 @@ export function validateInvestmentValueAssumptions(
         throw new Error(
           `${valuationEvidenceLabels[key]}的引用必须属于估值参考来源`,
         );
+    }
+  }
+  if (input.method === "opportunity-v4") {
+    const path = input.valueTransmission;
+    if (!path?.role?.trim() || !path.revenueDriver?.trim() || !path.marketScope?.trim() || !path.excludes?.trim())
+      throw new Error("需要写明公司在产业链中的价值捕获路径、可服务口径和排除项");
+    const keys: OpportunityInputKey[] = ["existingBusiness", "companyAnchor", "serviceableMarket", "profitability", "multiple", "scenarioWeights"];
+    const allowed = new Set(input.sourceUrls);
+    for (const key of keys) {
+      const basis = input.inputBasis?.[key];
+      if (!basis || !["observed", "derived", "inferred", "assumed", "unknown"].includes(basis.sourceType) ||
+          !Array.isArray(basis.sourceUrls) || basis.sourceUrls.some((url) => !allowed.has(url)) || !basis.explanation?.trim())
+        throw new Error(`${key}缺少有效的来源类型或假设说明`);
+    }
+    for (const key of ["existingBusiness", "companyAnchor"] as const) {
+      const basis = input.inputBasis![key];
+      if (!["observed", "derived"].includes(basis.sourceType) || !basis.sourceUrls.length)
+        throw new Error("暂定落位至少需要可追溯的现有业务依据和公司产品关联");
     }
   }
 }
@@ -480,7 +521,7 @@ export function calculateInvestmentValue(
   // Y=50 when new-business risk-adjusted PV reaches 30% of current market cap.
   const y = clamp((newBusinessPresentValue / marketCapCny100m / 0.6) * 100);
   return {
-    ruleVersion: INVESTMENT_VALUE_RULE_VERSION,
+    ruleVersion: assumptions.method === OPPORTUNITY_VALUE_RULE_VERSION ? OPPORTUNITY_VALUE_RULE_VERSION : INVESTMENT_VALUE_RULE_VERSION,
     marketCapCny100m: round(marketCapCny100m),
     baseEquityValueCny100m: round(assumptions.baseEquityValueCny100m),
     impliedNewBusinessValueCny100m: round(impliedNewBusiness),
@@ -529,7 +570,9 @@ export function currentInvestmentValue(
     !assumptions ||
     assumptions.method === CONSERVATIVE_BASE_VERSION ||
     !quote?.marketCapCny100m ||
-    (assumptions.method === EARLY_VALUE_VERSION
+    (assumptions.method === "opportunity-v4"
+      ? false
+      : assumptions.method === EARLY_VALUE_VERSION
       ? valuationCredibility(assumptions).level === "低"
       : valuationCredibility(assumptions).level !== "较高")
   )

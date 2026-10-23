@@ -12,7 +12,7 @@ import { resolveStockIdentity, selectParticipantStocks, type StockCandidate } fr
 import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stock-market";
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
 import { everWatchedTickers, markQuoteError, saveQuote, saveStockValuation, saveValuationGap, upsertStockProfile, type StockProfile } from "./store";
-import { valuationCredibility, type InvestmentValueAssumptions } from "./investment-value";
+import type { InvestmentValueAssumptions } from "./investment-value";
 import { refreshResearchRsshub, researchContext } from "../v2/research-context";
 import { intakeInformation } from "../v2/information-intake";
 
@@ -254,11 +254,21 @@ async function analyzeValuation(db: DatabaseSync, jobId: string, profileId: stri
   const profile = loadProfile(db);
   const sources = await collect(db, profile, [
     `${row.company_name} ${row.ticker} 年报 归母净资产 净利润 现金流 负债 原文`,
-    `${row.company_name} ${row.technology_name} 客户订单 产能 良率 利润率 投资 公开披露`,
+    `${row.company_name} ${row.technology_name} 具体产品 工艺 客户认证 订单 产能 公开披露`,
+    `${row.technology_name} ${row.company_name} 可服务市场 产业链环节 可比公司 盈利能力`,
   ], jobId, 3, 6);
   if (!sources.length) { saveValuationGap(db, profileId, ["未取得可追溯的公司财务与新业务原文"]); return; }
+  const portraitRow = db.prepare("SELECT portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC LIMIT 1").get(row.technology_id) as Row | undefined;
+  let chainHint = "当前产业链画像没有该公司的可用位置线索";
+  try {
+    const portrait = portraitRow ? JSON.parse(String(portraitRow.portrait_json)) as Row : null;
+    const actors = Array.isArray(portrait?.actors) ? portrait.actors as Row[] : [];
+    const sameName = (name: unknown) => String(name || "").replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase() === String(row.company_name).replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase();
+    const matches = actors.filter((actor) => sameName(actor.company)).slice(0, 4);
+    if (matches.length) chainHint = matches.map((actor) => [actor.segment, actor.product, actor.role, Array.isArray(actor.chainStages) ? actor.chainStages.join("/") : ""].filter(Boolean).join(" · ")).join("；").slice(0, 500);
+  } catch { /* Portrait hints never replace cited evidence. */ }
   const raw = await askModel(db, profile, "stock-valuation",
-    `只对「${row.company_name}」（${row.ticker}）在「${row.technology_name}」的未来新业务做证据充分的三情景估值，单位人民币亿元。最新已存市值 ${quote.marketCapCny100m} 亿元，仅作比较，不得反推现有业务价值。必须分别核查现有业务财务、实际订单、利润率、产能、资产负债五类证据；每类给出对应原文的逐字摘录。缺任一关键数据返回 {"valuation":null,"missingEvidence":["具体缺项"]}，不得填造利润、概率、估值倍数或用新闻预期替代订单。资料充分时返回 {"valuation":{"baseEquityValueCny100m":0,"horizonYears":3,"discountRatePct":0,"failureLossCny100m":0,"dilutionPct":0,"netMarginPct":null,"addressableMarketCny100m":null,"scenarios":{"bear":{"profitCny100m":0,"pe":0,"probabilityPct":0},"base":{"profitCny100m":0,"pe":0,"probabilityPct":0},"bull":{"profitCny100m":0,"pe":0,"probabilityPct":0}},"rationale":""},"evidence":{"baseFinancials":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"orders":{},"margin":{},"capacity":{},"balanceSheet":{}}}。概率合计100，悲观≤中性≤乐观；仅引用给定 URL。\n${evidenceBlock(sources, 6)}`, jobId);
+    `研究「${row.company_name}」（${row.ticker}）在「${row.technology_name}」的有条件投资机会，单位人民币亿元。产业链画像位置线索：${chainHint}（仅作检索方向，不等于公司已获得订单或供货关系）。当前市值 ${quote.marketCapCny100m} 亿元仅用于反推市场要求，不得作为现有业务估值。先识别公司具体产品/工艺与产业的真实关联，再独立估算现有业务权益价值，明确剔除新机会以避免重复计量。若这两个事实锚点任一缺少可追溯来源，返回 {"valuation":null,"missingEvidence":["具体缺项"]}。不要求新业务已有订单或单独披露利润；可依据直接相关的可服务市场、工艺价值传导和可比参数建立悲观/中性/乐观条件性情景。不得把客户资本开支当公司订单、理论产能当实际出货、产业总TAM当公司收入。新业务利润、PE、情景权重若是推断或假设，必须在 inputBasis 标出来源类型、引用URL和假设边界；不允许无来源的精确预测或伪称统计概率。返回 {"valuation":{"baseEquityValueCny100m":0,"horizonYears":5,"discountRatePct":12,"failureLossCny100m":0,"dilutionPct":0,"netMarginPct":null,"addressableMarketCny100m":null,"scenarios":{"bear":{"profitCny100m":0,"pe":10,"probabilityPct":30},"base":{"profitCny100m":0,"pe":20,"probabilityPct":50},"bull":{"profitCny100m":0,"pe":30,"probabilityPct":20}},"rationale":"价值传导路径和关键假设","valueTransmission":{"role":"公司在产业链中的产品角色","revenueDriver":"直接相关的数量 × 单位价值 × 有效份额，不可照搬产业总额","marketScope":"可服务的具体市场口径","excludes":"已计入主营价值的业务与不属于公司环节的收入"},"goldenTrigger":"进入黄金机会区所需的可验证变化","invalidation":"推翻当前判断的具体事实","nextVerification":"下一条最值得核实的证据","inputBasis":{"existingBusiness":{"sourceType":"derived","sourceUrls":[],"explanation":""},"companyAnchor":{"sourceType":"observed","sourceUrls":[],"explanation":""},"serviceableMarket":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"profitability":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"multiple":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"scenarioWeights":{"sourceType":"assumed","sourceUrls":[],"explanation":""}}},"evidence":{"baseFinancials":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"orders":{},"margin":{},"capacity":{},"balanceSheet":{},"companyAnchor":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}}。inputBasis 的 sourceType 只能是 observed、derived、inferred、assumed、unknown；现有业务与公司产品关联必须有来源，其他未知项可标 unknown 并说明，不可拿缺失值冒充事实。悲观≤中性≤乐观，概率权重合计100；所有引用仅限给定 URL。\n${evidenceBlock(sources, 6)}`, jobId);
   if (!raw.valuation || typeof raw.valuation !== "object") {
     saveValuationGap(db, profileId, Array.isArray(raw.missingEvidence) && raw.missingEvidence.length
       ? raw.missingEvidence.map((item: unknown) => compact(item, 120)) : ["估值证据不足"]);
@@ -266,15 +276,24 @@ async function analyzeValuation(db: DatabaseSync, jobId: string, profileId: stri
   }
   const categories = ["baseFinancials", "orders", "margin", "capacity", "balanceSheet"] as const;
   const evidenceRefs = Object.fromEntries(categories.map((key) => [key, proofUrls((raw.evidence || {})[key] || {}, sources)])) as NonNullable<InvestmentValueAssumptions["evidenceRefs"]>;
-  const missing = categories.filter((key) => !evidenceRefs?.[key]?.length);
-  if (missing.length) { saveValuationGap(db, profileId, missing.map((key) => `缺少${key}的原文依据`)); return; }
-  const sourceUrls = [...new Set(categories.flatMap((key) => evidenceRefs?.[key] || []))];
-  const valuation = { ...raw.valuation, method: "earnings-v3", profileId, origin: "ai", generatedByModel: profile.model,
-    evidenceRefs, sourceUrls, updatedAt: now() } as InvestmentValueAssumptions;
-  if (valuationCredibility(valuation).level !== "较高") {
-    saveValuationGap(db, profileId, ["估值来源独立性或风险参数不足，暂不生成投资机会坐标"]);
+  const allowedUrls = new Set(sources.map((source) => source.url));
+  const anchorUrls = proofUrls(raw.evidence?.companyAnchor || {}, sources);
+  const basisKeys = ["existingBusiness", "companyAnchor", "serviceableMarket", "profitability", "multiple", "scenarioWeights"] as const;
+  const inputBasis = Object.fromEntries(basisKeys.map((key) => {
+    const item = raw.valuation.inputBasis?.[key] || {};
+    return [key, { sourceType: item.sourceType, sourceUrls: [...new Set((Array.isArray(item.sourceUrls) ? item.sourceUrls : []).filter((url: unknown) => typeof url === "string" && allowedUrls.has(url)))], explanation: compact(item.explanation, 300) }];
+  })) as NonNullable<InvestmentValueAssumptions["inputBasis"]>;
+  if (!evidenceRefs.baseFinancials.length || !anchorUrls.length ||
+      !inputBasis.existingBusiness.sourceUrls.some((url) => evidenceRefs.baseFinancials.includes(url)) ||
+      !inputBasis.companyAnchor.sourceUrls.some((url) => anchorUrls.includes(url)) ||
+      !["observed", "derived"].includes(inputBasis.existingBusiness.sourceType) || !["observed", "derived"].includes(inputBasis.companyAnchor.sourceType)) {
+    saveValuationGap(db, profileId, ["现有业务独立价值或公司与该产品的关联缺少可追溯依据"]);
     return;
   }
+  const sourceUrls = [...new Set([...categories.flatMap((key) => evidenceRefs[key] || []), ...basisKeys.flatMap((key) => inputBasis[key].sourceUrls)])];
+  const valuation = { ...raw.valuation, method: "opportunity-v4", profileId, origin: "ai", generatedByModel: profile.model,
+    inputBasis,
+    evidenceRefs, sourceUrls, updatedAt: now() } as InvestmentValueAssumptions;
   try { saveStockValuation(db, valuation); }
   catch (error) { saveValuationGap(db, profileId, [error instanceof Error ? error.message : String(error)]); }
 }

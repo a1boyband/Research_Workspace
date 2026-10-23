@@ -2,10 +2,8 @@
 
 import { useId, useMemo } from "react";
 import type { StockProfile as AiCompanyProfile } from "@/lib/stock/store";
-import {
-  currentInvestmentValue,
-  type InvestmentValueAssumptions,
-} from "@/lib/stock/investment-value";
+import type { InvestmentValueAssumptions } from "@/lib/stock/investment-value";
+import { assessOpportunity } from "@/lib/stock/opportunity-judgment";
 import { layoutRadarLabels } from "@/lib/stock/radar-label-layout";
 import type { StockQuote } from "@/lib/stock/stock-market";
 import {
@@ -53,11 +51,11 @@ export function InvestmentQuadrantMap({
   const clipId = useId().replaceAll(":", "");
   const assessed = profiles.flatMap((profile) => {
     const quote = quotes.find((item) => item.ticker === profile.ticker);
-    const assessment = currentInvestmentValue(
+    const judgment = assessOpportunity(
       models.find((item) => item.profileId === profile.id),
       quote,
     );
-    return assessment ? [{ profile, assessment }] : [];
+    return judgment ? [{ profile, assessment: judgment.result, judgment }] : [];
   });
   const assessedIds = new Set(assessed.map((item) => item.profile.id));
   const partial = profiles.filter((profile) =>
@@ -67,12 +65,13 @@ export function InvestmentQuadrantMap({
   const pending = profiles.filter((profile) => !assessedIds.has(profile.id) && !partialIds.has(profile.id));
   const points = useMemo(
     () =>
-      assessed.map(({ profile, assessment }) => {
+      assessed.map(({ profile, assessment, judgment }) => {
         const originalX = PLOT.x + (assessment.x / 100) * PLOT.width;
         const originalY = PLOT.y + ((100 - assessment.y) / 100) * PLOT.height;
         return {
           profile,
           assessment,
+          judgment,
           radius: pointRadius(assessment.marketCapCny100m),
           screenX: originalX,
           screenY: originalY,
@@ -111,14 +110,14 @@ export function InvestmentQuadrantMap({
     <div className="investment-map-wrap">
       <div className="app-winner-map-toolbar">
         <p className="app-quadrant-axis">
-          纵轴：产业价值兑现空间 ↑　横轴：市场定价程度 →
+          纵轴：企业增量经济价值空间 ↑　横轴：当前增长预期透支程度 →
         </p>
       </div>
       <div className="app-winner-quadrant investment-quadrant">
         <svg
           className="app-winner-map-svg investment-map-svg"
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-          aria-label="A股产业价值兑现空间与市场定价程度四象限；点击数据点或名称查看估值情景"
+          aria-label="A股企业增量价值空间与当前预期透支程度四象限；虚线范围表示情景敏感性，点击股票查看判断依据"
         >
           <defs>
             <clipPath id={clipId}>
@@ -236,35 +235,15 @@ export function InvestmentQuadrantMap({
             低
           </text>
           <g clipPath={`url(#${clipId})`}>
-            {points
-              .filter((point) => point.assessment.early)
-              .map((point) => {
-                const early = point.assessment.early!;
-                return (
-                  <rect
-                    key={`range-${point.profile.id}`}
-                    x={PLOT.x + (early.x.low / 100) * PLOT.width}
-                    y={PLOT.y + ((100 - early.y.high) / 100) * PLOT.height}
-                    width={Math.max(
-                      2,
-                      ((early.x.high - early.x.low) / 100) * PLOT.width,
-                    )}
-                    height={Math.max(
-                      2,
-                      ((early.y.high - early.y.low) / 100) * PLOT.height,
-                    )}
-                    fill="none"
-                    stroke="#78918b"
-                    strokeDasharray="4 4"
-                    opacity="0.5"
-                    pointerEvents="none"
-                  >
-                    <title>
-                      {early.classification}；假设范围，不是统计置信区间
-                    </title>
-                  </rect>
-                );
-              })}
+            {points.map((point) => <rect
+              key={`scenario-range-${point.profile.id}`}
+              x={PLOT.x + point.judgment.range.x.low / 100 * PLOT.width}
+              y={PLOT.y + (100 - point.judgment.range.y.high) / 100 * PLOT.height}
+              width={Math.max(3, (point.judgment.range.x.high - point.judgment.range.x.low) / 100 * PLOT.width)}
+              height={Math.max(3, (point.judgment.range.y.high - point.judgment.range.y.low) / 100 * PLOT.height)}
+              fill="none" stroke={ZONE_COLORS[point.judgment.primary]} strokeDasharray="5 4" opacity="0.65" pointerEvents="none">
+              <title>{point.profile.companyName} · 三情景位置范围，不是统计置信区间</title>
+            </rect>)}
             {labels
               .filter((label) => !label.hidden)
               .map((label) => (
@@ -287,7 +266,7 @@ export function InvestmentQuadrantMap({
                 transform={`translate(${point.screenX}, ${point.screenY})`}
                 role="button"
                 tabIndex={0}
-                aria-label={`${point.profile.companyName}，产业价值空间 ${point.assessment.y}，市场定价程度 ${point.assessment.x}，查看估值情景`}
+                aria-label={`${point.profile.companyName}，${point.judgment.status}，主象限${point.judgment.primary}，情景权重${point.judgment.weights[point.judgment.primary]}%，查看判断依据`}
                 onClick={() => onSelect(point.profile.id)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -300,13 +279,11 @@ export function InvestmentQuadrantMap({
                 <circle
                   className="winner-map-point"
                   r={point.radius}
-                  fill={
-                    point.assessment.early &&
-                    point.assessment.early.classification !== "早期机会候选"
-                      ? "white"
-                      : ZONE_COLORS[point.assessment.zone]
-                  }
-                  stroke={point.assessment.early ? "#647c77" : undefined}
+                  fill={ZONE_COLORS[point.judgment.primary]}
+                  fillOpacity={point.judgment.status === "正式落位" ? 1 : 0.45}
+                  stroke={ZONE_COLORS[point.judgment.primary]}
+                  strokeWidth={point.judgment.status === "正式落位" ? 1 : 2}
+                  strokeDasharray={point.judgment.status === "正式落位" ? undefined : "3 2"}
                 />
                 {point.assessment.early && (
                   <title>
@@ -355,16 +332,16 @@ export function InvestmentQuadrantMap({
       </div>
       <div className="investment-map-footer">
         <span>
-          {assessed.length} 家完整情景 · {partial.length} 家局部画像 · 共 {profiles.length} 家
+          {assessed.length} 家情景落位 · {partial.length} 家局部画像 · 共 {profiles.length} 家
         </span>
-        <span>气泡大小：市值；空心点/虚线框：早期估值假设范围，跨区待复核</span>
+        <span>气泡大小：市值；半透明点：暂定；虚线框：三情景范围，非统计置信区间</span>
       </div>
       {partial.length > 0 && <div className="investment-pending"><p className="winner-map-density-note">局部画像已有现有业务资料；未来技术空间尚未定量，轨道点位不代表四象限坐标。</p><div className="investment-pending-list">{partial.map((profile) => <button key={profile.id} type="button" onClick={() => onSelect(profile.id)}>{profile.companyName} · {profile.ticker} · 仅现有业务</button>)}</div></div>}
       {pending.length > 0 && (
         <div className="investment-pending">
           <p className="winner-map-density-note">
             {pending.length}{" "}
-            家候选缺少近期市值或达到可信度门槛的情景估值，暂不绘点；探索性估值可点击名称查看。
+            家候选缺少近期市值、可追溯的公司产业关联或独立的现有业务估值，暂不绘点。
           </p>
           <div className="investment-pending-list">
             {pending.map((profile) => (

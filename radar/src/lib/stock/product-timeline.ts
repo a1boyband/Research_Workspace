@@ -88,3 +88,49 @@ export function productTimeline(actors: ProductActor[]): ProductActor[] {
     return date || Number(a.reviewState === "carried_forward") - Number(b.reviewState === "carried_forward");
   }).slice(0, 4);
 }
+
+export type ProductNextGate = { target: string | null; checks: string[]; focus: string };
+
+export function nextProductGate(name: string, currentStage: string | null): ProductNextGate {
+  const isCpo = /CPO|光模块|共封装光学/i.test(name);
+  const isAdvanced = /先进封装|芯片封装|Chiplet|高性能计算/i.test(name);
+  const isDisplay = /显示|灯板|Micro\s*LED|Mini\s*LED/i.test(name);
+  const isTgv = /TGV|玻璃基线路板|GCP/i.test(name);
+  const productCheck = isCpo ? "目标光模块或 CPO 系统的客户认证与可靠性结果" :
+    isAdvanced ? "明确芯片封装应用的互连、良率与可靠性测试结果" :
+    isDisplay ? "终端显示产品的批次良率、可靠性与交付记录" :
+    isTgv ? "TGV 通孔与多层线路的批次良率、可靠性数据" :
+    `${name}在目标应用中的测试与客户验证结果`;
+  if (!currentStage || !/^[A-K]$/.test(currentStage)) return {
+    target: null,
+    checks: [`公司明确披露${name}的具体产品及应用边界`, productCheck, "取得可追溯的送样、订单或交付进展"],
+    focus: "先确认产品身份与目前进展，再判定 A–K 阶段",
+  };
+  const target = currentStage === "K" ? null : String.fromCharCode(currentStage.charCodeAt(0) + 1);
+  if (currentStage === "E") return {
+    target,
+    checks: [productCheck, `${name}取得首批商业订单或出货证据`, "订单或交付须明确对应此产品方向"],
+    focus: `${name}的客户认证结果与首批商业交付`,
+  };
+  if (currentStage === "G") return {
+    target,
+    checks: [`${name}获得第二家及以上独立客户的导入证据`, productCheck, "多客户交付具有可追溯的批次或收入记录"],
+    focus: `${name}能否从小批量交付走向多客户导入`,
+  };
+  if (currentStage === "F") return {
+    target,
+    checks: [productCheck, `${name}形成重复批次生产与交付`, "公开资料能区分试样、首单与稳定小批量"],
+    focus: `${name}的重复交付与良率稳定性`,
+  };
+  if (currentStage === "K") return { target: null, checks: [], focus: "继续跟踪产品竞争力与市场变化" };
+  const checksByStage: Record<string, string[]> = {
+    A: [`${name}的关键原理获得可重复的实验结果`, productCheck],
+    B: [`${name}形成可检验的工程样机或工艺样件`, productCheck],
+    C: [`${name}的样机获得关键产业链参与者测试或联合开发`, productCheck],
+    D: [`${name}启动明确的客户送样或认证`, productCheck],
+    H: [`${name}的产能、良率与单位成本支持大规模量产`, "多客户持续订单和规模交付可核实"],
+    I: [`${name}在目标市场的销量与渗透率持续增长`, "量产经济性和跨客户采用可核实"],
+    J: [`${name}在目标市场形成稳定渗透与持续需求`, "竞争格局和长期盈利能力可核实"],
+  };
+  return { target, checks: checksByStage[currentStage] || [productCheck], focus: checksByStage[currentStage]?.[0] || productCheck };
+}

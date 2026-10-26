@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDomain, createTechnology, openStore, saveIndustryMapEdit, snapshot } from "../src/lib/v2/store";
-import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedChain, mergeConfirmedDemand, participantAdditions, validatedChainPlacements, validateChainLayout, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
+import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedChain, mergeConfirmedDemand, participantAdditionKey, participantAdditions, validatedChainPlacements, validateChainLayout, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
 import { coalesceChainScenes, type ChainScene } from "../src/lib/v2/industry-chain";
 import { buildDemandMapView } from "../src/lib/v2/demand-map";
 import { buildParticipantTiers, type ParticipantTier } from "../src/lib/v2/industry-participants";
@@ -86,6 +86,22 @@ test("sourced discoveries preserve confirmed companies and keep importance indep
   assert.equal(additions.find((item) => item.company.name === "Figure AI")?.company.importance, "L2");
   assert.equal(layout.tiers[0].companies[0].importance, "L2");
   assert.equal(layout.tiers[3].companies.length, 0);
+});
+
+test("dismissed AI participant suggestions stay hidden after saving an unlocked layout", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "制造");
+  const technologyId = createTechnology(db, { domainId, name: "新产业" });
+  db.prepare("UPDATE technologies SET watch_state='watched' WHERE id=?").run(technologyId);
+  const layout = defaultParticipantLayout(buildParticipantTiers("新产业", [], [], []));
+  const actors = [{ company: "测试企业", participantLevel: "L2", displayTier: 2, sourceUrls: ["https://example.com/source"] }];
+  saveIndustryMapEdit(db, technologyId, "participants", layout, true);
+  saveIndustryMapEdit(db, technologyId, "participants", layout, false);
+  saveIndustryMapEdit(db, technologyId, "participants", { ...layout, dismissedAdditions: [participantAdditionKey("测试企业", 1)] }, false);
+  const saved = JSON.parse(snapshot(db).industryMapEdits.find((row) => row.panel === "participants")!.data_json);
+  assert.equal(participantAdditions(saved, actors).length, 0);
+  assert.equal(saved.tiers[1].companies.length, 0);
+  db.close();
 });
 
 test("humanoid company aliases inherit one confirmed importance and display name across positions", () => {

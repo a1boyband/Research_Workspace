@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowDown, ExternalLink } from "lucide-react";
-import { defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedDemand, parseMapEdit, participantAdditions, type DemandLayout, type MapEditRow, type MapPanel, type ParticipantLayout } from "@/lib/v2/industry-map-edits";
+import { defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedDemand, parseMapEdit, participantAdditionKey, participantAdditions, type DemandLayout, type MapEditRow, type MapPanel, type ParticipantLayout } from "@/lib/v2/industry-map-edits";
 import type { DemandMapNode, DemandMapView } from "@/lib/v2/demand-map";
 import type { Participant, ParticipantTier } from "@/lib/v2/industry-participants";
 
@@ -62,18 +62,19 @@ export function DemandMapPanel({ view, portraitVersion, edit, busy, onSave }: { 
 
 export function ParticipantMapPanel({ initialTiers, actors, edit, busy, onSave }: { initialTiers: ParticipantTier[]; actors: Record<string, unknown>[]; edit?: MapEditRow; busy: boolean; onSave: SaveMap }) {
   const [layout, setLayout] = useState<ParticipantLayout>(() => hydrateParticipantLayout(parseMapEdit<ParticipantLayout>(edit) || defaultParticipantLayout(initialTiers)));
+  const [dismissedAdditions, setDismissedAdditions] = useState<string[]>(() => parseMapEdit<ParticipantLayout>(edit)?.dismissedAdditions || []);
   const [selected, setSelected] = useState("");
   const [newName, setNewName] = useState("");
   const [newLevel, setNewLevel] = useState<ParticipantTier["level"]>("L2");
   const [newImportance, setNewImportance] = useState<NonNullable<Participant["importance"]>>("L3");
   const [saving, setSaving] = useState(false);
   const confirmed = edit?.confirmed === 1;
-  useEffect(() => { setLayout(hydrateParticipantLayout(parseMapEdit<ParticipantLayout>(edit) || defaultParticipantLayout(initialTiers))); setSelected(""); }, [edit?.updated_at, initialTiers]);
-  const additions = participantAdditions(layout, actors);
+  useEffect(() => { const saved = parseMapEdit<ParticipantLayout>(edit); setLayout(hydrateParticipantLayout(saved || defaultParticipantLayout(initialTiers))); setDismissedAdditions(saved?.dismissedAdditions || []); setSelected(""); }, [edit?.updated_at, initialTiers]);
+  const additions = participantAdditions({ ...layout, dismissedAdditions }, actors);
   const displayTiers = confirmed ? layout.tiers.map((tier, index) => ({ ...tier, companies: [...tier.companies, ...additions.filter((item) => item.tierIndex === index).map((item) => item.company)] })) : layout.tiers;
   const current = displayTiers.flatMap((tier) => tier.companies.map((company) => ({ ...company, level: tier.level }))).find((company) => `${company.level}:${company.name}` === selected)
     || additions.filter((item) => item.tierIndex === null).map((item) => ({ ...item.company, level: "AI" })).find((company) => `${company.level}:${company.name}` === selected);
-  const persist = async (nextConfirmed: boolean) => { setSaving(true); try { await onSave("participants", layout, nextConfirmed); } finally { setSaving(false); } };
+  const persist = async (nextConfirmed: boolean) => { setSaving(true); try { await onSave("participants", { ...layout, dismissedAdditions }, nextConfirmed); } finally { setSaving(false); } };
   const move = (name: string, from: string, to: string) => {
     if (from === to) return;
     setLayout((current) => {
@@ -100,9 +101,11 @@ export function ParticipantMapPanel({ initialTiers, actors, edit, busy, onSave }
       </div>)}</div> : <small>本层暂无企业</small>}
     </div>)}</div>
     {additions.length > 0 && <div className="research-discovered-companies"><strong>{confirmed ? "AI 新发现的产业参与者" : "将 AI 新发现的企业加入人工布局"}</strong>
-      <p>{confirmed ? "有来源的新企业已按匹配位置显示；位置尚不能确定的企业列在下方。人工确认的原有内容保持不变。" : "选择位置后再保存；企业重要性 L1–L3 与所选位置独立。"}</p>
-      {(confirmed ? additions.filter((item) => item.tierIndex === null) : additions).map(({ company, tierIndex }) => <div className="research-discovery-row" key={company.name}>
-        <span className={`research-participant-chip importance-${(company.importance || "L3").toLowerCase()}`} aria-label={`${company.name}，重要性 ${company.importance || "L3"}`}>{company.name}</span>
+      <p>{confirmed ? "有来源的新企业已按匹配位置显示；位置尚不能确定的企业列在下方。人工确认的原有内容保持不变。" : "选择位置或点击标签上的 × 移除建议，再保存草稿；企业重要性 L1–L3 与所选位置独立。"}</p>
+      {(confirmed ? additions.filter((item) => item.tierIndex === null) : additions).map(({ company, tierIndex }) => <div className="research-discovery-row" key={participantAdditionKey(company.name, tierIndex)}>
+        <span className={`research-participant-chip research-discovery-chip importance-${(company.importance || "L3").toLowerCase()}`} aria-label={`${company.name}，重要性 ${company.importance || "L3"}`}>{company.name}
+          {!confirmed && <button type="button" className="research-discovery-remove" aria-label={`删除${company.name}${tierIndex === null ? "待定位" : `第${tierIndex + 1}层`}的建议`} title="删除此建议" onClick={() => setDismissedAdditions((current) => [...new Set([...current, participantAdditionKey(company.name, tierIndex)])])}>×</button>}
+        </span>
         {!confirmed && <select aria-label={`将${company.name}加入位置层`} value="" onChange={(event) => { const level = event.target.value; setLayout((value) => ({ tiers: value.tiers.map((tier) => tier.level === level ? { ...tier, companies: [...tier.companies, company] } : tier) })); setSelected(""); }}><option value="" disabled>{tierIndex === null ? "选择位置" : `建议第 ${tierIndex + 1} 层`}</option>{layout.tiers.map((tier, index) => <option key={tier.level} value={tier.level}>第 {index + 1} 层 · {tier.title}</option>)}</select>}
       </div>)}
     </div>}

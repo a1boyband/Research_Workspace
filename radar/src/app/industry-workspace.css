@@ -168,6 +168,10 @@
 .research-discovered-companies { display: grid; gap: 7px; margin-top: 12px; padding: 10px; border: 1px solid #dae5df; border-radius: 9px; background: #f8faf9; font-size: 11px; }
 .research-discovered-companies > p { margin: 0; color: #667c72; line-height: 1.5; }
 .research-discovery-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.research-discovery-chip { min-height: 32px; padding: 5px 8px; gap: 8px; }
+.research-discovery-remove { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.research-discovery-remove:hover { background: #00000012; }
+.research-discovery-remove:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
 .research-discovery-row select { min-height: 36px; max-width: 180px; padding: 6px 8px; border: 1px solid #c5d6cd; border-radius: 7px; background: #fff; color: #172520; }
 .research-participant-detail { display: grid; gap: 5px; margin-top: 13px; padding: 11px; border-radius: 8px; background: #f1f5f3; font-size: 11px; line-height: 1.5; }
 .research-participant-detail p { margin: 0; }

@@ -4,7 +4,7 @@ import { coalesceChainScenes, type ChainScene } from "./industry-chain";
 
 export type DemandLayer = { id: string; title: string; nodes: DemandMapNode[] };
 export type DemandLayout = { layers: DemandLayer[] };
-export type ParticipantLayout = { tiers: ParticipantTier[] };
+export type ParticipantLayout = { tiers: ParticipantTier[]; dismissedAdditions?: string[] };
 export type ChainLayout = { scenes: ChainScene[]; removedSceneIds?: string[]; removedItemIds?: string[] };
 export type MapPanel = "demand" | "participants" | "chain";
 export type MapEditRow = { technology_id: string; panel: MapPanel; data_json: string; confirmed: number; updated_at: string };
@@ -40,7 +40,7 @@ export function defaultParticipantLayout(tiers: ParticipantTier[]): ParticipantL
 }
 
 export function hydrateParticipantLayout(layout: ParticipantLayout): ParticipantLayout {
-  return { tiers: layout.tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company,
+  return { ...layout, tiers: layout.tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company,
     importance: company.importance || (["L1", "L2", "L3"].includes(tier.level) ? tier.level as Participant["importance"] : "L3"),
   })) })) };
 }
@@ -52,6 +52,7 @@ const companyKey = (name: string) => name.normalize("NFKC").trim().toLocaleLower
   .replace(/^(?:波士顿动力|boston dynamics)$/, "boston dynamics")
   .replace(/^(?:智元|智元机器人)$/, "智元")
   .replace(/^(?:nsg|日本电气硝子)$/, "nsg");
+export const participantAdditionKey = (name: string, tierIndex: number | null) => `${companyKey(name)}:${tierIndex ?? "unplaced"}`;
 
 /** A confirmed importance wins; otherwise use the strongest current sourced role. */
 export function participantImportance(layout: ParticipantLayout, actors: PortraitActor[], name: string): Participant["importance"] | null {
@@ -71,6 +72,7 @@ export function participantImportance(layout: ParticipantLayout, actors: Portrai
 
 /** Add sourced AI discoveries to the displayed portrait without changing a confirmed manual layout. */
 export function participantAdditions(layout: ParticipantLayout, actors: PortraitActor[]): ParticipantAddition[] {
+  const dismissed = new Set(layout.dismissedAdditions || []);
   const existing = new Set(layout.tiers.flatMap((tier, index) => tier.companies.map((company) => `${companyKey(company.name)}:${index}`)));
   const preferredNames = new Map(layout.tiers.flatMap((tier) => tier.companies.map((company) => [companyKey(company.name), company.name] as const)));
   const grouped = new Map<string, { rows: PortraitActor[]; tierIndex: number | null }>();
@@ -87,6 +89,7 @@ export function participantAdditions(layout: ParticipantLayout, actors: Portrait
       !sourceUrls.some((url) => typeof url === "string" && /^https:\/\//i.test(url))) continue;
     const tierIndex = displayTier - 1;
     if (existing.has(`${key}:${tierIndex}`)) continue;
+    if (dismissed.has(participantAdditionKey(name, tierIndex))) continue;
     const groupKey = `${key}:${tierIndex}`;
     const previous = grouped.get(groupKey);
     grouped.set(groupKey, { tierIndex, rows: [...(previous?.rows || []), actor] });
@@ -236,8 +239,10 @@ export function validateDemandLayout(value: unknown): DemandLayout {
 export function validateParticipantLayout(value: unknown): ParticipantLayout {
   if (!value || typeof value !== "object" || !Array.isArray((value as ParticipantLayout).tiers)) throw new Error("产业参与者格式无效");
   const tiers = (value as ParticipantLayout).tiers;
+  const dismissedAdditions = unique((Array.isArray((value as ParticipantLayout).dismissedAdditions) ? (value as ParticipantLayout).dismissedAdditions! : [])
+    .filter((item): item is string => typeof item === "string").map((item) => trimmed(item, 160)).filter(Boolean)).slice(0, 500);
   if (tiers.length < 3 || tiers.length > 10 || tiers.some((tier, index) => tier?.level !== `L${index + 1}`)) throw new Error("产业参与者只能有连续的 3 至 10 层");
-  return { tiers: tiers.map((tier) => {
+  return { dismissedAdditions, tiers: tiers.map((tier) => {
     const title = trimmed(tier.title, 80);
     if (!title || !Array.isArray(tier.companies) || tier.companies.length > 100) throw new Error("参与者层级内容无效");
     const names = new Set<string>();

@@ -1,8 +1,9 @@
 import { checkAccess } from "@/lib/server/access";
 import { getStore } from "@/lib/v2/store";
-import { startStockCompanyProfile, startStockPortrait, startStockQuoteRefresh, startStockValuation } from "@/lib/stock/research";
-import { reviewStockRevision, saveStockValuation, setStockWatch, stockSnapshot } from "@/lib/stock/store";
-import type { InvestmentValueAssumptions } from "@/lib/stock/investment-value";
+import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
+import { startStockPortrait, startStockQuoteRefresh, startStockOpportunity } from "@/lib/stock/research";
+import { reviewStockRevision, setStockWatch, stockSnapshot } from "@/lib/stock/store";
+import { saveFactorSettings, saveFactorStartDate } from "@/lib/stock/opportunity-factor-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,9 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 export async function GET(request: Request) {
   try {
     checkAccess(request);
-    return Response.json(stockSnapshot(getStore()), { headers: { "Cache-Control": "no-store" } });
+    const db = getStore();
+    recoverInterruptedJobs(db);
+    return Response.json(stockSnapshot(db), { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return Response.json({ error: message(error) }, { status: 400 }); }
 }
 
@@ -26,12 +29,12 @@ export async function POST(request: Request) {
     let result: unknown;
     switch (input.action) {
       case "portrait.generate": result = startStockPortrait(db, String(payload.technologyId || "")); break;
-      case "company.analyze": result = startStockCompanyProfile(db, String(payload.technologyId || ""), String(payload.query || "")); break;
       case "watch.set": result = setStockWatch(db, String(payload.technologyId || ""), payload.ticker, payload.watched === true); break;
       case "quotes.refresh": result = startStockQuoteRefresh(db); break;
-      case "valuation.analyze": result = startStockValuation(db, String(payload.profileId || "")); break;
+      case "opportunity.analyze": result = startStockOpportunity(db, String(payload.profileId || "")); break;
+      case "opportunity.settings": result = saveFactorSettings(db, String(payload.technologyId || ""), payload.expectation, payload.windowDays); break;
+      case "opportunity.startDate": result = saveFactorStartDate(db, String(payload.profileId || ""), payload.startDate); break;
       case "revision.review": reviewStockRevision(db, String(payload.id || ""), String(payload.decision) as "accept" | "reject"); result = true; break;
-      case "valuation.save": saveStockValuation(db, payload as InvestmentValueAssumptions); result = true; break;
       default: throw new Error("操作无效");
     }
     return Response.json({ result, snapshot: stockSnapshot(db) }, { headers: { "Cache-Control": "no-store" } });

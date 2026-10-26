@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   CircleAlert,
@@ -18,17 +18,20 @@ import {
 } from "lucide-react";
 import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryWorkspace } from "./industry-workspace";
-import { StockResearchPage } from "./stock-research-page";
-import { InformationLibrary, InformationSources } from "./information-center";
+import { StockResearchPage, type StockData } from "./stock-research-page";
+import { InformationLibrary, InformationSources, mergedMonitoringRows } from "./information-center";
+import { V2Overview } from "./v2-overview";
 import { forecastEstimateUsable } from "@/lib/v2/forecast";
 import { displayCoreLeaders } from "@/lib/v2/candidate-summary";
 import { chipTone } from "@/lib/v2/tag-tone";
+import { completedJobs, type JobCompletion } from "@/lib/v2/job-completion";
 import type { MapEditRow } from "@/lib/v2/industry-map-edits";
 import "./app-saas.css";
 import "./v2.css";
 
 type Row = Record<string, any>;
 type Data = {
+  metrics?: Row;
   domains: Row[];
   tags: Row[];
   forecastInstitutionRules: Row[];
@@ -48,6 +51,7 @@ type Data = {
   profiles: Row[];
   activeProfileId: string | null;
   jobs: Row[];
+  portraitRuns: Row[];
   activeJobs: Row[];
   leaders: Row[];
   aiRuns: Row[];
@@ -73,6 +77,7 @@ const empty: Data = {
   profiles: [],
   activeProfileId: null,
   jobs: [],
+  portraitRuns: [],
   activeJobs: [],
   leaders: [],
   aiRuns: [],
@@ -100,6 +105,11 @@ const sections = [
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
 const aiRunNames: Record<string, string> = {
+  "industry-portrait": "产业链画像",
+  "company-stage": "企业产业阶段逐篇研判",
+  "company-stage-article": "企业产业阶段文章研判",
+  "stock-portrait": "赢家画像",
+  "technology": "产业方向分析",
   "leader-discovery": "产业方向发现分析",
   "responses-web-search": "联网资料检索",
   "deepseek-search": "联网资料检索",
@@ -115,11 +125,16 @@ const aiRunNames: Record<string, string> = {
   "industry-company": "公司产业链位置核查",
   "stock-winner-discovery": "A 股相关公司发现",
   "stock-winner-company": "A 股赢家画像分析",
-  "stock-valuation": "A 股估值证据核查",
+  "stock-opportunity": "A 股投资机会分析",
+  "stock-opportunity-factors": "产业机会因子核查",
 };
 const aiRunStatus: Record<string, string> = {
   running: "执行中",
   success: "成功",
+  partial: "部分完成",
+  interrupted: "已中断",
+  cancelled: "已取消",
+  insufficient: "证据不足",
   error: "失败",
 };
 const text = (value: unknown) => String(value ?? "");
@@ -235,7 +250,14 @@ function Panel({
   );
 }
 export default function V2Page() {
+  const jobStatuses = useRef<Map<string, string> | null>(null);
+  const monitoringStartedAt = useRef(Date.now());
+  const soundContext = useRef<AudioContext | null>(null);
+  const snapshotGeneration = useRef(0);
+  const snapshotRequest = useRef<AbortController | null>(null);
   const [data, setData] = useState<Data>(empty);
+  const [stockCache, setStockCache] = useState<{data:StockData;revision:string}|null>(null);
+  const onStockData = useCallback((next: StockData, revision: string) => setStockCache({data:next,revision}), []);
   const [view, setView] = useState("总览");
   const [viewRestored, setViewRestored] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -264,7 +286,7 @@ export default function V2Page() {
     profileId === "__new__"
       ? undefined
       : data.profiles.find((item) => item.id === profileId) || data.profiles[0];
-  const unread = [...data.events, ...data.legacyDecisionAlerts].filter((item) => !item.read_at).length;
+  const unread = mergedMonitoringRows(data).filter((item) => !item.read_at).length;
   const watched = data.technologies.filter(
     (item) => item.watch_state === "watched",
   );
@@ -288,23 +310,87 @@ export default function V2Page() {
     if (viewRestored) window.sessionStorage.setItem("radar-v2-current-view", view);
   }, [view, viewRestored]);
   const load = useCallback(async () => {
+    snapshotRequest.current?.abort();
+    const controller = new AbortController();
+    snapshotRequest.current = controller;
+    const generation = ++snapshotGeneration.current;
     try {
-      const response = await fetch("/api/v2", { cache: "no-store" });
+      const response = await fetch("/api/v2", { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
-      setData(body);
+      if (generation === snapshotGeneration.current) setData(body);
     } catch (cause) {
-      setError(errorText(cause));
+      if (!controller.signal.aborted && generation === snapshotGeneration.current) setError(errorText(cause));
     }
   }, []);
   useEffect(() => {
     void load();
   }, [load]);
   useEffect(() => {
-    if (!pendingJobs.length) return;
-    const timer = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(timer);
-  }, [pendingJobs.length, load]);
+    const unlockSound = () => {
+      const context = soundContext.current || new AudioContext();
+      soundContext.current = context;
+      if (context.state === "suspended") void context.resume();
+    };
+    window.addEventListener("pointerdown", unlockSound);
+    window.addEventListener("keydown", unlockSound);
+    return () => {
+      window.removeEventListener("pointerdown", unlockSound);
+      window.removeEventListener("keydown", unlockSound);
+      void soundContext.current?.close();
+      soundContext.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let checking = false;
+    const checkJobs = async () => {
+      if (checking || stopped) return;
+      checking = true;
+      try {
+        const response = await fetch("/api/v2?view=jobs", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+        if (!response.ok) return;
+        const { jobs, activeJobs, metrics } = (await response.json()) as { jobs: (JobCompletion & Row)[]; activeJobs: Row[]; metrics: Row };
+        if (stopped) return;
+        const previous = jobStatuses.current;
+        const finished = previous
+          ? completedJobs(previous, jobs, monitoringStartedAt.current)
+          : [];
+        jobStatuses.current = new Map(jobs.map((job) => [job.id, job.status]));
+        setData((current) => ({ ...current, jobs, activeJobs, metrics }));
+        if (finished.length) {
+          const context = soundContext.current;
+          if (context?.state === "running") {
+            const start = context.currentTime + 0.02;
+            for (const [index, frequency] of [660, 880].entries()) {
+              const oscillator = context.createOscillator();
+              const gain = context.createGain();
+              const at = start + index * 0.13;
+              oscillator.type = "sine";
+              oscillator.frequency.value = frequency;
+              gain.gain.setValueAtTime(0, at);
+              gain.gain.linearRampToValueAtTime(0.09, at + 0.015);
+              gain.gain.exponentialRampToValueAtTime(0.001, at + 0.2);
+              oscillator.connect(gain).connect(context.destination);
+              oscillator.start(at);
+              oscillator.stop(at + 0.21);
+            }
+          }
+          await load();
+        }
+      } catch {
+        // A transient polling failure must not interrupt the page.
+      } finally {
+        checking = false;
+      }
+    };
+    void checkJobs();
+    const timer = window.setInterval(() => void checkJobs(), 4000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [load]);
   useEffect(() => {
     if (view !== "任务日志") return;
     fetch(`/api/v2?view=logs&kind=${logTab}&page=${logPage}`, {
@@ -332,6 +418,7 @@ export default function V2Page() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "操作失败");
+      snapshotGeneration.current++;
       setData(body.snapshot);
       setNotice(success);
       return body.result ?? true;
@@ -453,68 +540,16 @@ export default function V2Page() {
               {error}
             </p>
           )}
+          {view === "任务日志" && data.metrics && <section className="panel"><p>近 24 小时（新版本记录）：实际请求 {data.metrics.requests} 次 · 缓存复用 {data.metrics.cacheHits} 次 · 重试 {data.metrics.retries} 次 · 输入 token {data.metrics.inputTokens ?? "未报告"} · 输出 token {data.metrics.outputTokens ?? "未报告"} · 服务端缓存 token {data.metrics.cachedTokens ?? "未报告"}</p>
+            <details><summary>最近任务调用明细</summary><table><thead><tr><th>任务</th><th>请求</th><th>复用</th><th>重试</th><th>输入 / 输出 token</th><th>请求累计耗时</th></tr></thead><tbody>
+              {(data.metrics.recent || []).map((item:Row)=><tr key={item.job_id}><td>{aiRunNames[item.kind] || "AI 分析"} · {aiRunStatus[item.status] || item.status}</td><td>{item.requests}</td><td>{item.cacheHits}</td><td>{item.retries}</td><td>{item.inputTokens ?? "未报告"} / {item.outputTokens ?? "未报告"}</td><td>{Math.round(Number(item.requestMs || 0)/1000)} 秒</td></tr>)}
+            </tbody></table></details></section>}
           {notice && (
             <p className="notice" role="status">
               {notice}
             </p>
           )}
-          {view === "总览" && (
-            <>
-              <div className="v2-metrics">
-                <button onClick={() => setView("产业候选池")}> 
-                  <strong>{data.technologies.length}</strong>
-                  <span>技术候选</span>
-                </button>
-                <button onClick={() => setView("产业链研究")}>
-                  <strong>{watched.length}</strong>
-                  <span>正在观察</span>
-                </button>
-                <button onClick={() => setView("信息库")}>
-                  <strong>{data.evidence.length + data.legacyInformation.length}</strong>
-                  <span>信息资料</span>
-                </button>
-                <button onClick={() => setView("信息库")}>
-                  <strong>{unread}</strong>
-                  <span>未读事件</span>
-                </button>
-              </div>
-              <Panel
-                title="技术成功落地"
-                description="商业逻辑闭环与行业龙头企业的实际参与都需要原文证据支持。"
-              >
-                <div className="v2-thesis-pillars">
-                  <article>
-                    <strong>商业逻辑闭环</strong>
-                    <p>需求是否真实、方案是否更优、经济性是否成立。</p>
-                  </article>
-                  <span>＋</span>
-                  <article>
-                    <strong>行业龙头参与</strong>
-                    <p>
-                      区分需求驱动、技术推动、生态合作、供应关系与潜在参与。
-                    </p>
-                  </article>
-                  <span>→</span>
-                  <article className="v2-result">
-                    <strong>技术成功落地</strong>
-                    <p>按项目阶段门槛跟踪，不用股价代替产业事实。</p>
-                  </article>
-                </div>
-              </Panel>
-              <Panel title="最近研究任务">
-                <div className="v2-list">
-                  {data.jobs.slice(0, 8).map((job) => (
-                    <div className="v2-list-row" key={job.id}>
-                      <strong>{job.kind}</strong>
-                      <span>{job.progress || job.status}</span>
-                      <small>{displayDate(job.updated_at)}</small>
-                    </div>
-                  ))}
-                  {!data.jobs.length && <p className="empty">暂无研究任务</p>}
-                </div>
-              </Panel>
-            </>
-          )}
+          {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
           {view === "产业候选池" && (
             <>
               <Panel
@@ -857,15 +892,17 @@ export default function V2Page() {
               mapEdits={data.industryMapEdits}
               evidence={data.evidence}
               jobs={data.jobs}
+              portraitRuns={data.portraitRuns}
               selectedId={selected?.id || ""}
               onSelect={setSelectedId}
               activeJob={selected ? activeJob("industry-portrait", selected.id) : undefined}
+              activeStageJob={selected ? activeJob("company-stage", selected.id) : undefined}
               busy={Boolean(busy)}
               onAnalyze={(id) => void run("industry.portrait", { id }, "产业画像任务已排队")}
               onSaveMap={(id, panel, layout, confirmed) => run("industry.map.save", { id, panel, data: layout, confirmed }, confirmed ? "人工布局已确认" : "布局草稿已保存")}
             />
           )}
-          {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs} portraits={data.industryPortraits}
+          {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs} portraitRuns={data.portraitRuns} portraits={data.industryPortraits} mapEdits={data.industryMapEdits} evidence={data.evidence} stockCache={stockCache} onStockData={onStockData}
             selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
           {["信息库", "催化剂监控", "退出与再评估"].includes(view) &&
             <InformationLibrary key={view} section={view} data={data} busy={Boolean(busy)} onAction={run} />}

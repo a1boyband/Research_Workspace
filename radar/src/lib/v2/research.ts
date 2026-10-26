@@ -23,11 +23,15 @@ import {
 } from "./ai";
 import { forecastEstimateUsable } from "./forecast";
 import { analysisFingerprint, cachedAnalysis, readAnalysisCache, writeAnalysisCache } from "./incremental-cache";
-import { historicalParticipants, mergePortraitActors, mergePortraitRoutes, selectPortraitCompanies } from "./portrait-incremental";
+import { historicalParticipants, mergePortraitActors, mergePortraitRoutes, portraitCompanyBatches, portraitRouteKey, selectPortraitCompanies } from "./portrait-incremental";
 import { collectLocalResearchSources } from "./local-sources";
 import { refreshResearchRsshub, researchContext } from "./research-context";
 import { classifyInformation, intakeInformation } from "./information-intake";
-import { confirmedMapPrompt, parseMapEdit, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
+import { checkPublicInformationUrl } from "./public-source";
+import { researchExcerpt } from "./research-excerpt";
+import { TaskQueue } from "./task-queue";
+import { assertJobActive, withJobBudget, withJobBudgetSegment, metric } from "./ai-runtime";
+import { confirmedMapPrompt, parseMapEdit, validatedChainPlacements, type ChainLayout, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -37,13 +41,14 @@ const compact = (value: unknown, max = 1000) =>
     .slice(0, max);
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const stageGuide = "A 科学发现；B 实验室验证；C 工程样机；D 产业链跟进；E 客户送样/认证；F 首批商业订单/出货；G 小批量生产；H 多客户导入；I 大规模量产；J 产业爆发；K 渗透率成熟";
-let queue = Promise.resolve();
+const queue = new TaskQueue(2);
 
 export function enqueue(
   db: DatabaseSync,
   kind: string,
   subjectId: string,
-  worker: (id: string) => Promise<void>,
+  worker: (id: string) => Promise<void | "insufficient" | "partial">,
+  resume: Record<string, string> = {},
 ) {
   const running = db
     .prepare(
@@ -52,6 +57,8 @@ export function enqueue(
     .get(kind, subjectId) as Row | undefined;
   if (running) return String(running.id);
   const id = randomUUID();
+  db.exec("CREATE TABLE IF NOT EXISTS ai_job_resume(job_id TEXT PRIMARY KEY, payload TEXT NOT NULL, resumed_job_id TEXT)");
+  db.prepare("INSERT INTO ai_job_resume(job_id,payload) VALUES(?,?)").run(id, JSON.stringify({ kind, subjectId, ...resume }));
   db.prepare("INSERT INTO ai_jobs VALUES(?,?,?,?,?,?,?,?)").run(
     id,
     kind,
@@ -62,21 +69,27 @@ export function enqueue(
     now(),
     now(),
   );
-  queue = queue
-    .catch(() => {})
-    .then(async () => {
+  queue.add(resume.lockKey || subjectId.split(":")[0], async () => {
       db.prepare(
         "UPDATE ai_jobs SET status='running',progress='开始检索',updated_at=? WHERE id=?",
       ).run(now(), id);
       try {
-        await worker(id);
-        db.prepare(
+        const outcome = await withJobBudget(db, id, async () => { const result = await worker(id); assertJobActive(); return result; });
+        if (outcome === "partial")
+          db.prepare("UPDATE ai_jobs SET status='partial',updated_at=? WHERE id=?").run(now(), id);
+        else if (outcome === "insufficient")
+          db.prepare("UPDATE ai_jobs SET status='insufficient',progress='关键证据不足，已保存可得分项；请查看股票右侧栏',updated_at=? WHERE id=?")
+            .run(now(), id);
+        else db.prepare(
           "UPDATE ai_jobs SET status='success',progress=CASE WHEN progress LIKE '完成：%' THEN progress ELSE '完成' END,updated_at=? WHERE id=?",
         ).run(now(), id);
       } catch (error) {
+        const lastProgress = (db.prepare("SELECT progress FROM ai_jobs WHERE id=?").get(id) as Row | undefined)?.progress;
         db.prepare(
-          "UPDATE ai_jobs SET status='error',error=?,updated_at=? WHERE id=?",
+          "UPDATE ai_jobs SET status=?,progress=?,error=?,updated_at=? WHERE id=?",
         ).run(
+          "error",
+          `未完成：${String(lastProgress || "分析")}；已完成结果保留`,
           error instanceof Error ? error.message : String(error),
           now(),
           id,
@@ -86,6 +99,7 @@ export function enqueue(
   return id;
 }
 export function progress(db: DatabaseSync, id: string, value: string) {
+  assertJobActive();
   db.prepare("UPDATE ai_jobs SET progress=?,updated_at=? WHERE id=?").run(
     value,
     now(),
@@ -101,6 +115,7 @@ export function planJobSteps(db: DatabaseSync, id: string, total: number) {
 }
 
 export function completeJobStep(db: DatabaseSync, id: string) {
+  assertJobActive();
   const changed = db.prepare(`UPDATE ai_job_steps SET completed=completed+1
     WHERE job_id=? AND completed<total`).run(id);
   if (!changed.changes) throw new Error("画像步骤进度超出计划总数");
@@ -113,7 +128,7 @@ async function cachedSearch(db: DatabaseSync, profile: Profile, query: string, j
     .prepare("SELECT result_json,created_at FROM research_cache WHERE key=?")
     .get(key) as Row | undefined;
   if (cached && Date.now() - Date.parse(String(cached.created_at)) < 86400000)
-    return JSON.parse(String(cached.result_json)) as Row[];
+    { metric("search",{cacheHit:true}); return JSON.parse(String(cached.result_json)) as Row[]; }
   const results = isOfficialDeepSeek(profile)
     ? await loggedToolCall(db,jobId,"deepseek-search",{query,count:5},()=>searchWeb(profile, query, 5))
     : await searchWithResponses(db, profile, query, jobId);
@@ -124,17 +139,21 @@ async function cachedSearch(db: DatabaseSync, profile: Profile, query: string, j
   );
   return results;
 }
-async function cachedFetch(db: DatabaseSync, profile: Profile, url: string, jobId: string) {
-  const key = `fetch:${sha(url)}`;
+export async function cachedFetch(db: DatabaseSync, profile: Profile, url: string, jobId: string) {
+  const key = `fetch:v3:${isOfficialDeepSeek(profile) ? profile.baseUrl : "public"}:${sha(url)}`;
   const cached = db
     .prepare("SELECT result_json,created_at FROM research_cache WHERE key=?")
     .get(key) as Row | undefined;
-  if (cached && Date.now() - Date.parse(String(cached.created_at)) < 86400000)
+  if (cached && Date.now() - Date.parse(String(cached.created_at)) < 86400000 &&
+    String((JSON.parse(String(cached.result_json)) as Row).content || "").length >= 80)
     return JSON.parse(String(cached.result_json)) as {
       title: string;
       content: string;
     };
-  const result = await loggedToolCall(db,jobId,"deepseek-fetch",{url},()=>fetchPage(profile, url));
+  const result = isOfficialDeepSeek(profile)
+    ? await loggedToolCall(db,jobId,"deepseek-fetch",{url},()=>fetchPage(profile, url))
+    : await checkPublicInformationUrl(url);
+  if (result.content.length < 80) throw new Error("URL 未取得可用正文");
   db.prepare("INSERT OR REPLACE INTO research_cache VALUES(?,?,?)").run(
     key,
     JSON.stringify(result),
@@ -149,8 +168,9 @@ export async function collect(
   jobId: string,
   perQueryLimit = 3,
   maxItems = 8,
+  sourceFetcher: typeof cachedFetch = cachedFetch,
 ) {
-  const found = new Map<
+  const primary = new Map<
     string,
     {
       title: string;
@@ -161,13 +181,14 @@ export async function collect(
       date: string;
     }
   >();
+  const fallback = new Map<string, (typeof primary extends Map<string, infer T> ? T : never)>();
   for (let i = 0; i < queries.length; i++) {
     progress(db, jobId, `${isOfficialDeepSeek(profile) ? "检索原文" : "联网检索"} ${i + 1}/${queries.length}`);
     const results = await cachedSearch(db, profile, queries[i], jobId);
-    for (const item of results.slice(0, perQueryLimit)) {
+    for (const [rank, item] of results.slice(0, Math.max(perQueryLimit, 5)).entries()) {
       const url = compact(item.url, 2000);
-      if (!url || found.has(url)) continue;
-      found.set(url, {
+      if (!url || primary.has(url) || fallback.has(url)) continue;
+      (rank < perQueryLimit ? primary : fallback).set(url, {
         title: compact(item.title, 300),
         url,
         summary: compact(item.summary || item.snippet, 1000),
@@ -177,26 +198,30 @@ export async function collect(
       });
     }
   }
-  // One small fetch per origin; this bounds both tokens and external requests.
-  const selected = [...found.values()].slice(0, maxItems);
-  for (const item of isOfficialDeepSeek(profile) ? selected : []) {
+  // Try the next ranked URLs when the first few are PDF scans, blocked, or empty.
+  const selected = [...primary.values(), ...fallback.values()].slice(0, maxItems);
+  const targetOriginals = Math.min(maxItems, perQueryLimit * queries.length);
+  let originalCount = 0;
+  for (const item of selected) {
+    if (originalCount >= targetOriginals) break;
     try {
-      const page = await cachedFetch(db, profile, item.url, jobId);
-      item.content = compact(page.content, 3000);
+      const page = await sourceFetcher(db, profile, item.url, jobId);
+      item.content = page.content.slice(0,200000);
       item.title = page.title || item.title;
-    } catch {
-      /* retain search result as an unverified lead */
+      if (item.content.length >= 80) originalCount++;
+    } catch (error) {
+      audit(db, "ai_job", jobId, "source_fetch_failed", { url: item.url, error: String(error) });
     }
   }
-  return selected;
+  return selected.sort((a, b) => Number(Boolean(b.content)) - Number(Boolean(a.content)));
 }
 
-export function evidenceBlock(items: Awaited<ReturnType<typeof collect>>, limit = 6) {
+export function evidenceBlock(items: Awaited<ReturnType<typeof collect>>, limit = 6, focus = "需求 瓶颈 产品 技术 客户") {
   return items
     .slice(0, limit)
     .map(
       (item, index) =>
-        `[${index + 1}] ${item.title}\nURL: ${item.url}\n来源: ${item.publisher} 日期: ${item.date}\n原文: ${item.content || `仅搜索摘要：${item.summary}`}`,
+        `[${index + 1}] ${item.title}\nURL: ${item.url}\n来源: ${item.publisher} 日期: ${item.date}\n原文: ${item.content ? researchExcerpt(item.content,focus) : `仅搜索摘要：${item.summary}`}`,
     )
     .join("\n\n");
 }
@@ -234,6 +259,13 @@ function addCitedEvidence(
     } catch {
       /* search results may have malformed URLs */
     }
+  }
+  if (items.length && db.prepare("SELECT 1 FROM industry_chain_edits WHERE technology_id=? AND confirmed=1").get(technologyId) &&
+    db.prepare("SELECT 1 FROM industry_portraits WHERE technology_id=? LIMIT 1").get(technologyId)) {
+    void import("./company-stage-research").then(({ startCompanyStageResearch }) =>
+      startCompanyStageResearch(db, technologyId)).catch((error) => {
+        try { audit(db, "company_stage", technologyId, "enqueue_failed", { error: String(error) }); } catch { /* Database may have closed. */ }
+      });
   }
   return ids;
 }
@@ -366,7 +398,7 @@ export function startCoreLeaderResearch(db: DatabaseSync, technologyId: string) 
     if (!technology) throw new Error("产业方向不存在");
     await refreshResearchRsshub(db, technologyId);
     await assessCoreLeaders(db, technology, loadProfile(db), jobId);
-  });
+  }, { operation: "core" });
 }
 
 export function matchingForecastInstitutions(technologyName: string, rules: Row[]) {
@@ -432,10 +464,80 @@ export function startForecastInstitutionResearch(db: DatabaseSync, technologyId:
       .get(technologyId) as Row | undefined;
     if (!technology) throw new Error("产业方向不存在");
     await assessForecastInstitutions(db, technology, loadProfile(db), jobId);
-  });
+  }, { operation: "forecast" });
 }
 
 type ResearchItem = Awaited<ReturnType<typeof collect>>[number];
+type CompanyEvidenceLead = Pick<ResearchItem, "title" | "url" | "publisher" | "date"> & { excerpt: string; reviewState: string };
+
+function publishedAt(value: string, asOf = Date.now()) {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed <= asOf + 86400000 ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+/** Keep the most recent accepted originals; node relevance breaks date ties. */
+export function selectCompanyEvidenceLeads(rows: CompanyEvidenceLead[], company: string, nodeDescriptions: string[], limit = 2) {
+  const key = company.normalize("NFKC").toLocaleLowerCase();
+  const terms = [...new Set(nodeDescriptions.flatMap((description) =>
+    (description.normalize("NFKC").match(/[A-Za-z][A-Za-z0-9.+-]{1,}|[\u3400-\u9fff]{3,}/g) || [])
+      .map((term) => term.toLocaleLowerCase()).filter((term) => term.length >= 3)))];
+  const ranked = rows.filter((row) => {
+    const text = `${row.title} ${row.excerpt.slice(0, 1500)}`.normalize("NFKC").toLocaleLowerCase();
+    return row.url.startsWith("https://") && text.includes(key) && terms.some((term) => text.includes(term));
+  }).sort((left, right) => {
+    const score = (row: CompanyEvidenceLead) => {
+      const text = `${row.title} ${row.excerpt.slice(0, 1500)}`.normalize("NFKC").toLocaleLowerCase();
+      const titleNamesCompany = row.title.normalize("NFKC").toLocaleLowerCase().includes(key);
+      return Number(titleNamesCompany) * 10 + Number(row.reviewState === "verified") * 3 +
+        Math.min(4, terms.filter((term) => text.includes(term)).length);
+    };
+    return publishedAt(right.date) - publishedAt(left.date) || score(right) - score(left);
+  });
+  const seen = new Set<string>();
+  return ranked.filter((row) => {
+    if (seen.has(row.url)) return false;
+    seen.add(row.url);
+    return true;
+  }).slice(0, limit);
+}
+
+/** Article date comes first; matching historical evidence wins when dates tie. */
+export function rankCompanyResearchSources<T extends Pick<ResearchItem, "url" | "date" | "content">>(
+  sources: T[], historicalUrls: ReadonlySet<string>, limit = 5, asOf = Date.now(),
+) {
+  const seen = new Set<string>();
+  return sources.filter((source) => {
+    if (source.content.length < 80 || seen.has(source.url)) return false;
+    seen.add(source.url);
+    return true;
+  }).sort((left, right) => publishedAt(right.date, asOf) - publishedAt(left.date, asOf) ||
+    Number(historicalUrls.has(right.url)) - Number(historicalUrls.has(left.url))).slice(0, limit);
+}
+
+async function collectCompanySources(db: DatabaseSync, profile: Profile, technologyId: string, technologyName: string,
+  company: string, nodeDescriptions: string[], jobId: string): Promise<ResearchItem[]> {
+  const pattern = `%${company.replace(/[\\%_]/g, "\\$&")}%`;
+  const rows = db.prepare(`SELECT title,url,publisher,COALESCE(disclosed_at,event_at,'') AS date,
+    COALESCE(content_excerpt,'') || ' ' || COALESCE(claim,'') AS excerpt,review_state AS reviewState
+    FROM evidence WHERE technology_id=? AND review_state IN ('verified','auto_accepted','ai_accepted')
+    AND (title LIKE ? ESCAPE '\\' OR content_excerpt LIKE ? ESCAPE '\\' OR claim LIKE ? ESCAPE '\\')
+    ORDER BY COALESCE(disclosed_at,event_at,'') DESC LIMIT 120`)
+    .all(technologyId, pattern, pattern, pattern) as CompanyEvidenceLead[];
+  const leads = selectCompanyEvidenceLeads(rows, company, nodeDescriptions);
+  const historical: ResearchItem[] = [];
+  for (const lead of leads) {
+    try {
+      const page = await cachedFetch(db, profile, lead.url, jobId);
+      historical.push({ title: page.title || lead.title, url: lead.url, summary: lead.excerpt,
+        content: page.content.slice(0, 200000), publisher: lead.publisher || "已入库论证信息", date: lead.date });
+    } catch (error) {
+      audit(db, "ai_job", jobId, "historical_source_fetch_failed", { company, url: lead.url, error: String(error) });
+    }
+  }
+  const fresh = await collect(db, profile, [`${company} ${technologyName} 产品 工艺 应用 客户 产业链 公告`],
+    jobId, 5, 8);
+  return rankCompanyResearchSources([...historical, ...fresh], new Set(historical.map((source) => source.url)));
+}
 const portraitText = (value: unknown, max = 400) => compact(value, max);
 export function portraitCitations(value: Row, items: ResearchItem[]) {
   const available = sourceUrls(items);
@@ -446,7 +548,7 @@ export function portraitCitations(value: Row, items: ResearchItem[]) {
     const quote = portraitText(proof?.quote, 500).replace(/\s+/g, "");
     const item = items.find((source) => source.url === url);
     return /^https:\/\//i.test(url) && available.has(url) && declared.includes(url) && quote.length >= 8 &&
-      `${item?.title || ""} ${item?.content || item?.summary || ""}`.replace(/\s+/g, "").includes(quote);
+      Boolean(item?.content) && String(item?.content).replace(/\s+/g, "").includes(quote);
   }).map((proof) => String(proof.url)))].slice(0, 5);
 }
 function sourcedPortraitItems(value: unknown, items: ResearchItem[], mapper: (row: Row, urls: string[]) => Row, max = 8) {
@@ -454,6 +556,17 @@ function sourcedPortraitItems(value: unknown, items: ResearchItem[], mapper: (ro
     const urls = portraitCitations(row, items);
     return urls.length ? mapper(row, urls) : null;
   }).filter(Boolean) as Row[];
+}
+
+export function validPortraitAnalysis(result: Row, sources: ResearchItem[]) {
+  const claims: Row[] = [];
+  for (const key of ["driver", "bottlenecks", "counterEvidence", "routes", "comparison", "taskSuccess", "deploymentCost", "buyer", "yield", "cost", "contrarian"]) {
+    const value = result?.[key];
+    for (const item of Array.isArray(value) ? value : value ? [value] : []) {
+      if (item && typeof item === "object" && Object.keys(item).length) claims.push(item);
+    }
+  }
+  return claims.length > 0 && claims.every((claim) => portraitCitations(claim,sources).length > 0);
 }
 
 export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
@@ -467,10 +580,18 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const profile = loadProfile(db);
     const name = String(technology.name);
     const context = await refreshResearchRsshub(db, technologyId);
-    const mapEditRows = db.prepare("SELECT * FROM industry_map_edits WHERE technology_id=?").all(technologyId) as MapEditRow[];
+    const mapEditRows = db.prepare("SELECT * FROM industry_map_edits WHERE technology_id=? UNION ALL SELECT * FROM industry_chain_edits WHERE technology_id=?").all(technologyId, technologyId) as MapEditRow[];
     const confirmedDemand = parseMapEdit<DemandLayout>(mapEditRows.find((row) => row.panel === "demand" && row.confirmed === 1));
     const confirmedParticipants = parseMapEdit<ParticipantLayout>(mapEditRows.find((row) => row.panel === "participants" && row.confirmed === 1));
-    const manualMapContext = confirmedMapPrompt(confirmedDemand, confirmedParticipants);
+    const confirmedChain = parseMapEdit<ChainLayout>(mapEditRows.find((row) => row.panel === "chain" && row.confirmed === 1));
+    const chainContext = confirmedChain?.scenes.map((scene) => `${scene.title}：${scene.items.map((item) => `${item.stage}/${item.title}${item.companies.length ? `（${item.companies.slice(0, 5).join("、")}）` : ""}`).join("；")}`).join("\n").slice(0, 2500);
+    const confirmedChainNodes = confirmedChain?.scenes.flatMap((scene) => scene.items.map((item) => ({
+      sceneId: scene.id, sceneTitle: scene.title, nodeId: item.id, stage: item.stage,
+      title: item.title, detail: item.detail,
+    }))) || [];
+    const chainNodeGuide = confirmedChainNodes.length ? `已人工确认的产业链节点（只能选择这些 sceneId/nodeId；产品或工艺有直接来源且符合节点内容时才挂载，同一企业可对应多个节点）：\n${confirmedChainNodes.map((node) =>
+      `${node.sceneId} / ${node.nodeId}：${node.sceneTitle} → ${node.stage} / ${node.title}${node.detail ? `；${node.detail.slice(0, 100)}` : ""}`).join("\n")}` : "未人工确认产业链节点；chainPlacements 返回空数组。";
+    const manualMapContext = [confirmedMapPrompt(confirmedDemand, confirmedParticipants), chainContext ? `人工已确认的产业链场景与环节（场景、环节和连线均不得新增或改动；只研究现有节点的新增参与企业）：\n${chainContext}` : ""].filter(Boolean).join("\n");
     const participantLevelGuidance = "participantLevel 只能填 L1、L2 或 L3，分别表示核心、重要、生态参与企业的重要性；须依据企业对需求、技术路线及产业化的实际影响判断，不代表产业参与者画像中第几层。";
     const tierDefinitions = confirmedParticipants?.tiers.map((tier, index) => `第${index + 1}层=${tier.title}（${tier.focus || "无补充解释"}）`)
       || ["第1层=需求与应用方", "第2层=整机与集成商或产业化方", "第3层=关键零部件与生态参与方"];
@@ -482,26 +603,22 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const physicalAiCompanyGuidance = physicalAi ? "物理AI的 L1/L2/L3 表示参与深度，不表示上中下游位置。chainStages 在模型链中分别对应输入数据、算力或工具、模型/训练方法、可部署模型或平台、真实任务；公司名称不能代替产品或技术节点。一个企业可跨多链多环节，只有资料明确说明的集成/合作才建立关系。" : "";
     const humanoidRouteGuidance = humanoid ? "人形机器人先按组成和工程依赖识别材料、关键组件（电机、减速器、丝杠、灵巧手、传感器、控制器）、制造设备、运动与操作控制、整机产品、真实下游任务，再检索对应企业。产品形态、控制能力、VLA 模型不得列为同一级互斥路线；关节和传动部件不得写成下游应用。区分产品适用、演示、客户试点、付费部署。没有来源的环节保持待核验。" : "";
     const humanoidCompanyGuidance = humanoid ? "人形机器人逐项说明企业实际提供的产品或技术、所属组件/控制/整机/任务环节和商业化证据。电机、减速器、传感器、灵巧手、控制器属于上游组件，不因面向人形机器人而自动标为整机厂商。application 只能写客户实际作业或明确标为产品适用任务，不能写关节、传动等部件。参与深度 L1/L2/L3 不等于上下游位置；只有明确的供货、集成或客户来源才能建立企业之间的关系。" : "";
-    const askPortrait = (kind: string, prompt: string) => {
+    const askPortrait = (kind: string, prompt: string, sources: ResearchItem[]) => {
       const withManual = manualMapContext ? `${prompt}\n${manualMapContext}\n人工确认的是展示结构和企业定位，沿用这些人工判断继续研究；不要要求用户为人工确认的节点再次提供证据。新增客观事实仍按原要求引用来源。` : prompt;
-      return cachedAnalysis(db, profile, kind, technologyId, withManual, () => askModel(db, profile, kind, withManual, jobId));
+      return cachedAnalysis(db, profile, kind, technologyId, withManual, () => askModel(db, profile, kind, withManual, jobId), 7,
+        (result) => validPortraitAnalysis(result, sources));
     };
     const manualCompanyContext = (company: string) => (confirmedParticipants?.tiers || [])
       .filter((tier) => tier.companies.some((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()))
       .map((tier) => { const item = tier.companies.find((entry) => entry.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()); return `${tier.title}（人工层级，不代表重要性），重要性${item?.importance || "L3"}，角色${item?.role || "人工定位"}`; })
       .join("；").slice(0, 350);
-    const askCompanyWithManual = (kind: string, prompt: string, _jobId?: string) => {
-      const company = prompt.match(/^只核查「([^」]+)」/)?.[1] || "";
-      const context = manualCompanyContext(company);
-      return askModel(db, profile, kind, `${prompt}\n${manualTierGuidance}${context ? `该企业人工已确认定位：${context}。按此定位继续研究，无须重复核验人工布局；新增企业事实仍须引用来源。` : ""}`, jobId);
-    };
     const priorRows = db.prepare(
       "SELECT version,created_at,portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC",
     ).all(technologyId) as { version: number; created_at: string; portrait_json: string }[];
     const history = historicalParticipants(priorRows);
     const manualLeaders = JSON.parse(String(technology.manual_core_leaders_json || "[]"));
     const aiLeaders = JSON.parse(String(technology.leaders_json || "[]"));
-    // Setup, one per company, two commercial checks, contrarian synthesis, and final save.
+    // Setup, one company per model request, two commercial checks, synthesis, and final save.
     planJobSteps(db, jobId, 9 + selectPortraitCompanies([...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, []).length);
     const citedItems = new Map<string, ResearchItem>();
     const remember = (items: ResearchItem[]) => items.forEach((item) => citedItems.set(item.url, item));
@@ -523,7 +640,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const demandSources = [...new Map([...mapLocalSources, ...demandSearch].map((item) => [item.url, item])).values()].slice(0, 8);
     if (!demandSources.length) throw new Error("未找到可追溯来源，保留原有产业画像");
     const demandRaw = await askPortrait("industry-demand",
-      `仅研究「${name}」的需求与瓶颈，不做公司评级。driver 是下游系统需求；bottlenecks 每项是具体工程约束；counterEvidence 是不利证据。每项必须引用给定 URL，且在 sourceQuotes 中提供与该 URL 一一对应、逐字来自给定资料的摘录（至少 8 字）；不能把同一市场中的其他技术等同本方向；资料不足留空。返回 JSON：{"driver":{"text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"bottlenecks":[{"name":"","impact":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"counterEvidence":[{"claim":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(demandSources, 4)}`);
+      `仅研究「${name}」的需求与瓶颈，不做公司评级。driver 是下游系统需求；bottlenecks 每项是具体工程约束；counterEvidence 是不利证据。每项必须引用给定 URL，且在 sourceQuotes 中提供与该 URL 一一对应、逐字来自给定资料的摘录（至少 8 字）；不能把同一市场中的其他技术等同本方向；资料不足留空。返回 JSON：{"driver":{"text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"bottlenecks":[{"name":"","impact":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"counterEvidence":[{"claim":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(demandSources, 4)}`, demandSources);
     completeJobStep(db, jobId);
     const driverUrls = portraitCitations(demandRaw.driver, demandSources);
     const driver = driverUrls.length ? {text: portraitText(demandRaw.driver?.text), sourceUrls: driverUrls} : null;
@@ -546,7 +663,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     completeJobStep(db, jobId);
     const routeSources = [...new Map([...mapLocalSources, ...routeSearch].map((item) => [item.url, item])).values()].slice(0, 8);
     const routeRaw = await askPortrait("industry-routes",
-      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。一级领域核心企业检索名单：${context.coreCompanies.join("、") || "无"}；媒体标签：${context.mediaTags.join("、") || "无"}。名单和标签只是检索线索，不能据此直接认定企业参与。${physicalAiRouteGuidance}${humanoidRouteGuidance}给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`);
+      `分析「${name}」所在产业的不同竞争技术路径，先识别方案级路径，再区分替代或竞争方案、材料与组件、制造加工工艺、设备与检测、下游应用；同类工艺归属同一方案，不得作为与方案平级的独立路径。一级领域核心企业检索名单：${context.coreCompanies.join("、") || "无"}；媒体标签：${context.mediaTags.join("、") || "无"}。名单和标签只是检索线索，不能据此直接认定企业参与。${physicalAiRouteGuidance}${humanoidRouteGuidance}给定瓶颈：${bottlenecks.map((item) => item.name).join("；") || "未知"}。routes 保留完整研究资料，每条用 category 标注上述六类之一、用 parentPath 标注所属方案级路径；写清应用、解决的瓶颈、相对优势与待验证风险；companies 只列来源明确提及的参与企业，不推断供应关系或客户关系。每项引用给定 URL 并在 sourceQuotes 中填写对应的逐字摘录，最多 8 条路线、20 家公司。返回 JSON：{"routes":[{"name":"","category":"","parentPath":"","application":"","description":"","solves":"","advantage":"","risk":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}],"companies":[{"name":"","sourceUrls":[]}]}。\n${evidenceBlock(routeSources, 6)}`, routeSources);
     completeJobStep(db, jobId);
     const freshRoutes = sourcedPortraitItems(routeRaw.routes, routeSources, (row, urls) => ({
       id: randomUUID(), name: portraitText(row.name, 120), application: portraitText(row.application, 160),
@@ -565,60 +682,108 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     );
     planJobSteps(db, jobId, 9 + candidates.length);
     const freshActors: Row[] = [];
-    for (const [index, company] of candidates.entries()) {
-      progress(db, jobId, `逐家公司定位产业链位置 ${index + 1}/${candidates.length}：${company}`);
+    const failedParts: string[] = [];
+    let reusedCompanies = 0;
+    const priorPortrait = priorRows[0] ? JSON.parse(priorRows[0].portrait_json) as Row : {};
+    const saveBatchCheckpoint = (batch: number) => {
+      const actors = mergePortraitActors(freshActors, history, routes);
+      const latest = db.prepare("SELECT coalesce(max(version),0) AS version FROM industry_portraits WHERE technology_id=?").get(technologyId) as Row;
+      const id = randomUUID();
+      db.prepare("INSERT INTO industry_portraits(id,technology_id,version,portrait_json,created_at) VALUES(?,?,?,?,?)")
+        .run(id, technologyId, Number(latest.version) + 1, JSON.stringify({
+          driver, bottlenecks, counterEvidence, routes, actors,
+          commercialNecessity: priorPortrait.commercialNecessity || {}, contrarian: priorPortrait.contrarian || [],
+          coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
+            companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
+            companyLimitReached: candidates.length === 20, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
+          sourceStatus: "分批研究中；已核验结果已保存",
+        }), now());
+      audit(db, "industry_portrait", id, "batch_checkpoint", { technologyId, batch, actorCount: actors.length });
+    };
+    const batches = portraitCompanyBatches(candidates);
+    for (const [batchIndex, group] of batches.entries()) {
+      const batchNumber = batchIndex + 1;
+      const totalBatches = batches.length;
+      progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家：${group[0]}`);
       try {
-        const previous = history.find((item) => item.company.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase());
-        const previousPositions = (previous?.actors || []).slice(0, 8).map((actor) => ({
-          id: actor.id, segment: actor.segment, role: actor.role, product: actor.product,
-          application: actor.application, participantLevel: actor.participantLevel,
-          chainStages: actor.chainStages, routeNames: actor.routeNames,
-        }));
-        const previousIds = new Set(previousPositions.map((item) => String(item.id || "")).filter(Boolean));
-        const sources = await collect(db, profile, [`${company} ${name} 产品 工艺 应用 客户 产业链 公告`], jobId);
-        if (!sources.length) continue;
-        const companyCacheKey = `industry-company:${technologyId}:${company.normalize("NFKC").trim().toLocaleLowerCase()}`;
-        const companyFingerprint = analysisFingerprint(profile, "industry-company-positions", {
-          company, name, routeNames: routes.map((route) => route.name), sources, manualContext: manualCompanyContext(company),
-        });
-        const cachedActors = readAnalysisCache<Row[]>(db, companyCacheKey, companyFingerprint);
-        if (cachedActors?.length) {
-          freshActors.push(...cachedActors.map((actor) => ({ ...actor,
-            routeIds: routes.filter((route) => (actor.routeNames || []).includes(route.name)).map((route) => route.id),
-            reviewState: "current", analysisReusedAt: now() })));
-          remember(sources);
-          continue;
-        }
-        const raw = await askCompanyWithManual("industry-company",
-          `只核查「${company}」在「${name}」产业链的位置。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}历史位置仅供比较，不自动当本轮证据：${JSON.stringify(previousPositions)}。一家公司可以同时有多个产品、路线和产业链环节；逐位置列出，最多 6 项。${participantLevelGuidance}chainStages 可多选 material、equipment、process、product、application。只有给定资料明确证明旧位置发生迁移或由新位置取代，才在新位置 supersedesIds 中填对应历史 id；新参与环节不取代旧环节，资料缺失也不表示旧位置退出。只能据给定材料描述实际披露的产品、工艺、应用与进度；不推断供货或客户。每个位置必须有逐字来源摘录。stage 缺少直接证据填 null。返回 JSON：{"positions":[{"segment":"","role":"","participantLevel":"L2","displayTier":null,"chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 3)}`, jobId);
-        const companyActors: Row[] = [];
-        for (const position of (Array.isArray(raw.positions) ? raw.positions : []).slice(0, 6)) {
-          const urls = portraitCitations(position, sources).filter((url) => {
-            const item = sources.find((source) => source.url === url);
-            return `${item?.title || ""} ${item?.content || item?.summary || ""}`.toLocaleLowerCase().includes(company.toLocaleLowerCase());
-          });
-          if (!urls.length || !portraitText(position.claim)) continue;
-          const routeNames = Array.isArray(position.routeNames) ? position.routeNames.map((value: unknown) => portraitText(value, 120)) : [];
-          companyActors.push({ id: randomUUID(), company, segment: portraitText(position.segment, 100), role: portraitText(position.role, 120),
-            participantLevel: ["L1", "L2", "L3"].includes(String(position.participantLevel)) ? position.participantLevel : null,
-            displayTier: Number.isInteger(Number(position.displayTier)) && Number(position.displayTier) >= 1 && Number(position.displayTier) <= (confirmedParticipants?.tiers.length || 3) ? Number(position.displayTier) : null,
-            chainStages: Array.isArray(position.chainStages) ? position.chainStages.filter((value: unknown) =>
-              ["material", "equipment", "process", "product", "application"].includes(String(value))) : [],
-            routeNames, routeIds: routes.filter((route) => routeNames.includes(route.name)).map((route) => route.id),
-            product: portraitText(position.product, 180), application: portraitText(position.application, 160),
-            stage: /^[A-K]$/.test(String(position.stage)) ? String(position.stage) : null,
-            claim: portraitText(position.claim, 500), sourceUrls: urls,
-            supersedesIds: Array.isArray(position.supersedesIds) ? position.supersedesIds.map(String).filter((id: string) => previousIds.has(id)) : [],
-            reviewState: "current", reviewedAt: now() });
-        }
-        freshActors.push(...companyActors);
-        if (companyActors.length) writeAnalysisCache(db, companyCacheKey, companyFingerprint, companyActors);
-        remember(sources);
+        await withJobBudgetSegment(async () => {
+          const pending: {company: string; sources: ResearchItem[]; previousIds: Set<string>; cacheKey: string; fingerprint: string; context: string}[] = [];
+          for (const company of group) {
+            try {
+              const previous = history.find((item) => item.company.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase());
+              const previousPositions = (previous?.actors || []).slice(0, 8).map((actor) => ({
+                id: actor.id, segment: actor.segment, role: actor.role, product: actor.product,
+                application: actor.application, participantLevel: actor.participantLevel,
+                chainStages: actor.chainStages, routeNames: actor.routeNames,
+              }));
+              const sources = await collectCompanySources(db, profile, technologyId, name, company,
+                confirmedChainNodes.flatMap((node) => [node.title, node.detail]), jobId);
+              progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家 · 已收集原文`);
+              const bodySources = sources.filter((source) => source.content.length >= 80).slice(0, 5);
+              if (!bodySources.length) { failedParts.push(`${company}：未取得正文`); continue; }
+              const context = manualCompanyContext(company);
+              const cacheKey = `industry-company:${technologyId}:${company.normalize("NFKC").trim().toLocaleLowerCase()}`;
+              const fingerprint = analysisFingerprint(profile, "industry-company-positions", {
+                rulesVersion: "company-position-batch-v2", company, name, previousPositions, manualTierGuidance,
+                physicalAiCompanyGuidance, humanoidCompanyGuidance, participantLevelGuidance,
+                routeNames: routes.map((route) => route.name), sources: bodySources, manualContext: context, confirmedChainNodes,
+              });
+              const cached = readAnalysisCache<Row[]>(db, cacheKey, fingerprint);
+              if (cached?.length) {
+                metric("industry-company-positions", { cacheHit: true }); reusedCompanies++;
+                freshActors.push(...cached.map((actor) => ({ ...actor,
+                  routeIds: routes.filter((route) => (actor.routeNames || []).some((value: string) => portraitRouteKey(value) === portraitRouteKey(route.name))).map((route) => route.id),
+                  reviewState: "current", analysisReusedAt: now() })));
+              } else pending.push({ company, sources: bodySources, previousIds: new Set(previousPositions.map((item) => String(item.id || "")).filter(Boolean)), cacheKey, fingerprint,
+                context: `企业：${company}\n历史位置（不是本轮证据）：${JSON.stringify(previousPositions)}\n人工确认定位：${context || "无"}\n${evidenceBlock(bodySources, 5, company)}` });
+              remember(sources);
+            } catch (error) {
+              if (/token 预算|请求预算|45 分钟/.test(String(error))) throw error;
+              failedParts.push(`${company}：${String(error).slice(0, 160)}`);
+              audit(db, "industry_portrait", technologyId, "company_research_failed", { company, error: String(error) });
+            }
+          }
+          if (pending.length) {
+            progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家 · 核验企业定位`);
+            const prompt = `同一轮核查下列 ${pending.length} 家企业在「${name}」产业链的位置，但每家公司只能引用其自己资料段落中的 URL 和逐字摘录。不得跨公司借用来源；资料不足返回空 positions。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}${participantLevelGuidance}${manualTierGuidance}${chainNodeGuide}一家公司可有多个环节，最多 6 项。chainStages 可多选 material、equipment、process、product、application。旧位置只有明确迁移或取代证据才填 supersedesIds；新增环节不取代旧环节。不得推断供货、客户或量产，stage 缺证据填 null。每个位置的 chainPlacements 仅填其产品或进展实际符合的已确认节点，不能因为产业上下游的泛泛关系挂载。返回 JSON：{"companies":[{"name":"","positions":[{"segment":"","role":"","participantLevel":"L2","displayTier":null,"chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"chainPlacements":[{"sceneId":"","nodeId":""}],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}]}。\n${pending.map((item) => item.context).join("\n\n--- 下一家公司 ---\n\n")}`;
+            const raw = await askModel(db, profile, "industry-company-batch", prompt, jobId);
+            for (const item of pending) {
+              const response = (Array.isArray(raw.companies) ? raw.companies : []).find((row: Row) =>
+                String(row?.name || "").normalize("NFKC").trim().toLocaleLowerCase() === item.company.normalize("NFKC").trim().toLocaleLowerCase());
+              const companyActors: Row[] = [];
+              for (const position of (Array.isArray(response?.positions) ? response.positions : []).slice(0, 6)) {
+                const urls = portraitCitations(position, item.sources).filter((url) => {
+                  const source = item.sources.find((entry) => entry.url === url);
+                  return `${source?.title || ""} ${source?.content || ""}`.toLocaleLowerCase().includes(item.company.toLocaleLowerCase());
+                });
+                if (!urls.length || !portraitText(position.claim)) continue;
+                const routeNames = Array.isArray(position.routeNames) ? position.routeNames.map((value: unknown) => portraitText(value, 120)) : [];
+                const chainPlacements = validatedChainPlacements(confirmedChain, position);
+                companyActors.push({ id: randomUUID(), company: item.company, segment: portraitText(position.segment, 100), role: portraitText(position.role, 120),
+                  participantLevel: ["L1", "L2", "L3"].includes(String(position.participantLevel)) ? position.participantLevel : null,
+                  displayTier: Number.isInteger(Number(position.displayTier)) && Number(position.displayTier) >= 1 && Number(position.displayTier) <= (confirmedParticipants?.tiers.length || 3) ? Number(position.displayTier) : null,
+                  chainStages: Array.isArray(position.chainStages) ? position.chainStages.filter((value: unknown) =>
+                    ["material", "equipment", "process", "product", "application"].includes(String(value))) : [],
+                  routeNames, routeIds: routes.filter((route) => routeNames.some((value: string) => portraitRouteKey(value) === portraitRouteKey(route.name))).map((route) => route.id), chainPlacements,
+                  product: portraitText(position.product, 180), application: portraitText(position.application, 160),
+                  stage: /^[A-K]$/.test(String(position.stage)) ? String(position.stage) : null,
+                  claim: portraitText(position.claim, 500), sourceUrls: urls,
+                  supersedesIds: Array.isArray(position.supersedesIds) ? position.supersedesIds.map(String).filter((id: string) => item.previousIds.has(id)) : [],
+                  reviewState: "current", reviewedAt: now() });
+              }
+              freshActors.push(...companyActors);
+              if (companyActors.length) writeAnalysisCache(db, item.cacheKey, item.fingerprint, companyActors);
+              else { failedParts.push(`${item.company}：未形成有正文引用的企业定位`); metric("industry-company-batch-validation", {status: "error"}); }
+            }
+          }
+        }, 80000);
       } catch (error) {
-        audit(db, "industry_portrait", technologyId, "company_research_failed", {company, error: String(error)});
-      } finally {
-        completeJobStep(db, jobId);
+        failedParts.push(`${group[0]}：${String(error).slice(0, 160)}`);
+        audit(db, "industry_portrait", technologyId, "company_batch_failed", {batchNumber, companies: group, error: String(error)});
+        if (/45 分钟/.test(String(error))) throw error;
       }
+      for (const _company of group) completeJobStep(db, jobId);
+      saveBatchCheckpoint(batchNumber);
     }
     if (!driver && !routes.length) throw new Error("AI 未形成带来源的需求或技术路径，保留原有产业画像");
     const actors = mergePortraitActors(freshActors, history, routes);
@@ -630,12 +795,12 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       try {
         progress(db, jobId, "核查新旧方案的可比指标");
         const raw = await askPortrait("industry-necessity-comparison",
-          `只核查「${name}」与现有替代方案在同一应用、同一口径下的成本、性能或可靠性指标。只有给定资料直接提供双方可比数据时才填写；新闻预期和单方参数不能当比较结论。返回 JSON：{"comparison":{"metric":"","conclusion":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。资料不足返回空对象。\n${evidenceBlock(comparisonSources, 4)}`);
+          `只核查「${name}」与现有替代方案在同一应用、同一口径下的成本、性能或可靠性指标。只有给定资料直接提供双方可比数据时才填写；新闻预期和单方参数不能当比较结论。返回 JSON：{"comparison":{"metric":"","conclusion":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。资料不足返回空对象。\n${evidenceBlock(comparisonSources, 4, "替代 性能 可靠性 比较 成本")}`, comparisonSources);
         const item = raw.comparison as Row | undefined;
         const proof = item ? portraitCitations(item, comparisonSources) : [];
         if (proof.length && portraitText(item?.metric) && portraitText(item?.conclusion))
           commercialNecessity.comparison = {metric: portraitText(item?.metric), conclusion: portraitText(item?.conclusion), sourceUrls: proof};
-      } catch (error) { audit(db, "industry_portrait", technologyId, "necessity_comparison_failed", {error: String(error)}); }
+      } catch (error) { failedParts.push("方案比较核查失败：" + String(error).slice(0,160)); audit(db, "industry_portrait", technologyId, "necessity_comparison_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
     const taskDeployment = humanoid || physicalAi;
@@ -646,8 +811,8 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
         progress(db, jobId, "核查量产经济性门禁");
         const raw = await askPortrait("industry-necessity-economics",
           taskDeployment
-            ? `只核查「${name}」同一真实任务的任务成功率/连续运行表现、完整部署与运维成本、客户实际采购或付费。三个指标各自必须有给定资料的逐字引用和相同的 task；演示、产品适用、规划、投资额及市场预测不能替代。返回 JSON：{"taskSuccess":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"deploymentCost":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4)}`
-            : `只核查「${name}」同一目标技术路线的量产良率、完整制造成本和客户实际采购/付费。三个指标各自必须有给定资料的逐字引用和相同的 route；样品、规划、投资额及市场预测不能替代。返回 JSON：{"yield":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"cost":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4)}`);
+            ? `只核查「${name}」同一真实任务的任务成功率/连续运行表现、完整部署与运维成本、客户实际采购或付费。三个指标各自必须有给定资料的逐字引用和相同的 task；演示、产品适用、规划、投资额及市场预测不能替代。返回 JSON：{"taskSuccess":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"deploymentCost":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"task":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4, "成本 良率 毛利 采购 付费 运维 投入")}`
+            : `只核查「${name}」同一目标技术路线的量产良率、完整制造成本和客户实际采购/付费。三个指标各自必须有给定资料的逐字引用和相同的 route；样品、规划、投资额及市场预测不能替代。返回 JSON：{"yield":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"cost":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"buyer":{"route":"","text":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}。证据不足的字段返回空对象。\n${evidenceBlock(economicSources, 4, "成本 良率 毛利 采购 付费 运维 投入")}`, economicSources);
         const measures = taskDeployment ? ["taskSuccess", "deploymentCost", "buyer"] as const : ["yield", "cost", "buyer"] as const;
         const verified = measures.map((key) => {
           const item = raw[key] as Row | undefined;
@@ -663,7 +828,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
             costEvidence: verified[1].text, buyerEvidence: verified[2].text,
             sourceUrls: [...new Set(verified.flatMap((item) => item.urls))],
           };
-      } catch (error) { audit(db, "industry_portrait", technologyId, "necessity_economics_failed", {error: String(error)}); }
+      } catch (error) { failedParts.push("商业经济性核查失败：" + String(error).slice(0,160)); audit(db, "industry_portrait", technologyId, "necessity_economics_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
     const contrarianSources = [...new Map([...demandSources, ...routeSources, ...economicSources].map((item) => [item.url, item])).values()].slice(0, 6);
@@ -672,12 +837,12 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       try {
         progress(db, jobId, "提炼最重要的反共识判断");
         const raw = await askPortrait("industry-contrarian",
-          `针对「${name}」提出最多2条最重要、可证伪的反共识判断。先写普遍预期，再写公开资料支持的相反判断及会改变判断的验证条件。优先挑战商业化速度、替代方案、成本/良率或真实需求，不写泛泛风险，不把资料不足说成已证伪，不臆造市场共识。每条需有给定 URL 的逐字摘录；同质观点合并，证据不足可返回空数组。标题不超过24字，判断不超过90字。返回 JSON：{"contrarian":[{"title":"","consensus":"","thesis":"","test":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(contrarianSources, 4)}`);
+          `针对「${name}」提出最多2条最重要、可证伪的反共识判断。先写普遍预期，再写公开资料支持的相反判断及会改变判断的验证条件。优先挑战商业化速度、替代方案、成本/良率或真实需求，不写泛泛风险，不把资料不足说成已证伪，不臆造市场共识。每条需有给定 URL 的逐字摘录；同质观点合并，证据不足可返回空数组。标题不超过24字，判断不超过90字。返回 JSON：{"contrarian":[{"title":"","consensus":"","thesis":"","test":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(contrarianSources, 4, "延期 失败 风险 替代 成本 竞争")}`, contrarianSources);
         contrarian = sourcedPortraitItems(raw.contrarian, contrarianSources, (row, urls) => ({
           title: portraitText(row.title, 24), consensus: portraitText(row.consensus, 90),
           thesis: portraitText(row.thesis, 90), test: portraitText(row.test, 90), sourceUrls: urls,
         }), 2).filter((row) => row.title && row.consensus && row.thesis && row.test);
-      } catch (error) { audit(db, "industry_portrait", technologyId, "contrarian_failed", {error: String(error)}); }
+      } catch (error) { failedParts.push("反共识分析失败：" + String(error).slice(0,160)); audit(db, "industry_portrait", technologyId, "contrarian_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
     const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity, contrarian,
@@ -688,16 +853,26 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, ...contrarian, commercialNecessity.comparison, commercialNecessity.economics]
       .flatMap((item) => item?.sourceUrls || []));
     const latest = db.prepare("SELECT coalesce(max(version),0) AS version FROM industry_portraits WHERE technology_id=?").get(technologyId) as Row;
+    assertJobActive();
     const id = randomUUID();
     db.prepare("INSERT INTO industry_portraits(id,technology_id,version,portrait_json,created_at) VALUES(?,?,?,?,?)")
       .run(id, technologyId, Number(latest.version) + 1, JSON.stringify(portrait), now());
-    for (const edit of mapEditRows.filter((row) => !row.confirmed))
-      db.prepare("DELETE FROM industry_map_edits WHERE technology_id=? AND panel=? AND confirmed=0 AND updated_at=?")
-        .run(technologyId, edit.panel, edit.updated_at);
+    for (const edit of mapEditRows.filter((row) => !row.confirmed)) {
+      if (edit.panel === "chain") db.prepare("DELETE FROM industry_chain_edits WHERE technology_id=? AND confirmed=0 AND updated_at=?").run(technologyId, edit.updated_at);
+      else db.prepare("DELETE FROM industry_map_edits WHERE technology_id=? AND panel=? AND confirmed=0 AND updated_at=?").run(technologyId, edit.panel, edit.updated_at);
+    }
     const negativeUrls = new Set<string>(counterEvidence.flatMap((item) => item.sourceUrls || []));
     addCitedEvidence(db, technologyId, [...citedItems.values()].filter((item) => citedUrls.has(item.url)), profile, negativeUrls);
     audit(db, "industry_portrait", id, "generate", {technologyId, routeCount: routes.length, actorCount: actors.length});
     completeJobStep(db, jobId);
+    void import("./company-stage-research").then(({ startCompanyStageResearch }) =>
+      startCompanyStageResearch(db, technologyId)).catch((error) =>
+      audit(db, "industry_portrait", id, "stage_research_enqueue_failed", { error: String(error) }));
+    if (failedParts.length) {
+      progress(db, jobId, `部分完成：${failedParts.length} 项待补充；复用 ${reusedCompanies} 家；已有成果已保存`);
+      db.prepare("UPDATE ai_jobs SET error=? WHERE id=?").run(failedParts.join("；"), jobId);
+      return "partial";
+    }
   });
 }
 
@@ -761,7 +936,7 @@ export function startLeaderScan(
         })),
       });
     }
-  });
+  }, { domainId });
 }
 
 export function discoveryCandidateProfile(candidate: Row, citedUrls: Set<string>, allowUnknownStage = false) {

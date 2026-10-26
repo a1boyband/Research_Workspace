@@ -6,11 +6,12 @@ import { candidateDecisionSummary, leaderRole, stageName } from "@/lib/v2/candid
 import { buildDemandMapView } from "@/lib/v2/demand-map";
 import { buildIndustryChainScenes } from "@/lib/v2/industry-chain";
 import { buildParticipantTiers } from "@/lib/v2/industry-participants";
-import { type DemandLayout, type MapEditRow, type MapPanel, type ParticipantLayout } from "@/lib/v2/industry-map-edits";
+import { mergeConfirmedChain, parseMapEdit, type ChainLayout, type DemandLayout, type MapEditRow, type MapPanel, type ParticipantLayout } from "@/lib/v2/industry-map-edits";
 import { DemandMapPanel, ParticipantMapPanel } from "./industry-map-panels";
 import { buildCommercialNecessity, type NecessityView, type NecessityState } from "@/lib/v2/commercial-necessity";
 import { chipTone } from "@/lib/v2/tag-tone";
 import { IndustryChainFlow } from "./industry-chain-flow";
+import { portraitGeneratedTime } from "@/lib/v2/portrait-time";
 import "./industry-workspace.css";
 
 type Row = Record<string, any>;
@@ -48,10 +49,10 @@ function CommercialNecessityPanel({ name, view }: { name: string; view: Necessit
   </section>;
 }
 
-export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, evidence, jobs, selectedId, onSelect, activeJob, busy, onAnalyze, onSaveMap }: {
-  technologies: Row[]; domains: Row[]; portraits: Row[]; mapEdits: MapEditRow[]; evidence: Row[]; jobs: Row[];
-  selectedId: string; onSelect: (id: string) => void; activeJob?: Row; busy: boolean; onAnalyze: (id: string) => void;
-  onSaveMap: (id: string, panel: MapPanel, layout: DemandLayout | ParticipantLayout, confirmed: boolean) => Promise<unknown>;
+export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, evidence, jobs, portraitRuns, selectedId, onSelect, activeJob, activeStageJob, busy, onAnalyze, onSaveMap }: {
+  technologies: Row[]; domains: Row[]; portraits: Row[]; mapEdits: MapEditRow[]; evidence: Row[]; jobs: Row[]; portraitRuns: Row[];
+  selectedId: string; onSelect: (id: string) => void; activeJob?: Row; activeStageJob?: Row; busy: boolean; onAnalyze: (id: string) => void;
+  onSaveMap: (id: string, panel: MapPanel, layout: DemandLayout | ParticipantLayout | ChainLayout, confirmed: boolean) => Promise<unknown>;
 }) {
   const watched = technologies.filter((item) => item.watch_state === "watched");
   const technology = watched.find((item) => item.id === selectedId) || watched[0];
@@ -87,22 +88,34 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
   const selectedLeader = summary.leaders.find((item) => item.name === selectedLeaderName);
   const demandEdit = mapEdits.find((item) => item.technology_id === technology?.id && item.panel === "demand");
   const participantEdit = mapEdits.find((item) => item.technology_id === technology?.id && item.panel === "participants");
+  const chainEdit = mapEdits.find((item) => item.technology_id === technology?.id && item.panel === "chain");
+  const confirmedChain = chainEdit?.confirmed === 1 ? parseMapEdit<ChainLayout>(chainEdit) : null;
+  const displayedChainScenes = confirmedChain ? mergeConfirmedChain(confirmedChain, chainScenes, actors) : chainScenes;
   const latestJob = jobs.find((item) => item.kind === "industry-portrait" && item.subject_id === technology?.id);
+  const lastGenerated = portraitGeneratedTime(portraitRuns.find((item) => item.kind === "industry-portrait" && item.subject_id === technology?.id)?.completed_at || saved?.created_at);
   const running = activeJob?.status === "running";
   const stepTotal = Number(activeJob?.steps_total || 0);
   const stepCompleted = Math.min(stepTotal, Math.max(0, Number(activeJob?.steps_completed || 0)));
+  const stageProgress = String(activeStageJob?.progress || "").match(/逐篇研判\s+(\d+)\/(\d+)/);
+  const stageDone = Number(stageProgress?.[1] || 0);
+  const stageTotal = Number(stageProgress?.[2] || 0);
   return <div className="research-workspace">
     <div className="research-top"><div><div className="research-eyebrow">INDUSTRY INTELLIGENCE / INDUSTRIAL RESEARCH</div><h2>产业研究工作台</h2><p>产业需求 → 产业参与者 → 商业必要性</p></div><div className="research-tools"><select aria-label="选择已观察的研究方向" value={technology?.id || ""} disabled={!watched.length} onChange={(event) => onSelect(event.target.value)}>{!watched.length && <option value="">暂无已观察产业</option>}{watched.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div></div>
     {!watched.length && <div className="research-alert">请先在产业候选池将一个产业方向加入观察，再进行产业研究。</div>}
     {technology && <>
-      <div className="research-hero"><div><div className="research-pills"><span className="blue">{domain?.name || "产业研究"}</span><span>已加入观察</span></div><h3>{technology.name} · 产业研究</h3><p>{technology.definition || "产业方向介绍待补充。"}</p><small>研究原则：需求已验证 ≠ 某条技术路线胜出 ≠ 具体公司盈利兑现</small></div><div className="research-hero-actions"><button type="button" className="research-primary" disabled={busy || Boolean(activeJob)} aria-busy={Boolean(activeJob)} onClick={() => onAnalyze(technology.id)}><RefreshCw size={15} aria-hidden="true" />{activeJob ? running ? "画像分析中" : "画像排队中" : busy ? "提交中" : saved ? "重新生成画像" : "AI 分析画像"}</button></div></div>
+      <div className="research-hero"><div><div className="research-pills"><span className="blue">{domain?.name || "产业研究"}</span><span>已加入观察</span></div><h3>{technology.name} · 产业研究</h3><p>{technology.definition || "产业方向介绍待补充。"}</p><small>研究原则：需求已验证 ≠ 某条技术路线胜出 ≠ 具体公司盈利兑现</small></div><div className="research-hero-actions"><button type="button" className="research-primary" disabled={busy || Boolean(activeJob)} aria-busy={Boolean(activeJob)} onClick={() => onAnalyze(technology.id)}><RefreshCw size={15} aria-hidden="true" />{activeJob ? running ? "画像分析中" : "画像排队中" : busy ? "提交中" : saved ? "重新生成画像" : "AI 分析画像"}</button><small>上次生成：{lastGenerated || "尚未生成"}</small></div></div>
       {activeJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
         <div className="research-job-progress-head"><strong>{running ? "画像分析进度" : "画像排队中"}</strong>
           <span>{stepTotal > 0 ? `已完成 ${stepCompleted}/${stepTotal} · 剩余 ${stepTotal - stepCompleted} 项` : "开始后显示任务数"}</span></div>
         <progress value={stepTotal > 0 ? stepCompleted : undefined} max={stepTotal || undefined} aria-label="产业画像研究进度" />
         <small>按研究步骤统计；发现新的待研究企业时，总数会增加。每步可能包含多次联网请求。</small>
       </div>}
-      {!activeJob && ["error", "interrupted"].includes(String(latestJob?.status)) && <div className="research-alert error" role="alert">上次画像未完成：{latestJob?.error || "请查看 AI 运行日志"}。已有版本保留。</div>}
+      {activeStageJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
+        <div className="research-job-progress-head"><strong>企业产业阶段逐篇研判</strong><span>{stageTotal > 0 ? `已扫描 ${stageDone}/${stageTotal} 篇` : "排队中"}</span></div>
+        <progress value={stageTotal > 0 ? stageDone : undefined} max={stageTotal || undefined} aria-label="企业产业阶段文章研判进度" />
+        <small>按文章日期回溯并跳过已研判内容；每篇结论保留来源。</small>
+      </div>}
+      {!activeJob && ["error", "interrupted", "partial"].includes(String(latestJob?.status)) && <div className="research-alert error" role="alert">{latestJob?.status === "partial" ? "上次画像部分完成" : "上次画像未完成"}：{latestJob?.error || "请查看 AI 运行日志"}。已有成果保留；重新生成会复用有效检查点。</div>}
       <div className="research-metrics" aria-label="产业研究速览">
         <article className="research-metric-card">
           <div className="research-metric-title"><h4>未来市场预估</h4><span>{summary.market.sourceCount} 条来源</span></div>
@@ -133,7 +146,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
 
       <div className="research-section" id="research-demand-map"><h3>01 / 产业需求地图</h3><small>点击节点，查看商业假设、反证与原始来源</small></div>
       <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} actors={actors} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
-      <IndustryChainFlow key={technology.id} scenes={chainScenes} />
+      <IndustryChainFlow key={technology.id} scenes={displayedChainScenes} portraitVersion={Number(saved?.version || 0)} edit={chainEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} />
       <div className="research-footer">{saved ? `画像 v${saved.version} · ${new Date(saved.created_at).toLocaleString("zh-CN")} · ` : "尚未生成画像 · "}{portrait.sourceStatus || "正向资料自动入库；反向线索待人工核验"}。</div>
     </>}
   </div>;

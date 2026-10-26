@@ -8,7 +8,7 @@ export const QUADRANT_CENTER = {
   x: QUADRANT_PLOT.x + QUADRANT_PLOT.width / 2,
   y: QUADRANT_PLOT.y + QUADRANT_PLOT.height / 2,
 };
-export const QUADRANT_POINT_RADIUS = 8;
+export const QUADRANT_POINT_RADIUS = 9;
 
 /** A quote supplies the exchange's short name; never substitute a ticker for a label. */
 export function quadrantStockName(

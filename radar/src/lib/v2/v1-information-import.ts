@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { openStore } from "./store";
+import { informationUrlKey } from "./information-url";
 
 type Row = Record<string, any>;
 
@@ -70,6 +71,9 @@ export function importV1Information(v1File: string, v2File: string) {
         .prepare("SELECT * FROM ai_findings")
         .all() as Row[]) {
         const tech = mapTechnology(row.technology_id);
+        const url = informationUrlKey(row.url);
+        if (url && (target.prepare("SELECT url FROM legacy_information WHERE technology_id IS ?")
+          .all(tech.id) as Row[]).some(item => informationUrlKey(item.url) === url)) continue;
         counts.information += Number(
           findingInsert.run(
             row.id,
@@ -97,6 +101,9 @@ export function importV1Information(v1File: string, v2File: string) {
         .prepare("SELECT * FROM decision_alerts")
         .all() as Row[]) {
         const tech = mapTechnology(row.technology_id);
+        const url = informationUrlKey(row.source_url);
+        if (url && (target.prepare("SELECT source_url FROM legacy_decision_alerts WHERE technology_id IS ? AND kind=?")
+          .all(tech.id, row.kind) as Row[]).some(item => informationUrlKey(item.source_url) === url)) continue;
         counts.alerts += Number(
           alertInsert.run(
             row.id,

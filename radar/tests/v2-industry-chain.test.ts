@@ -49,3 +49,13 @@ test("sourced historical material company without a current route stays visible 
   assert.equal(material.status, "to_verify");
   assert.ok(material.historicalCompanies?.includes("康宁"));
 });
+
+test("company-name-only positions never become standalone chain nodes", () => {
+  const portrait = {
+    routes: [{ id: "glass", name: "玻璃芯基板", category: "方案级路径", description: "先进封装", sourceUrls: ["https://example.com/glass"] }],
+    actors: [{ id: "actor", company: "示例企业", segment: "示例企业", chainStages: ["material"], routeIds: [],
+      sourceUrls: ["https://example.com/actor"] }],
+  };
+  const scene = buildIndustryChainScenes("玻璃基板/TGV", portrait, buildDemandMapView("玻璃基板/TGV", portrait))[0];
+  assert.equal(scene.items.some((item) => item.title === "示例企业" || item.id.endsWith(":unlinked")), false);
+});

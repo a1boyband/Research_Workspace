@@ -28,6 +28,15 @@ test("incremental portrait keeps sourced companies omitted by a later scan", () 
   assert.equal(actors.some((item) => item.company === "无来源公司"), false);
 });
 
+test("a full twenty-company portrait reserves research slots for new discoveries", () => {
+  const manual = Array.from({ length: 20 }, (_, index) => `既有企业${index + 1}`);
+  const candidates = selectPortraitCompanies(manual, [], [], [{ name: "新企业A" }, { name: "新企业B" }]);
+  assert.equal(candidates.length, 20);
+  assert.ok(candidates.includes("新企业A"));
+  assert.ok(candidates.includes("新企业B"));
+  assert.ok(candidates.includes("既有企业1"));
+});
+
 test("new company evidence replaces the matching historical position", () => {
   const history = historicalParticipants([{ version: 1, created_at: "2026-10-19T08:00:00Z", portrait_json: JSON.stringify({
     routes: [], actors: [{ company: "帝尔激光", segment: "成孔设备", application: "先进封装", sourceUrls: ["https://example.com/old"] }],
@@ -65,4 +74,16 @@ test("a sparse rerun retains sourced routes and their company placements in the 
   const portrait = { routes, actors };
   const scene = buildIndustryChainScenes("玻璃基板/TGV", portrait, buildDemandMapView("玻璃基板/TGV", portrait))[0];
   assert.ok(scene.items.some((item) => item.stage === "product" && item.historicalCompanies?.includes("京东方")));
+});
+
+test("repeated route names merge before saving while retaining all source URLs", () => {
+  const routes = mergePortraitRoutes([
+    { id: "new", name: "TGV 加工", sourceUrls: ["https://example.com/new"] },
+    { id: "duplicate", name: "tgv加工", sourceUrls: ["https://example.com/second"] },
+  ], [{ version: 1, created_at: "2026-10-01T00:00:00Z", portrait_json: JSON.stringify({
+    routes: [{ id: "old", name: "TGV 加工", sourceUrls: ["https://example.com/old"] }],
+  }) }]);
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].id, "new");
+  assert.deepEqual(routes[0].sourceUrls, ["https://example.com/new", "https://example.com/second", "https://example.com/old"]);
 });

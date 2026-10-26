@@ -118,6 +118,7 @@ export function articleMatchesIndustry(name: string, title: string, summary = ""
     title.includes(name) || summary.includes(name);
 }
 export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; technologyId?: string } = {}) {
+  const newArticleIndustries = new Set<string>();
   const routes = db
     .prepare(`SELECT * FROM rsshub_routes WHERE enabled=1
       AND (? IS NULL OR domain_id=?)
@@ -169,7 +170,10 @@ export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; t
           if (route.technology_id) {
             if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
               technologyName: String(technology.name), title, url,
-              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(), summary: summaryText })) summary.added++;
+              publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(), summary: summaryText })) {
+              summary.added++;
+              newArticleIndustries.add(String(technology.id));
+            }
             intakeInformation(db, { technologyId: String(technology.id), title, url, summary: summaryText,
               publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString() });
             break;
@@ -178,7 +182,10 @@ export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; t
             if (recordRsshubCandidate(db, { routeId: String(route.id), technologyId: String(technology.id),
               technologyName: String(technology.name), title, url,
               publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString(),
-              summary: summaryText })) summary.added++;
+              summary: summaryText })) {
+              summary.added++;
+              newArticleIndustries.add(String(technology.id));
+            }
             intakeInformation(db, { technologyId: String(technology.id), title, url, summary: summaryText,
               publishedAt: Number.isNaN(Date.parse(published)) ? null : new Date(published).toISOString() });
           } catch {
@@ -206,6 +213,10 @@ export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; t
       summary.failed++;
       summary.errors.push(`${route.name}：${message}`);
     }
+  }
+  if (newArticleIndustries.size) {
+    const { startCompanyStageResearch } = await import("./company-stage-research");
+    for (const technologyId of newArticleIndustries) startCompanyStageResearch(db, technologyId);
   }
   return summary;
 }

@@ -2074,3 +2074,28 @@ footer {
     transition: none;
   }
 }
+
+.opportunity-settings { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; padding: 16px; margin: 10px 0 18px; border: 1px solid #d5e3de; border-radius: 12px; background: #f1f6f4; }
+.opportunity-settings label { display: grid; gap: 6px; font-size: 13px; flex: 1 1 180px; }
+.opportunity-settings output { float: right; color: #247d66; font-weight: 600; }
+.opportunity-settings input[type="number"] { width: 130px; }
+.opportunity-settings input[type="range"] { accent-color: #247d66; width: 100%; }
+.opportunity-settings small { flex-basis: 100%; line-height: 1.6; color: #526f66; }
+.opportunity-stock-list { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.opportunity-stock-list .app-action-button { min-height: 36px; }
+.opportunity-factor-detail { min-width: 0; padding: 16px; border: 1px solid #d5e3de; border-radius: 12px; background: #fff; }
+.opportunity-factor-detail h3 { font-size: 18px; }
+.opportunity-selected-direction { margin: 14px 0 8px; font-size: 13px; line-height: 1.5; color: var(--text-muted, #536b62); }
+.opportunity-meta { display: block; margin: 12px 0; color: #526f66; font-size: 12px; line-height: 1.6; }
+.opportunity-verdict { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 12px; margin: 14px 0 8px; border-radius: 8px; background: #eff7f3; color: #206c58; }
+.opportunity-verdict span { font-size: 12px; }
+.opportunity-factor-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid #d5e3de; }
+.opportunity-factor-section h4 { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin: 0 0 10px; }
+.opportunity-factor-section dl { margin: 0; }
+.opportunity-factor-section dl > div { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; border-bottom: 1px solid #edf1ef; font-size: 13px; }
+.opportunity-factor-section dd { margin: 0; text-align: right; flex-shrink: 0; font-weight: 600; }
+.opportunity-factor-section p, .opportunity-factor-section li { font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.opportunity-factor-section ul { padding-left: 20px; }
+.opportunity-factor-section small, .opportunity-factor-detail > small { display: block; color: #526f66; line-height: 1.7; }
+.opportunity-factor-section summary { cursor: pointer; font-size: 13px; color: #247d66; }
+.opportunity-source-links { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; }

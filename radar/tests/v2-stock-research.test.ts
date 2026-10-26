@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
-import { everWatchedTickers, reviewStockRevision, saveStockValuation, setStockWatch, stockSnapshot, upsertStockProfile, type StockProfile } from "../src/lib/stock/store";
+import { everWatchedTickers, reviewStockRevision, setStockWatch, stockSnapshot, upsertStockProfile, type StockProfile } from "../src/lib/stock/store";
 import { scoreWinnerFactors, type WinnerFactors } from "../src/lib/stock/winner-scoring";
+import { refreshOpportunityQuote } from "../src/lib/stock/research";
+import type { StockQuote } from "../src/lib/stock/stock-market";
 
 const factors = (technical = 75, theme = 75): WinnerFactors => ({
   technicalReadiness: { value: technical, reason: "技术来源", sourceUrls: ["https://example.com/source"] },
@@ -50,23 +52,15 @@ test("same-quadrant changes apply directly; cross-quadrant moves wait for review
   db.close();
 });
 
-test("saving a valuation preserves its historical version without inventing a quote", () => {
+test("valuation refresh stores the selected stock quote before analysis and reports failures", async () => {
   const db = openStore(":memory:");
-  const domainId = createDomain(db, "AI");
-  const technologyId = createTechnology(db, { domainId, name: "先进封装" });
-  upsertStockProfile(db, profile(technologyId, factors()));
-  const profileId = stockSnapshot(db).profiles[0].id;
-  saveStockValuation(db, { method: "earnings-v3", profileId, origin: "user",
-    baseEquityValueCny100m: 10, horizonYears: 3, discountRatePct: 12,
-    failureLossCny100m: 2, dilutionPct: 5, netMarginPct: null, addressableMarketCny100m: null,
-    scenarios: { bear: { profitCny100m: 0, pe: 10, probabilityPct: 25 },
-      base: { profitCny100m: 2, pe: 15, probabilityPct: 50 },
-      bull: { profitCny100m: 4, pe: 20, probabilityPct: 25 } },
-    rationale: "人工情景假设", sourceUrls: ["https://example.com/source"], updatedAt: new Date().toISOString() });
-  const snapshot = stockSnapshot(db);
-  assert.equal(snapshot.valuations.length, 1);
-  assert.equal(snapshot.valuationHistory.length, 1);
-  assert.equal(snapshot.valuationHistory[0].marketCapCny100m, null);
-  assert.deepEqual(snapshot.quotes, []);
+  const quote: StockQuote = { ticker: "600000", name: "测试股份", board: "上证主板", priceCny: 10,
+    previousCloseCny: 9, changePercent: 1, marketCapCny100m: 100, peTtm: 12, pb: 1.5,
+    return6mPct: 5, pricePosition1y: 60, asOf: "2026-10-23", fetchedAt: "2026-10-23T08:00:00Z",
+    quoteUrl: "https://example.com/quote", historyUrl: "https://example.com/history", error: null };
+  await refreshOpportunityQuote(db, "600000", async () => quote);
+  assert.equal(stockSnapshot(db).quotes[0].marketCapCny100m, 100);
+  await assert.rejects(refreshOpportunityQuote(db, "600000", async () => { throw new Error("行情源断开"); }), /行情更新失败/);
+  assert.match(String(stockSnapshot(db).quotes[0].error), /行情源断开/);
   db.close();
 });

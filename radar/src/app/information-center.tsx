@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { RefreshCw, Rss } from "lucide-react";
 import { TableMultiSelectFilter } from "./table-multi-select-filter";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "@/lib/v2/information-display";
+import { informationUrlKey } from "@/lib/v2/information-url";
 
 type Row = Record<string, any>;
 type Data = {
@@ -35,11 +36,29 @@ type InformationRow = {
 };
 const shortDate = (value: unknown) =>
   value ? String(value).slice(0, 10) : "未知";
-const key = (technology: string, url: string) =>
-  `${technology.normalize("NFKC").trim().toLocaleLowerCase()}|${url.trim()}`;
+const key = (technology: string, url: string, id: string) =>
+  `${technology.normalize("NFKC").trim().toLocaleLowerCase()}|${informationUrlKey(url) || `missing:${id}`}`;
+
+export function mergedMonitoringRows(data: Pick<Data, "events" | "legacyDecisionAlerts">): Row[] {
+  const unique = new Map<string, Row>();
+  const all: Row[] = [
+    ...data.events.map((row) => ({ ...row, origin: "v2" })),
+    ...data.legacyDecisionAlerts.map((row) => ({ ...row, origin: "v1" })),
+  ];
+  for (const item of all) {
+    const url = informationUrlKey(item.source_url || item.evidence_url);
+    const group = item.kind === "catalyst" ? "catalyst" : "reassessment";
+    const identity = url
+      ? `${item.technology_id || item.technology_name}|${group}|${url}`
+      : `${item.origin}:${item.id}`;
+    const previous = unique.get(identity);
+    if (!previous || (previous.read_at && !item.read_at)) unique.set(identity, item);
+  }
+  return [...unique.values()];
+}
 
 export function mergedInformation(
-  data: Pick<Data, "technologies" | "evidence" | "legacyInformation">,
+  data: Pick<Data, "technologies" | "evidence" | "legacyInformation"> & Partial<Pick<Data, "rsshubArticles">>,
 ): InformationRow[] {
   const technologyName = new Map(
     data.technologies.map((item) => [String(item.id), String(item.name)]),
@@ -56,19 +75,27 @@ export function mergedInformation(
   // The v1 import keeps historical rows after a direction is deleted. Show them
   // only while that direction still exists; do not erase the archived records.
   const activeLegacy = data.legacyInformation.filter((item) => currentName(item));
-  const legacy = new Map(
-    activeLegacy.map((item) => [
-      key(currentName(item)!, String(item.url)),
-      item,
-    ]),
-  );
+  const legacy = new Map<string, Row>();
+  for (const item of activeLegacy) {
+    const lookup = key(currentName(item)!, String(item.url), String(item.id));
+    if (!legacy.has(lookup)) legacy.set(lookup, item);
+  }
+  const articleDates = new Map<string, string>();
+  for (const item of data.rsshubArticles || []) {
+    if (item.technology_id && item.published_at)
+      articleDates.set(`${item.technology_id}|${informationUrlKey(item.url)}`, String(item.published_at));
+  }
   const matched = new Set<string>();
-  const rows = data.evidence.filter((item) => !["rsshub_event", "ai_event"].includes(String(item.source_kind))).map((item): InformationRow => {
+  const rows: InformationRow[] = [];
+  const shown = new Set<string>();
+  for (const item of data.evidence.filter((item) => !["rsshub_event", "ai_event"].includes(String(item.source_kind)))) {
     const name = technologyName.get(String(item.technology_id)) || "未知产业";
-    const lookup = key(name, String(item.url));
+    const lookup = key(name, String(item.url), String(item.id));
     const old = legacy.get(lookup);
     if (old) matched.add(lookup);
-    return {
+    if (shown.has(lookup)) continue;
+    shown.add(lookup);
+    rows.push({
       id: `evidence:${item.id}`,
       title: String(item.title || old?.title || "未命名资料"),
       url: String(item.url || ""),
@@ -78,16 +105,16 @@ export function mergedInformation(
       summary: String(item.claim || item.content_excerpt || old?.summary || ""),
       stageImpact: String(old?.stage_impact || ""),
       relevance: old?.relevance == null ? null : Number(old.relevance),
-      date: String(
-        item.disclosed_at || old?.published_at || item.collected_at || "",
-      ),
+      date: String(articleDates.get(`${item.technology_id}|${informationUrlKey(item.url)}`) || old?.published_at || item.disclosed_at || item.collected_at || item.created_at || ""),
       evidence: item,
-    };
-  });
+    });
+  }
   for (const item of activeLegacy) {
     const name = currentName(item)!;
-    if (matched.has(key(name, String(item.url))))
+    const lookup = key(name, String(item.url), String(item.id));
+    if (matched.has(lookup) || shown.has(lookup))
       continue;
+    shown.add(lookup);
     rows.push({
       id: `legacy:${item.id}`,
       title: String(item.title),
@@ -194,10 +221,7 @@ export function InformationLibrary({
     page,
     Math.max(1, Math.ceil(filtered.length / 20)),
   );
-  const eventRows: Row[] = [
-    ...data.events.map((item) => ({ ...item, origin: "v2" })),
-    ...data.legacyDecisionAlerts.map((item) => ({ ...item, origin: "v1" })),
-  ];
+  const eventRows = mergedMonitoringRows(data);
   const pendingReverse = data.evidence.filter(
     (item) =>
       item.stance === "contradicts" && item.review_state === "unreviewed",
@@ -439,18 +463,11 @@ function EventTable({
               .map((item) => (
                 <tr key={`${item.origin}:${item.id}`} data-read={Boolean(item.read_at)}>
                   <td>
-                    <strong>{eventDisplayTitle(item.title)}</strong>
-                    {(item.source_url || item.evidence_url) && (
-                      <small>
-                        <a
-                          href={item.source_url || item.evidence_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          阅读原文 ↗
-                        </a>
-                      </small>
-                    )}
+                    {item.source_url || item.evidence_url ? (
+                      <a href={item.source_url || item.evidence_url} target="_blank" rel="noopener noreferrer">
+                        <strong>{eventDisplayTitle(item.title)}<span className="app-monitor-title-arrow">&nbsp;↗</span></strong>
+                      </a>
+                    ) : <strong>{eventDisplayTitle(item.title)}</strong>}
                   </td>
                   <td>
                     {data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"}

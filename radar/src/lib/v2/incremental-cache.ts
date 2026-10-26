@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Profile } from "./ai";
+import { assertJobActive, metric } from "./ai-runtime";
 
 type Row = Record<string, any>;
 const DAY = 86_400_000;
@@ -11,7 +12,7 @@ export function inputHash(value: unknown) {
 }
 
 export function analysisFingerprint(profile: Profile, kind: string, inputs: unknown) {
-  return inputHash({ version: 1, kind, profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model, inputs });
+  return inputHash({ version: 3, kind, profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model, taskModel: profile.taskModel, inputs });
 }
 
 export function readAnalysisCache<T>(db: DatabaseSync, key: string, fingerprint: string, maxAgeDays = 7): T | null {
@@ -26,12 +27,13 @@ export function writeAnalysisCache(db: DatabaseSync, key: string, fingerprint: s
 }
 
 export async function cachedAnalysis<T>(db: DatabaseSync, profile: Profile, kind: string, scope: string,
-  prompt: string, call: () => Promise<T>, maxAgeDays = 7): Promise<T> {
+  prompt: string, call: () => Promise<T>, maxAgeDays = 7, validate?: (value: T) => boolean): Promise<T> {
+  assertJobActive();
   const key = `${kind}:${scope}`;
   const fingerprint = analysisFingerprint(profile, kind, prompt);
   const cached = readAnalysisCache<T>(db, key, fingerprint, maxAgeDays);
-  if (cached !== null) return cached;
+  if (cached !== null && (!validate || validate(cached))) { metric(kind, {cacheHit:true,status:`cache:${key}`}); return cached; }
   const result = await call();
-  writeAnalysisCache(db, key, fingerprint, result);
+  if (!validate || validate(result)) writeAnalysisCache(db, key, fingerprint, result);
   return result;
 }

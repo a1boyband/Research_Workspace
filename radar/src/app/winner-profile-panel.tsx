@@ -7,27 +7,25 @@ import type { StockQuote } from "@/lib/stock/stock-market";
 import { winnerFactorKeys, winnerFactorLabels, type WinnerFactorKey } from "@/lib/stock/winner-scoring";
 import { xueqiuStockUrl } from "@/lib/stock/a-share";
 import { companyCommercialScore } from "@/lib/stock/company-commercial";
-import { productCommercialAssessment } from "@/lib/stock/product-commercial";
-import type { InvestmentValueAssumptions } from "@/lib/stock/investment-value";
-import { actorStage, directionStage, groupProductDirections, nextProductGate, productTimeline, sourcePublishedDate, type ProductActor } from "@/lib/stock/product-timeline";
+import { actorStage, directionStage, nextProductGate, productTimeline, sourcePublishedDate, type ProductActor } from "@/lib/stock/product-timeline";
+import { companyChainDirections } from "@/lib/stock/chain-company-directions";
+import type { ChainScene } from "@/lib/v2/industry-chain";
 
 type Actor = ProductActor & { routeNames?: string[]; role?: string };
-const companyMatch = (a: string, b: string) => { const x = a.replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase(); const y = b.replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase(); return Boolean(x && y && (x.includes(y) || y.includes(x))); };
-const hasProof = (urls?: string[]) => Boolean(urls?.some((url) => /^https:\/\//i.test(url)));
 const stageNames: Record<string, string> = { A: "科学发现", B: "实验室验证", C: "工程样机", D: "产业链跟进", E: "客户送样/认证", F: "首批商业订单/出货", G: "小批量生产", H: "多客户导入", I: "大规模量产", J: "产业爆发", K: "渗透率成熟" };
 
 export function WinnerProfilePanel({
   profile,
   quote,
-  model,
   actors,
+  scenes,
   watched,
   onWatch,
 }: {
   profile: AiCompanyProfile;
   quote: StockQuote | undefined;
-  model?: InvestmentValueAssumptions;
   actors: Actor[];
+  scenes: ChainScene[];
   watched: boolean;
   onWatch: () => void;
 }) {
@@ -39,14 +37,12 @@ export function WinnerProfilePanel({
   useEffect(() => { setTab("overview"); setRoute(""); setExpandedFactors({}); }, [profile.id]);
   const stockUrl = xueqiuStockUrl(profile.ticker);
   const name = quote?.name || profile.companyName;
-  const companyActors = actors.filter((item) => companyMatch(String(item.company || ""), profile.companyName) && hasProof(item.sourceUrls));
-  const directions = groupProductDirections(companyActors);
-  const selectedDirection = directions.find((item) => item.name === route) || directions[0];
+  const directions = companyChainDirections(scenes, profile.companyName, actors);
+  const selectedDirection = directions.find((item) => item.id === route) || directions[0];
   const selectedStage = selectedDirection ? directionStage(selectedDirection.actors) : null;
   const timeline = productTimeline(selectedDirection?.actors || []);
-  const productCommercial = selectedDirection ? productCommercialAssessment(selectedDirection) : null;
   const nextGate = selectedDirection ? nextProductGate(selectedDirection.name, selectedStage?.letter || null) : null;
-  const commercial = companyCommercialScore(profile.factors, model);
+  const commercial = companyCommercialScore(profile.factors);
   return (
     <section
       className="app-quadrant-detail app-winner-detail"
@@ -138,19 +134,12 @@ export function WinnerProfilePanel({
       {tab === "timeline" && (
         <div className="app-investment-tab-panel">
           <h5>产业化时间轴</h5>
-          {directions.length > 1 ? <label className="app-winner-route-select">产品方向：<select value={selectedDirection?.name || ""} onChange={(event) => setRoute(event.target.value)}>{directions.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
-            : selectedDirection && <p className="app-winner-product-name">产品方向：{selectedDirection.name}</p>}
+          {directions.length > 1 ? <label className="app-winner-route-select">产业链节点：<select value={selectedDirection?.id || ""} onChange={(event) => setRoute(event.target.value)}>{directions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            : selectedDirection && <p className="app-winner-product-name">产业链节点：{selectedDirection.name}</p>}
           {selectedDirection ? <>
-            <p className="app-winner-stage-status">当前技术阶段（该产品）：<strong>{selectedStage ? `${selectedStage.letter} · ${stageNames[selectedStage.letter]}` : "待判断"}</strong>{selectedStage?.inferred && <small>依据公开资料中的产品进展自动研判</small>}</p>
+            <p className="app-winner-stage-status">该企业在此节点的当前阶段：<strong>{selectedStage ? `${selectedStage.letter} · ${stageNames[selectedStage.letter]}` : "待判断"}</strong>{selectedStage?.inferred && <small>依据公开资料中的进展自动研判</small>}</p>
             <div className="app-winner-stage-rail" aria-label={selectedStage ? `${selectedDirection.name} ${selectedStage.letter} 阶段` : `${selectedDirection.name} 阶段待判断`}>{"ABCDEFGHIJK".split("").map((item) => <span key={item} className={item === selectedStage?.letter ? "active" : ""} title={`${item} · ${stageNames[item]}`}>{item}</span>)}</div>
             <div className="app-winner-product-cards">
-            {productCommercial && <section className="app-winner-product-commercial" aria-label={`${selectedDirection.name}商业逻辑闭环`}>
-              <div className="app-winner-product-commercial-head"><h5>产品级商业逻辑闭环</h5><strong role="status" aria-live="polite">{productCommercial.score == null ? "证据不足" : `${productCommercial.score}/100`}</strong></div>
-              <p>{productCommercial.status} · 六维证据覆盖 {productCommercial.covered}/6</p>
-              {productCommercial.missingGates.length > 0 && <p>关键缺口：{productCommercial.missingGates.join("、")}</p>}
-              <details><summary>查看六维证据与缺口</summary><ul>{productCommercial.dimensions.map((item) => <li key={item.key}><div><strong>{item.label}</strong><span>{item.state === "supported" ? "有直接线索" : item.state === "partial" ? "部分线索" : "缺少证据"}</span></div><small>{item.reason}</small>{item.sourceUrl && <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer">查看来源 <ExternalLink size={12} aria-hidden="true" /></a>}</li>)}</ul></details>
-              <small className="app-winner-product-commercial-note">仅使用当前产品方向的来源；关键维度不足时不计算分数，公司级评分不参与。</small>
-            </section>}
             {nextGate && <section className="app-winner-product-gate" aria-label={`${selectedDirection.name}下一阶段门禁`}>
               <div className="app-winner-product-gate-head"><h5>{selectedStage?.letter === "K" ? "持续观察" : "下一阶段门禁"}</h5><span>{nextGate.target ? `${selectedStage?.letter} → ${nextGate.target} · ${stageNames[nextGate.target]}` : selectedStage ? "已至 K 阶段" : "阶段待判断"}</span></div>
               <p>{selectedStage?.letter === "K" ? "继续观察竞争力和需求变化。" : "以下是该产品方向下一步需要看到的公开证据，不代表条件已达成。"}</p>
@@ -164,7 +153,7 @@ export function WinnerProfilePanel({
               return <li key={`${item.product}-${index}`}><strong>{published ? `资料发布 ${published}` : "资料日期未知"}{stage ? ` · ${stage.letter} 阶段线索` : " · 产品进展"}</strong><p>{item.claim || item.product || "已收录有来源的产品信息"}</p><small>{item.reviewState === "carried_forward" ? "历史资料" : "本轮画像资料"}</small>{item.sourceUrls?.[0] && <a href={item.sourceUrls[0]} target="_blank" rel="noopener noreferrer">查看来源 <ExternalLink size={12} aria-hidden="true" /></a>}</li>;
             })}</ol>
             {!timeline.length && <p className="app-investment-context">该产品方向暂无可追溯的产业化进展。</p>}
-          </> : <p className="app-investment-context">暂无可确认的公司产品方向；工艺和行业应用不会单独作为产品列出。</p>}
+          </> : <p className="app-investment-context">这家公司尚未关联到当前产业链画像的节点；请先在产业链图的现有节点中添加该企业。</p>}
         </div>
       )}
       {tab === "evidence" && (

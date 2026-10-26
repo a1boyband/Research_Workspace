@@ -22,6 +22,7 @@
     "fast-xml-parser": "^5.11.2",
     "lucide-react": "^1.54.0",
     "next": "^16.0.0",
+    "pdfjs-dist": "^6.4.299",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "rsshub": "1.0.0-master.a7d4000",

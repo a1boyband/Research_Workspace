@@ -1,6 +1,41 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
+import { assertJobActive, jobSignal } from "./ai-runtime";
+
+const MAX_HTML_BYTES = 2_000_000;
+const MAX_PDF_BYTES = 15_000_000;
+
+export async function extractPdfText(bytes: Uint8Array) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({ data: Uint8Array.from(bytes), useSystemFonts: true });
+  const deadline = Date.now() + 30_000;
+  const beforeDeadline = <T,>(operation: Promise<T>) => new Promise<T>((resolve, reject) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { reject(new Error("PDF 正文解析超时")); return; }
+    const timer = setTimeout(() => reject(new Error("PDF 正文解析超时")), remaining);
+    operation.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
+  try {
+    const document = await beforeDeadline(task.promise);
+    const pages: string[] = [];
+    let length = 0;
+    for (let pageNumber = 1; pageNumber <= Math.min(document.numPages, 80) && length < 200_000; pageNumber++) {
+      assertJobActive();
+      if (Date.now() > deadline) throw new Error("PDF 正文解析超时");
+      const page = await beforeDeadline(document.getPage(pageNumber));
+      const text = await beforeDeadline(page.getTextContent());
+      const line = text.items.map((item) => "str" in item ? item.str : "").join(" ").replace(/\s+/g, " ").trim();
+      page.cleanup();
+      if (line) { pages.push(line); length += line.length; }
+    }
+    const content = pages.join(" \n").slice(0, 200_000);
+    if (content.length < 80) throw new Error("PDF 无可提取正文（可能是扫描件）");
+    return content;
+  } finally {
+    await task.destroy();
+  }
+}
 
 export function publicInformationUrl(input: unknown) {
   let url: URL;
@@ -44,13 +79,19 @@ function publicIPv4(address: string) {
 }
 
 export async function checkPublicInformationUrl(input: string) {
+  assertJobActive();
   const url = new URL(publicInformationUrl(input));
+  return fetchPublicInformationUrl(url, 0);
+}
+
+function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title: string; content: string }> {
   return new Promise<{ title: string; content: string }>((resolve, reject) => {
     const req = request(
       url,
       {
         method: "GET",
         timeout: 20_000,
+        signal: jobSignal() ? AbortSignal.any([jobSignal()!,AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
         family: 4,
         headers: {
           Accept: "text/html, text/plain, application/pdf",
@@ -70,11 +111,21 @@ export async function checkPublicInformationUrl(input: string) {
         },
       },
       (response) => {
+        if ([301, 302, 303, 307, 308].includes(response.statusCode || 0)) {
+          response.resume();
+          const location = response.headers.location;
+          if (!location || redirects >= 3) { reject(new Error("URL 重定向次数过多或缺少目标")); return; }
+          try {
+            const redirected = new URL(publicInformationUrl(new URL(location, url).toString()));
+            fetchPublicInformationUrl(redirected, redirects + 1).then(resolve, reject);
+          } catch (error) { reject(error); }
+          return;
+        }
         if (response.statusCode !== 200) {
           response.resume();
           reject(
             new Error(
-              `URL 返回 HTTP ${response.statusCode || 0}（不跟随重定向）`,
+              `URL 返回 HTTP ${response.statusCode || 0}`,
             ),
           );
           return;
@@ -82,7 +133,9 @@ export async function checkPublicInformationUrl(input: string) {
         const contentType = String(
           response.headers["content-type"] || "",
         ).toLowerCase();
-        if (!/(text\/html|text\/plain|application\/pdf)/.test(contentType)) {
+        const pdfCandidate = contentType.includes("application/pdf") ||
+          (contentType.includes("application/octet-stream") && /\.pdf$/i.test(url.pathname));
+        if (!/(text\/html|text\/plain)/.test(contentType) && !pdfCandidate) {
           response.resume();
           reject(new Error("URL 未返回网页、文本或 PDF"));
           return;
@@ -91,15 +144,17 @@ export async function checkPublicInformationUrl(input: string) {
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 2_000_000) {
-            req.destroy(new Error("URL 响应超过 2 MB"));
+          if (size > (pdfCandidate ? MAX_PDF_BYTES : MAX_HTML_BYTES)) {
+            req.destroy(new Error(`URL 响应超过 ${pdfCandidate ? 15 : 2} MB`));
             return;
           }
           chunks.push(chunk);
         });
         response.on("end", () => {
-          if (contentType.includes("application/pdf")) {
-            resolve({ title: "", content: "" });
+          if (pdfCandidate) {
+            const bytes = Buffer.concat(chunks);
+            if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") { reject(new Error("URL 未返回有效 PDF")); return; }
+            extractPdfText(bytes).then((content) => resolve({ title: "", content }), reject);
             return;
           }
           const html = Buffer.concat(chunks).toString("utf8");
@@ -116,7 +171,7 @@ export async function checkPublicInformationUrl(input: string) {
             .replace(/&amp;/g, "&")
             .replace(/\s+/g, " ")
             .trim()
-            .slice(0, 16_000);
+            .slice(0, 200_000);
           if (content.length < 80) {
             reject(new Error("未取得可用正文"));
             return;

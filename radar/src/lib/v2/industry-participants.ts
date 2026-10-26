@@ -9,7 +9,7 @@ export type Participant = {
   status: "sourced" | "manual" | "candidate" | "carried_forward";
   importance?: "L1" | "L2" | "L3";
 };
-export type ParticipantTier = { level: "L1" | "L2" | "L3" | "L4" | "L5"; title: string; focus: string; companies: Participant[] };
+export type ParticipantTier = { level: "L1" | "L2" | "L3" | "L4" | "L5" | "L6" | "L7" | "L8" | "L9" | "L10"; title: string; focus: string; companies: Participant[] };
 
 const normalize = (name: string) => name.normalize("NFKC").toLocaleLowerCase().trim()
   .replace(/samsung e-m|samsung electro-mechanics/g, "samsung electro-mechanics")

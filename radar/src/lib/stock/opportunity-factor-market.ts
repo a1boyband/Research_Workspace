@@ -1,0 +1,88 @@
+import type { DatabaseSync } from "node:sqlite";
+import { directFetch } from "../server/direct-fetch";
+import { requestSignal } from "../v2/ai-runtime";
+import { factorSchema } from "./opportunity-factor-store";
+import { FACTOR_VERSION, type DailyPrice, type FactorRecord } from "./opportunity-factor";
+
+export type IndustryBenchmark = { id: string; name: string; reason: string };
+/** Reuse the first index whose price series was verified for this exact industry. */
+export function existingIndustryBenchmark(db: DatabaseSync, technologyId: string): IndustryBenchmark | null {
+  factorSchema(db);
+  const rows=db.prepare(`SELECT h.payload_json FROM stock_opportunity_history h
+    JOIN stock_profiles p ON p.id=h.profile_id WHERE p.technology_id=?
+    AND json_extract(h.payload_json,'$.pricing.benchmarkId') IS NOT NULL
+    AND json_extract(h.payload_json,'$.pricing.industryReturn') IS NOT NULL
+    ORDER BY h.created_at ASC`).all(technologyId) as {payload_json:string}[];
+  for(const row of rows) {
+    const result=JSON.parse(row.payload_json) as FactorRecord;
+    const benchmark={id:result.pricing?.benchmarkId,name:result.pricing?.benchmarkName,
+      reason:"同产业既有股票已核对的产业指数及日线行情"};
+    if(result.version===FACTOR_VERSION && validateBenchmark(benchmark))return benchmark;
+  }
+  return null;
+}
+/** Resolve genuine concept-index identifiers from the data provider, not model-invented codes. */
+export async function benchmarkCandidates(db: DatabaseSync, technology: string): Promise<IndustryBenchmark[]> {
+  factorSchema(db);
+  const cacheKey="concept-index-catalog-v1";
+  const cached=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
+  let items:{f12:string;f14:string}[]=[];
+  if(cached&&Date.now()-Date.parse(cached.fetched_at)<86400000)items=JSON.parse(cached.payload_json);
+  else {
+    for(let page=1;page<=10;page++) {
+      const url=new URL("https://push2.eastmoney.com/api/qt/clist/get");
+      for(const [k,v] of Object.entries({pn:String(page),pz:"100",po:"1",np:"1",fltt:"2",invt:"2",fid:"f3",fs:"m:90+t:3",fields:"f12,f14"}))url.searchParams.set(k,v);
+      const response=await directFetch(url.toString(),{signal:requestSignal(15000),redirect:"error",cache:"no-store"});
+      if(!response.ok)throw new Error(`指数目录 HTTP ${response.status}`);
+      const body=await response.text();if(body.length>1_000_000)throw new Error("指数目录过大");
+      const data=JSON.parse(body) as {rc?:number;data?:{total:number;diff:{f12:string;f14:string}[]}};
+      if(data.rc!==0||!Array.isArray(data.data?.diff))throw new Error("指数目录无效");
+      items.push(...data.data.diff.filter(v=>/^BK\d{4}$/.test(v.f12)&&typeof v.f14==="string"));
+      if(page*100>=data.data.total)break;
+    }
+    if(items.length)db.prepare("INSERT INTO stock_opportunity_market_cache VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at")
+      .run(cacheKey,JSON.stringify(items),new Date().toISOString());
+  }
+  const parts=technology.split(/[\/／、\s]+/).filter(v=>v.length>=2).map(v=>v.toLowerCase());
+  return items.filter(v=>parts.some(p=>v.f14.toLowerCase().includes(p)||p.includes(v.f14.toLowerCase())))
+    .slice(0,12).map(v=>({id:`90.${v.f12}`,name:v.f14,reason:`行情源概念目录与「${technology}」名称匹配；产业范围由模型进一步核对`}));
+}
+export function validateBenchmark(value: unknown): value is IndustryBenchmark {
+  if(!value||typeof value!=="object")return false;
+  const v=value as IndustryBenchmark;
+  return typeof v.id==="string" && /^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(v.id) &&
+    typeof v.name==="string" && v.name.length>0 && v.name.length<100 && typeof v.reason==="string" && v.reason.length>0;
+}
+export function historyUrl(secid: string, end=new Date().toISOString().slice(0,10)) {
+  if(!/^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(secid))throw new Error("行情标识无效");
+  const url=new URL("https://push2his.eastmoney.com/api/qt/stock/kline/get");
+  for(const [key,value] of Object.entries({secid,klt:"101",fqt:"1",beg:"19900101",end:end.replaceAll("-",""),lmt:"15000",
+    fields1:"f1,f2,f3,f4,f5,f6",fields2:"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"}))url.searchParams.set(key,value);
+  return url.toString();
+}
+export function parseHistory(raw: unknown, secid: string) {
+  const result=raw as {rc?:number;data?:{code?:string;name?:string;klines?:unknown[]}};
+  if(result.rc!==0||result.data?.code!==secid.split(".")[1]||!Array.isArray(result.data.klines))throw new Error("历史行情代码不匹配或数据为空");
+  const bars:DailyPrice[]=result.data.klines.flatMap(line=>{
+    if(typeof line!=="string")return [];
+    const [date,,close]=line.split(","); const price=Number(close);
+    return /^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(price)&&price>0?[{date,close:price}]:[];
+  });
+  if(!bars.length)throw new Error("历史行情没有有效交易日");
+  return {bars,name:String(result.data.name||"")};
+}
+export async function fetchFactorHistory(db: DatabaseSync, secid: string) {
+  factorSchema(db);
+  const url=historyUrl(secid);
+  // Cache one consistent adjusted series for six hours, never append bars across adjustment bases.
+  const cacheKey=`qfq-price-v1:${secid}`;
+  const row=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
+  if(row&&Date.now()-Date.parse(row.fetched_at)<6*3600000)return {...JSON.parse(row.payload_json) as ReturnType<typeof parseHistory>,url};
+  const response=await directFetch(url,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"});
+  if(!response.ok)throw new Error(`历史行情返回 HTTP ${response.status}`);
+  const text=await response.text();if(text.length>4_000_000)throw new Error("历史行情响应过大");
+  const parsed=parseHistory(JSON.parse(text),secid);
+  db.prepare("INSERT INTO stock_opportunity_market_cache VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at")
+    .run(cacheKey,JSON.stringify(parsed),new Date().toISOString());
+  return {...parsed,url};
+}

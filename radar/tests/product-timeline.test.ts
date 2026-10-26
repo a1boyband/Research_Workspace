@@ -26,6 +26,7 @@ test("company stage only uses sourced product evidence and distinguishes inferen
   assert.equal(actorStage({ claim: "已量产", sourceUrls: [] }), null);
   assert.equal(actorStage({ claim: "大算力应用空间广阔", sourceUrls: [url] }), null);
   assert.deepEqual(actorStage({ claim: "已批量送样验证，尚未规模销售", sourceUrls: [url] }), { letter: "E", inferred: true });
+  assert.equal(actorStage({ product: "四层线路interposer玻璃基板", claim: "TGV产线实现部分产品小批量供货", sourceUrls: [url] }), null);
   assert.deepEqual(actorStage({ stage: "F", claim: "客户送样", sourceUrls: [url] }), { letter: "F", inferred: false });
   assert.equal(sourcePublishedDate([url]), "2026-08-26");
   assert.equal(sourcePublishedDate(["https://finance.eastmoney.com/a/202605253748410427.html"]), "2026-05-25");

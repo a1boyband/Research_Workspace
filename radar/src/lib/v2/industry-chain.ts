@@ -11,7 +11,7 @@ export type ChainItem = {
   historicalCompanies?: string[];
   sourceUrls: string[];
   routeIds: string[];
-  status: "sourced" | "to_verify";
+  status: "sourced" | "to_verify" | "manual";
 };
 export type ChainScene = {
   id: string;
@@ -27,6 +27,45 @@ const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 const urls = (value: unknown) => Array.isArray(value)
   ? unique(value.filter((item): item is string => typeof item === "string" && /^https:\/\//i.test(item))) : [];
 const clean = (value: unknown) => String(value || "").trim();
+const chainKey = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/[\s·・_／/（）()【】\[\]：:，,。.-]+/g, "");
+
+/** Coalesce repeated nodes inside one scene without erasing their companies or evidence. */
+export function coalesceChainScenes(scenes: ChainScene[]): ChainScene[] {
+  return scenes.map((scene) => {
+    const items: ChainItem[] = [];
+    const canonical = new Map<string, string>();
+    const ids = new Map<string, string>();
+    for (const item of scene.items) {
+      // Older portraits used a list of company names as a standalone node.
+      if (item.id.endsWith(":unlinked") && item.status !== "manual") continue;
+      const key = `${item.stage}:${chainKey(item.title)}`;
+      const existingId = canonical.get(key);
+      ids.set(item.id, existingId || item.id);
+      if (!existingId) { canonical.set(key, item.id); items.push({ ...item }); continue; }
+      const index = items.findIndex((entry) => entry.id === existingId);
+      const old = items[index];
+      items[index] = { ...old,
+        detail: old.detail || item.detail,
+        companies: unique([...old.companies, ...item.companies]),
+        historicalCompanies: unique([...(old.historicalCompanies || []), ...(item.historicalCompanies || [])]),
+        sourceUrls: unique([...old.sourceUrls, ...item.sourceUrls]),
+        routeIds: unique([...old.routeIds, ...item.routeIds]),
+        status: old.status === "manual" ? "manual" : old.status === "sourced" || item.status === "sourced" ? "sourced" : "to_verify",
+      };
+    }
+    const visible = new Set(items.map((item) => item.id));
+    const links = scene.links?.reduce<NonNullable<ChainScene["links"]>>((result, link) => {
+      const source = ids.get(link.source) || link.source;
+      const target = ids.get(link.target) || link.target;
+      if (source === target || !visible.has(source) || !visible.has(target)) return result;
+      const existing = result.find((entry) => entry.source === source && entry.target === target);
+      if (existing) existing.sourceUrls = unique([...existing.sourceUrls, ...link.sourceUrls]);
+      else result.push({ source, target, sourceUrls: [...link.sourceUrls] });
+      return result;
+    }, []);
+    return { ...scene, items, ...(links ? { links } : {}) };
+  });
+}
 const routeStage = (route: Row): ChainStage | null => {
   const category = clean(route.category);
   const title = clean(route.name);
@@ -54,8 +93,8 @@ export const actorStages = (actor: Row): ChainStage[] => {
 export function buildIndustryChainScenes(name: string, portrait: Row, demandMap: DemandMapView): ChainScene[] {
   const routes: Row[] = Array.isArray(portrait.routes) ? portrait.routes : [];
   const actors: Row[] = Array.isArray(portrait.actors) ? portrait.actors : [];
-  if (/^物理\s*AI$/i.test(name)) return buildPhysicalAiScenes(routes, actors);
-  if (/^人形机器人$/.test(name)) return buildHumanoidScenes(actors);
+  if (/^物理\s*AI$/i.test(name)) return coalesceChainScenes(buildPhysicalAiScenes(routes, actors));
+  if (/^人形机器人$/.test(name)) return coalesceChainScenes(buildHumanoidScenes(actors));
   const scenes = demandMap.paths.map((path, pathIndex): ChainScene => {
     const focus = new Set(path.routeIds || []);
     const isGlass = /玻璃基板|TGV/i.test(name) && path.id === "p-glass";
@@ -64,9 +103,8 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
     const sceneRouteIds = new Set(sceneRoutes.map((route) => clean(route.id)));
     // Reuse only an explicitly mapped route. Historical placements remain visible
     // as historical; their edges never assert a newly confirmed supplier relation.
-    // An actor may have a sourced historical placement but no route ID after
-    // a later portrait changes its route taxonomy. Keep it in the first scene
-    // as an unlinked participant, never as a confirmed route relationship.
+    // A sourced actor without a route may still support a named product or
+    // segment node, but must not become a company-name-only node.
     const sceneActors = actors.filter((actor) => {
       if (Array.isArray(actor.routeIds) && actor.routeIds.some((id: unknown) => sceneRouteIds.has(clean(id)))) return true;
       return pathIndex === 0 && urls(actor.sourceUrls).length > 0 &&
@@ -86,13 +124,18 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
       if (stage === "equipment" || stage === "material" || stage === "process") {
         const placed = new Set(items.filter((item) => item.stage === stage).flatMap((item) => item.companies));
         const unplaced = sceneActors.filter((row) => actorStages(row).includes(stage) && !placed.has(clean(row.company)));
-        if (unplaced.length) {
-          const companies = unique(unplaced.map((actor) => clean(actor.company)));
-          items.push({ id: `${path.id}:${stage}:unlinked`, stage,
-            title: companies.length <= 2 ? companies.join(" / ") : `${companies.slice(0, 2).join(" / ")} 等 ${companies.length} 家`,
-            detail: "这些企业有产业参与资料，但当前未能逐一关联到此场景的具体技术路线；请查看各自来源后再判断上下游关系。",
-            companies, historicalCompanies: unique(unplaced.filter((actor) => actor.reviewState === "carried_forward").map((actor) => clean(actor.company))),
-            sourceUrls: unique(unplaced.flatMap((actor) => urls(actor.sourceUrls))), routeIds: [], status: "to_verify" });
+        const groups = new Map<string, Row[]>();
+        for (const actor of unplaced) {
+          const title = clean(actor.product || actor.segment);
+          if (!title || chainKey(title) === chainKey(clean(actor.company))) continue;
+          groups.set(title, [...(groups.get(title) || []), actor]);
+        }
+        for (const [title, rows] of [...groups].slice(0, 3)) {
+          items.push({ id: `${path.id}:${stage}:position:${chainKey(title)}`, stage, title,
+            detail: "有来源的企业产品或业务环节；与此场景的具体技术路线及上下游关系仍待核验。",
+            companies: unique(rows.map((actor) => clean(actor.company))),
+            historicalCompanies: unique(rows.filter((actor) => actor.reviewState === "carried_forward").map((actor) => clean(actor.company))),
+            sourceUrls: unique(rows.flatMap((actor) => urls(actor.sourceUrls))), routeIds: [], status: "to_verify" });
         }
       }
     }
@@ -141,7 +184,7 @@ export function buildIndustryChainScenes(name: string, portrait: Row, demandMap:
         pending("p-rf-mems", "application", "射频 / MEMS 器件"),
       ] });
   }
-  return scenes;
+  return coalesceChainScenes(scenes);
 }
 
 function buildHumanoidScenes(actors: Row[]): ChainScene[] {

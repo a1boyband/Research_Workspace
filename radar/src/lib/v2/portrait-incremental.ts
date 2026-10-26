@@ -4,6 +4,12 @@ export type HistoricalPortrait = { version: number; created_at: string; portrait
 export type HistoricalActor = Row & { reviewedAt?: string; reviewState?: "current" | "carried_forward"; supersedesIds?: string[] };
 
 const normalize = (value: unknown) => String(value || "").normalize("NFKC").trim().toLocaleLowerCase();
+export function portraitCompanyBatches(companies: string[]) {
+  const batches: string[][] = [];
+  for (const company of companies) batches.push([company]);
+  return batches;
+}
+export const portraitRouteKey = (value: unknown) => normalize(value).replace(/[\s·・_／/（）()【】\[\]：:，,。.-]+/g, "");
 const names = (value: unknown): string[] => Array.isArray(value)
   ? value.map((item) => String(typeof item === "string" ? item : item?.name || "").trim()).filter(Boolean) : [];
 const urls = (value: unknown): string[] => Array.isArray(value)
@@ -31,30 +37,48 @@ export function historicalParticipants(rows: HistoricalPortrait[]) {
 export function selectPortraitCompanies(manual: unknown, leaders: unknown, history: ReturnType<typeof historicalParticipants>, discovered: unknown, limit = 20) {
   const selected: string[] = [];
   const seen = new Set<string>();
-  const append = (company: string) => {
+  const append = (company: string, capacity = limit) => {
     const key = normalize(company);
-    if (key && !seen.has(key) && selected.length < limit) { seen.add(key); selected.push(company); }
+    if (key && !seen.has(key) && selected.length < capacity) { seen.add(key); selected.push(company); }
   };
-  names(manual).forEach(append);
-  names(leaders).forEach(append);
+  const known = new Set([...names(manual), ...names(leaders), ...history.map((item) => item.company)].map(normalize));
+  const newDiscoveries = names(discovered).filter((company) => !known.has(normalize(company)));
+  const reserved = known.size + new Set(newDiscoveries.map(normalize)).size > limit
+    ? Math.min(5, new Set(newDiscoveries.map(normalize)).size, limit) : 0;
+  names(manual).forEach((company) => append(company, limit - reserved));
+  names(leaders).forEach((company) => append(company, limit - reserved));
+  newDiscoveries.slice(0, reserved).forEach((company) => append(company));
   // Oldest last review first: companies do not starve when the 20-company budget is full.
   [...history].sort((a, b) => a.reviewedAt.localeCompare(b.reviewedAt)).forEach((item) => append(item.company));
-  names(discovered).forEach(append);
+  names(manual).forEach((company) => append(company));
+  names(leaders).forEach((company) => append(company));
+  names(discovered).forEach((company) => append(company));
   return selected;
 }
 
 /** Keep sourced technical routes across scans; a sparse search cannot erase a route. */
 export function mergePortraitRoutes(current: Row[], rows: HistoricalPortrait[]) {
-  const result = [...current];
-  const seen = new Set(current.map((route) => normalize(route.name)).filter(Boolean));
+  const result: Row[] = [];
+  const byName = new Map<string, Row>();
+  const append = (route: Row) => {
+    const key = portraitRouteKey(route?.name);
+    if (!key) return;
+    const existing = byName.get(key);
+    if (existing) {
+      existing.sourceUrls = [...new Set([...urls(existing.sourceUrls), ...urls(route.sourceUrls)])];
+      return;
+    }
+    const stored = { ...route, sourceUrls: [...new Set(urls(route.sourceUrls))] };
+    byName.set(key, stored);
+    result.push(stored);
+  };
+  current.forEach(append);
   for (const row of [...rows].sort((a, b) => b.version - a.version)) {
     let portrait: Row;
     try { portrait = JSON.parse(row.portrait_json); } catch { continue; }
     for (const route of Array.isArray(portrait.routes) ? portrait.routes : []) {
-      const key = normalize(route?.name);
-      if (!key || seen.has(key) || !urls(route.sourceUrls).length) continue;
-      seen.add(key);
-      result.push({ ...route, reviewState: "carried_forward", reviewedAt: route.reviewedAt || row.created_at });
+      if (!urls(route.sourceUrls).length) continue;
+      append({ ...route, reviewState: "carried_forward", reviewedAt: route.reviewedAt || row.created_at });
     }
   }
   return result;
@@ -78,7 +102,7 @@ export function mergePortraitActors(current: HistoricalActor[], history: ReturnT
       const oldRouteNames = (Array.isArray(old.routeNames) ? old.routeNames :
         (Array.isArray(old.routeIds) ? old.routeIds : []).map((id) => item.routes.find((route) => route.id === id)?.name))
         .filter(Boolean).map(normalize);
-      const routeIds = routes.filter((route) => oldRouteNames.includes(normalize(route.name))).map((route) => route.id);
+      const routeIds = routes.filter((route) => oldRouteNames.some((name) => portraitRouteKey(name) === portraitRouteKey(route.name))).map((route) => route.id);
       result.push({ ...old, routeIds, routeNames: oldRouteNames, reviewState: "carried_forward", reviewedAt: old.reviewedAt || item.reviewedAt });
     }
   }

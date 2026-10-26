@@ -24,3 +24,17 @@ test("portrait progress is persisted, grows with newly discovered companies, and
   );
   db.close();
 });
+
+test("last successful portrait time survives newer failures and the recent-job limit", () => {
+  const db = openStore(":memory:");
+  const insert = db.prepare(`INSERT INTO ai_jobs(id,kind,subject_id,status,progress,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?)`);
+  insert.run("saved", "stock-portrait", "tech-1", "success", "完成", "2026-10-01T00:00:00Z", "2026-10-01T00:05:00Z");
+  for (let index = 0; index < 35; index++) {
+    const stamp = `2026-10-${String(index % 20 + 2).padStart(2, "0")}T00:00:00Z`;
+    insert.run(`later-${index}`, "stock-portrait", "tech-1", "error", "失败", stamp, stamp);
+  }
+  assert.equal(snapshot(db).jobs.some((job) => job.id === "saved"), false);
+  assert.deepEqual(snapshot(db).portraitRuns.map((row) => ({ ...row })), [{ kind: "stock-portrait", subject_id: "tech-1", completed_at: "2026-10-01T00:05:00Z" }]);
+  db.close();
+});

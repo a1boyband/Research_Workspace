@@ -1,3 +1,5 @@
+import { analyzeFactorOpportunity } from "./opportunity-factor-research";
+import { assertJobActive } from "../v2/ai-runtime";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
@@ -11,8 +13,7 @@ import { participantEvidenceHash, readIdentityCheck, saveIdentityCheck } from ".
 import { resolveStockIdentity, selectParticipantStocks, type StockCandidate } from "./participant-selection";
 import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stock-market";
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
-import { everWatchedTickers, markQuoteError, saveQuote, saveStockValuation, saveValuationGap, upsertStockProfile, type StockProfile } from "./store";
-import type { InvestmentValueAssumptions } from "./investment-value";
+import { everWatchedTickers, markQuoteError, saveQuote, upsertStockProfile, type StockProfile } from "./store";
 import { refreshResearchRsshub, researchContext } from "../v2/research-context";
 import { intakeInformation } from "../v2/information-intake";
 
@@ -46,6 +47,16 @@ export async function fetchStockQuote(ticker: string): Promise<StockQuote> {
   const urls = stockDataUrls(ticker);
   const [quote, history] = await Promise.all([quoteJson(urls.quoteUrl), quoteJson(urls.historyUrl)]);
   return parseStockMarketResponse(urls.code, quote, history, urls);
+}
+
+export async function refreshOpportunityQuote(db: DatabaseSync, ticker: string,
+  load: (ticker: string) => Promise<StockQuote> = fetchStockQuote) {
+  try { saveQuote(db, await load(ticker)); }
+  catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    markQuoteError(db, ticker, reason);
+    throw new Error(`股票 ${ticker} 行情更新失败：${reason}`);
+  }
 }
 
 export function startStockQuoteRefresh(db: DatabaseSync) {
@@ -91,6 +102,8 @@ async function analyzeCompany(db: DatabaseSync, jobId: string, technology: Row, 
       summary: item.content || item.summary, publishedAt: item.date }, "ai"); }
     catch { /* A malformed search lead cannot block company analysis. */ }
   }
+  void import("../v2/company-stage-research").then(({startCompanyStageResearch}) =>
+    startCompanyStageResearch(db,String(technology.id))).catch(() => { /* Winner research continues independently. */ });
   const sources = [...new Map([...rss, ...searched].map((item) => [item.url, item])).values()].slice(0, 6);
   if (!sources.length) return { applied: false, reason: "未取得公司资料来源" };
   const cacheKey = `stock-winner-company:${technology.id}:${tickerHint || name.normalize("NFKC").toLocaleLowerCase()}`;
@@ -127,16 +140,6 @@ async function analyzeCompany(db: DatabaseSync, jobId: string, technology: Row, 
   upsertStockProfile(db, item);
   writeAnalysisCache(db, cacheKey, fingerprint, { ticker });
   return { applied: true, reason: "" };
-}
-
-export function startStockCompanyProfile(db: DatabaseSync, technologyId: string, query: string) {
-  const technology = db.prepare("SELECT * FROM technologies WHERE id=? AND watch_state='watched'").get(technologyId) as Row | undefined;
-  if (!technology) throw new Error("请选择已观察的产业方向");
-  if (!compact(query, 100)) throw new Error("请输入 A 股公司名称或代码");
-  return enqueue(db, "stock-company", `${technologyId}:${compact(query, 100)}`, async (jobId) => {
-    const result = await analyzeCompany(db, jobId, technology, query, normalizeAShareTicker(query) || "");
-    if (!result.applied) throw new Error(result.reason);
-  });
 }
 
 export function startStockPortrait(db: DatabaseSync, technologyId: string) {
@@ -227,81 +230,40 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     const selectedTickers = new Set(selected.map((item) => item.ticker));
     const eligible = (db.prepare(`SELECT p.id,p.ticker FROM stock_profiles p JOIN stock_watch_history w
       ON w.technology_id=p.technology_id AND w.ticker=p.ticker
-      JOIN stock_quotes q ON q.ticker=p.ticker WHERE p.technology_id=? AND p.quadrant='核心赢家' AND w.watched=1
+      WHERE p.technology_id=? AND w.watched=1
       ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
       .filter((item) => selectedTickers.has(String(item.ticker))).slice(0, 20);
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length + eligible.length);
     for (const [index, item] of eligible.entries()) {
-      progress(db, jobId, `逐家公司估值核查 ${index + 1}/${eligible.length}`);
-      try { await analyzeValuation(db, jobId, String(item.id)); }
-      catch (error) { saveValuationGap(db, String(item.id), [error instanceof Error ? error.message : String(error)]); }
+      progress(db, jobId, `逐家公司机会分析 ${index + 1}/${eligible.length}`);
+      try {
+        const gaps:string[]=[];
+        try {await refreshOpportunityQuote(db,String(item.ticker));}catch(error){assertJobActive();gaps.push(String(error));}
+        if (!await analyzeFactorOpportunity(db, jobId, String(item.id), false, gaps)) skipped.push(`${item.ticker}：机会分析数据待补充`);
+      }
+      catch (error) { skipped.push(`${item.ticker}：估值失败`); }
       finally { completeJobStep(db, jobId); }
+    }
+    if (skipped.length) {
+      progress(db, jobId, `部分完成：已更新 ${updated} 家，${skipped.length} 项待补充`);
+      db.prepare("UPDATE ai_jobs SET error=? WHERE id=?").run(skipped.join("；"), jobId);
+      return "partial";
     }
     progress(db, jobId, "完成");
   });
 }
 
-async function analyzeValuation(db: DatabaseSync, jobId: string, profileId: string) {
-  const row = db.prepare(`SELECT p.*,t.name AS technology_name,q.payload_json AS quote_json FROM stock_profiles p
-    JOIN technologies t ON t.id=p.technology_id LEFT JOIN stock_quotes q ON q.ticker=p.ticker WHERE p.id=?`).get(profileId) as Row | undefined;
-  if (!row) throw new Error("公司画像不存在");
-  const quote = row.quote_json ? JSON.parse(String(row.quote_json)) as StockQuote : null;
-  const quoteAge = quote ? (Date.now() - Date.parse(`${quote.asOf}T00:00:00Z`)) / 86400000 : Infinity;
-  if (!quote?.marketCapCny100m || quoteAge < -2 || quoteAge > 7) {
-    saveValuationGap(db, profileId, ["缺少最近 7 天有效市值，请先在股票信息更新行情"]);
-    return;
-  }
-  const profile = loadProfile(db);
-  const sources = await collect(db, profile, [
-    `${row.company_name} ${row.ticker} 年报 归母净资产 净利润 现金流 负债 原文`,
-    `${row.company_name} ${row.technology_name} 具体产品 工艺 客户认证 订单 产能 公开披露`,
-    `${row.technology_name} ${row.company_name} 可服务市场 产业链环节 可比公司 盈利能力`,
-  ], jobId, 3, 6);
-  if (!sources.length) { saveValuationGap(db, profileId, ["未取得可追溯的公司财务与新业务原文"]); return; }
-  const portraitRow = db.prepare("SELECT portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC LIMIT 1").get(row.technology_id) as Row | undefined;
-  let chainHint = "当前产业链画像没有该公司的可用位置线索";
-  try {
-    const portrait = portraitRow ? JSON.parse(String(portraitRow.portrait_json)) as Row : null;
-    const actors = Array.isArray(portrait?.actors) ? portrait.actors as Row[] : [];
-    const sameName = (name: unknown) => String(name || "").replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase() === String(row.company_name).replace(/股份有限公司|有限公司|集团|\s/g, "").toLowerCase();
-    const matches = actors.filter((actor) => sameName(actor.company)).slice(0, 4);
-    if (matches.length) chainHint = matches.map((actor) => [actor.segment, actor.product, actor.role, Array.isArray(actor.chainStages) ? actor.chainStages.join("/") : ""].filter(Boolean).join(" · ")).join("；").slice(0, 500);
-  } catch { /* Portrait hints never replace cited evidence. */ }
-  const raw = await askModel(db, profile, "stock-valuation",
-    `研究「${row.company_name}」（${row.ticker}）在「${row.technology_name}」的有条件投资机会，单位人民币亿元。产业链画像位置线索：${chainHint}（仅作检索方向，不等于公司已获得订单或供货关系）。当前市值 ${quote.marketCapCny100m} 亿元仅用于反推市场要求，不得作为现有业务估值。先识别公司具体产品/工艺与产业的真实关联，再独立估算现有业务权益价值，明确剔除新机会以避免重复计量。若这两个事实锚点任一缺少可追溯来源，返回 {"valuation":null,"missingEvidence":["具体缺项"]}。不要求新业务已有订单或单独披露利润；可依据直接相关的可服务市场、工艺价值传导和可比参数建立悲观/中性/乐观条件性情景。不得把客户资本开支当公司订单、理论产能当实际出货、产业总TAM当公司收入。新业务利润、PE、情景权重若是推断或假设，必须在 inputBasis 标出来源类型、引用URL和假设边界；不允许无来源的精确预测或伪称统计概率。返回 {"valuation":{"baseEquityValueCny100m":0,"horizonYears":5,"discountRatePct":12,"failureLossCny100m":0,"dilutionPct":0,"netMarginPct":null,"addressableMarketCny100m":null,"scenarios":{"bear":{"profitCny100m":0,"pe":10,"probabilityPct":30},"base":{"profitCny100m":0,"pe":20,"probabilityPct":50},"bull":{"profitCny100m":0,"pe":30,"probabilityPct":20}},"rationale":"价值传导路径和关键假设","valueTransmission":{"role":"公司在产业链中的产品角色","revenueDriver":"直接相关的数量 × 单位价值 × 有效份额，不可照搬产业总额","marketScope":"可服务的具体市场口径","excludes":"已计入主营价值的业务与不属于公司环节的收入"},"goldenTrigger":"进入黄金机会区所需的可验证变化","invalidation":"推翻当前判断的具体事实","nextVerification":"下一条最值得核实的证据","inputBasis":{"existingBusiness":{"sourceType":"derived","sourceUrls":[],"explanation":""},"companyAnchor":{"sourceType":"observed","sourceUrls":[],"explanation":""},"serviceableMarket":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"profitability":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"multiple":{"sourceType":"inferred","sourceUrls":[],"explanation":""},"scenarioWeights":{"sourceType":"assumed","sourceUrls":[],"explanation":""}}},"evidence":{"baseFinancials":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]},"orders":{},"margin":{},"capacity":{},"balanceSheet":{},"companyAnchor":{"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}}}。inputBasis 的 sourceType 只能是 observed、derived、inferred、assumed、unknown；现有业务与公司产品关联必须有来源，其他未知项可标 unknown 并说明，不可拿缺失值冒充事实。悲观≤中性≤乐观，概率权重合计100；所有引用仅限给定 URL。\n${evidenceBlock(sources, 6)}`, jobId);
-  if (!raw.valuation || typeof raw.valuation !== "object") {
-    saveValuationGap(db, profileId, Array.isArray(raw.missingEvidence) && raw.missingEvidence.length
-      ? raw.missingEvidence.map((item: unknown) => compact(item, 120)) : ["估值证据不足"]);
-    return;
-  }
-  const categories = ["baseFinancials", "orders", "margin", "capacity", "balanceSheet"] as const;
-  const evidenceRefs = Object.fromEntries(categories.map((key) => [key, proofUrls((raw.evidence || {})[key] || {}, sources)])) as NonNullable<InvestmentValueAssumptions["evidenceRefs"]>;
-  const allowedUrls = new Set(sources.map((source) => source.url));
-  const anchorUrls = proofUrls(raw.evidence?.companyAnchor || {}, sources);
-  const basisKeys = ["existingBusiness", "companyAnchor", "serviceableMarket", "profitability", "multiple", "scenarioWeights"] as const;
-  const inputBasis = Object.fromEntries(basisKeys.map((key) => {
-    const item = raw.valuation.inputBasis?.[key] || {};
-    return [key, { sourceType: item.sourceType, sourceUrls: [...new Set((Array.isArray(item.sourceUrls) ? item.sourceUrls : []).filter((url: unknown) => typeof url === "string" && allowedUrls.has(url)))], explanation: compact(item.explanation, 300) }];
-  })) as NonNullable<InvestmentValueAssumptions["inputBasis"]>;
-  if (!evidenceRefs.baseFinancials.length || !anchorUrls.length ||
-      !inputBasis.existingBusiness.sourceUrls.some((url) => evidenceRefs.baseFinancials.includes(url)) ||
-      !inputBasis.companyAnchor.sourceUrls.some((url) => anchorUrls.includes(url)) ||
-      !["observed", "derived"].includes(inputBasis.existingBusiness.sourceType) || !["observed", "derived"].includes(inputBasis.companyAnchor.sourceType)) {
-    saveValuationGap(db, profileId, ["现有业务独立价值或公司与该产品的关联缺少可追溯依据"]);
-    return;
-  }
-  const sourceUrls = [...new Set([...categories.flatMap((key) => evidenceRefs[key] || []), ...basisKeys.flatMap((key) => inputBasis[key].sourceUrls)])];
-  const valuation = { ...raw.valuation, method: "opportunity-v4", profileId, origin: "ai", generatedByModel: profile.model,
-    inputBasis,
-    evidenceRefs, sourceUrls, updatedAt: now() } as InvestmentValueAssumptions;
-  try { saveStockValuation(db, valuation); }
-  catch (error) { saveValuationGap(db, profileId, [error instanceof Error ? error.message : String(error)]); }
-}
-
-export function startStockValuation(db: DatabaseSync, profileId: string) {
-  if (!db.prepare("SELECT 1 FROM stock_profiles WHERE id=?").get(profileId)) throw new Error("公司画像不存在");
-  return enqueue(db, "stock-valuation", profileId, async (jobId) => {
-    progress(db, jobId, "核查估值原文与财务口径");
-    await analyzeValuation(db, jobId, profileId);
-  });
+export function startStockOpportunity(db: DatabaseSync, profileId: string) {
+  const target = db.prepare("SELECT ticker,technology_id FROM stock_profiles WHERE id=?").get(profileId) as Row | undefined;
+  if (!target) throw new Error("公司画像不存在");
+  return enqueue(db, "stock-opportunity", profileId, async (jobId) => {
+    planJobSteps(db, jobId, 6);
+    progress(db, jobId, `更新 ${target.ticker} 股票行情`);
+    const gaps: string[] = [];
+    try { await refreshOpportunityQuote(db, String(target.ticker)); }
+    catch (error) { assertJobActive(); gaps.push(error instanceof Error ? error.message : String(error)); }
+    completeJobStep(db, jobId);
+    const saved = await analyzeFactorOpportunity(db, jobId, profileId, true, gaps);
+    return saved ? undefined : "insufficient";
+  }, { lockKey: String(target.technology_id) });
 }

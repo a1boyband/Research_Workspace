@@ -9,8 +9,9 @@ import {
   addMediaTags,
   deleteTechnology,
   snapshot,
+  setRead,
 } from "../src/lib/v2/store";
-import { mergedInformation } from "../src/app/information-center";
+import { mergedInformation, mergedMonitoringRows } from "../src/app/information-center";
 import { articleMatchesIndustry, recordRsshubCandidate, saveRoute, deleteRoute } from "../src/lib/v2/rsshub";
 import { classifyInformation, intakeInformation } from "../src/lib/v2/information-intake";
 import { researchContext } from "../src/lib/v2/research-context";
@@ -114,6 +115,48 @@ test("RSSHub association validates domain and monitoring content needs reading",
   intakeInformation(db, { technologyId, title: "玻璃基板业务受阻 客户认证失败", url: "https://example.com/negative" });
   assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE technology_id=? AND read_at IS NULL").get(technologyId) as { n: number }).n, 1);
   assert.equal((db.prepare("SELECT review_state FROM evidence WHERE url=?").get("https://example.com/negative") as { review_state: string }).review_state, "unreviewed");
+  db.close();
+});
+
+test("same industry URL reuses one article, displays its publication date and one monitoring alert", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "芯片半导体");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const routeId = saveRoute(db, { domainId, technologyId, name: "产业资讯", path: "/cls/subject/11626" });
+  const url = "https://example.com/article";
+  const first = addEvidence(db, { technologyId, title: "产业进展", url, contentExcerpt: "第一次摘录", disclosedAt: "2026-10-21" });
+  const second = addEvidence(db, { technologyId, title: "产业进展", url: `${url}#section`, contentExcerpt: "第二次摘录" });
+  assert.equal(second, first);
+  assert.equal((db.prepare("SELECT count(*) n FROM evidence WHERE technology_id=?").get(technologyId) as {n:number}).n, 1);
+  assert.match(String((db.prepare("SELECT content_excerpt FROM evidence WHERE id=?").get(first) as {content_excerpt:string}).content_excerpt), /第二次摘录/);
+  recordRsshubCandidate(db, { routeId, technologyId, technologyName: "玻璃基板/TGV", title: "产业进展", url, publishedAt: "2026-10-20", summary: "RSS 摘要" });
+  const rows = mergedInformation(snapshot(db));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].date, "2026-10-20");
+
+  intakeInformation(db, { technologyId, title: "玻璃基板量产交付", url, publishedAt: "2026-10-20" });
+  intakeInformation(db, { technologyId, title: "玻璃基板量产交付", url: `${url}#new`, publishedAt: "2026-10-20" });
+  assert.equal((db.prepare("SELECT count(*) n FROM events WHERE technology_id=? AND kind='catalyst'").get(technologyId) as {n:number}).n, 1);
+  const event = mergedMonitoringRows(snapshot(db)).find(item => item.kind === "catalyst");
+  assert.ok(event);
+  setRead(db, event.id, true);
+  assert.equal(mergedMonitoringRows(snapshot(db)).find(item => item.kind === "catalyst")?.read_at !== null, true);
+  db.close();
+});
+
+test("historical same-URL monitoring entries show once and share read state", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "物理AI");
+  const technologyId = createTechnology(db, { domainId, name: "人形机器人" });
+  const url = "https://example.com/announcement";
+  const evidenceId = addEvidence(db, { technologyId, title: "交付进展", url });
+  db.prepare(`INSERT INTO events(id,technology_id,evidence_id,kind,title,created_at) VALUES(?,?,?,?,?,?)`)
+    .run("event-1", technologyId, evidenceId, "catalyst", "交付进展", "2026-10-20");
+  db.prepare(`INSERT INTO events(id,technology_id,evidence_id,kind,title,created_at) VALUES(?,?,?,?,?,?)`)
+    .run("event-2", technologyId, evidenceId, "catalyst", "交付进展", "2026-10-21");
+  assert.equal(mergedMonitoringRows(snapshot(db)).filter(item => item.kind === "catalyst").length, 1);
+  setRead(db, "event-1", true);
+  assert.equal((db.prepare("SELECT count(*) n FROM events WHERE kind='catalyst' AND read_at IS NULL").get() as {n:number}).n, 0);
   db.close();
 });
 

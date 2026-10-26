@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDomain, createTechnology, openStore, saveIndustryMapEdit, snapshot } from "../src/lib/v2/store";
-import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, participantAdditions, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
+import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedChain, mergeConfirmedDemand, participantAdditions, validatedChainPlacements, validateChainLayout, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
+import { coalesceChainScenes, type ChainScene } from "../src/lib/v2/industry-chain";
 import { buildDemandMapView } from "../src/lib/v2/demand-map";
-import { buildParticipantTiers } from "../src/lib/v2/industry-participants";
+import { buildParticipantTiers, type ParticipantTier } from "../src/lib/v2/industry-participants";
 
 test("empty research starts with three editable demand layers and L1–L3 participant layers", () => {
   const demand = defaultDemandLayout(buildDemandMapView("新产业", {}));
@@ -42,7 +43,7 @@ test("invalid and duplicate layout nodes are rejected before storage", () => {
   assert.throws(() => validateDemandLayout(layout), /节点名称或 ID 无效/);
 });
 
-test("both manual maps accept five layers but reject a sixth", () => {
+test("demand accepts five layers; participant map accepts ten independent position layers", () => {
   const demand = defaultDemandLayout(buildDemandMapView("新产业", {}));
   demand.layers.splice(2, 0, { id: "method", title: "方法", nodes: [] }, { id: "gate", title: "门禁", nodes: [] });
   assert.equal(validateDemandLayout(demand).layers.length, 5);
@@ -60,8 +61,12 @@ test("both manual maps accept five layers but reject a sixth", () => {
   const hydrated = hydrateParticipantLayout(legacy);
   participants.tiers[4].companies.push(hydrated.tiers[0].companies[0]);
   assert.equal(validateParticipantLayout(participants).tiers[4].companies[1].importance, "L1");
-  participants.tiers.push({ level: "L5", title: "重复", focus: "", companies: [] });
-  assert.throws(() => validateParticipantLayout(participants), /3 至 5 层/);
+  for (let level = 6; level <= 10; level++) participants.tiers.push({ level: `L${level}` as ParticipantTier["level"], title: `第${level}层`, focus: "", companies: [] });
+  assert.equal(validateParticipantLayout(participants).tiers.length, 10);
+  participants.tiers[9].companies.push({ name: "第十层核心企业", role: "人工定位", scope: "技术", sourceUrls: [], status: "manual", importance: "L1" });
+  assert.equal(validateParticipantLayout(participants).tiers[9].companies[0].importance, "L1");
+  participants.tiers.push({ level: "L11" as ParticipantTier["level"], title: "额外层", focus: "", companies: [] });
+  assert.throws(() => validateParticipantLayout(participants), /3 至 10 层/);
 });
 
 test("sourced discoveries preserve confirmed companies and keep importance independent from placement", () => {
@@ -93,4 +98,97 @@ test("humanoid company aliases inherit one confirmed importance and display name
     { company: "智元机器人", participantLevel: "L1", displayTier: 2, sourceUrls: ["https://example.com/three"] },
   ]);
   assert.deepEqual(additions.map((item) => [item.company.name, item.company.importance, item.tierIndex]), [["Boston Dynamics", "L2", 2]]);
+});
+
+test("confirmed chain keeps manual scenes and nodes while adding companies to existing nodes", () => {
+  const item = (id: string, title: string) => ({ id, stage: "material" as const, title, detail: "", companies: [], sourceUrls: [], routeIds: [], status: "manual" as const });
+  const generated: ChainScene[] = [{ id: "scene", title: "AI 场景", note: "", items: [{ ...item("kept", "AI 原名"), companies: ["沃格光电"] }, item("deleted", "旧环节"), item("new", "新发现")] },
+    { id: "new-scene", title: "新场景", note: "", items: [item("other", "另一节点")] }];
+  const layout = validateChainLayout({ scenes: [{ id: "scene", title: "人工场景", note: "", items: [item("kept", "人工改名")] }], removedItemIds: ["deleted"] });
+  const merged = mergeConfirmedChain(layout, generated);
+  assert.equal(merged[0].title, "人工场景");
+  assert.deepEqual(merged[0].items.map((entry) => entry.title), ["人工改名"]);
+  assert.deepEqual(merged[0].items[0].companies, ["沃格光电"]);
+  assert.equal(merged.length, 1);
+});
+
+test("a newly researched company enters only its cited confirmed chain nodes", () => {
+  const node = (id: string, title: string) => ({ id, stage: "product" as const, title, detail: "", companies: [], sourceUrls: [], routeIds: [], status: "manual" as const });
+  const layout = validateChainLayout({ scenes: [{ id: "custom-scene", title: "人工场景", note: "", items: [node("glass-core", "自定义玻璃芯板"), node("optical", "自定义光模块")] }] });
+  const generated: ChainScene[] = [{ id: "custom-scene", title: "AI 场景", note: "", items: [{ ...node("optical", "AI 光模块"), companies: ["新企业"] }, node("extra", "AI 新节点")] }];
+  const actors = [{ company: "新企业", sourceUrls: ["https://example.com/report"], reviewState: "current",
+    chainPlacements: [{ sceneId: "custom-scene", nodeId: "glass-core" }] }];
+  const merged = mergeConfirmedChain(layout, generated, actors);
+  assert.deepEqual(merged.map((scene) => scene.title), ["人工场景"]);
+  assert.deepEqual(merged[0].items.map((item) => item.title), ["自定义玻璃芯板", "自定义光模块"]);
+  assert.deepEqual(merged[0].items.map((item) => item.companies), [["新企业"], []]);
+  assert.equal(merged[0].links, undefined);
+});
+
+test("confirmed chain placement rejects missing nodes and wrong stages", () => {
+  const layout = validateChainLayout({ scenes: [{ id: "scene", title: "应用", note: "", items: [
+    { id: "material", stage: "material", title: "玻璃", detail: "", companies: [], sourceUrls: [], routeIds: [], status: "manual" },
+    { id: "product", stage: "product", title: "基板", detail: "", companies: [], sourceUrls: [], routeIds: [], status: "manual" },
+  ] }] });
+  assert.deepEqual(validatedChainPlacements(layout, { chainStages: ["product"], chainPlacements: [
+    { sceneId: "scene", nodeId: "product" }, { sceneId: "scene", nodeId: "material" },
+    { sceneId: "scene", nodeId: "missing" }, { sceneId: "scene", nodeId: "product" },
+  ] }), [{ sceneId: "scene", nodeId: "product" }]);
+});
+
+test("repeated chain content merges companies, sources and relationships across generations", () => {
+  const node = (id: string, title: string, company: string, url: string) => ({
+    id, stage: "equipment" as const, title, detail: "", companies: [company], sourceUrls: [url], routeIds: [id], status: "sourced" as const,
+  });
+  const first: ChainScene = { id: "scene", title: "应用", note: "", items: [node("old", "TGV 加工设备", "帝尔激光", "https://example.com/old")] };
+  const next: ChainScene = { id: "scene", title: "应用", note: "", items: [
+    node("new", "TGV加工设备", "汇成真空", "https://example.com/new"),
+    { id: "product", stage: "product", title: "玻璃基板", detail: "", companies: [], sourceUrls: [], routeIds: [], status: "to_verify" },
+  ], links: [{ source: "new", target: "product", sourceUrls: ["https://example.com/new"] }] };
+  const generated = coalesceChainScenes([{ ...next, items: [first.items[0], ...next.items] }]);
+  assert.equal(generated[0].items.filter((item) => item.stage === "equipment").length, 1);
+  assert.deepEqual(generated[0].links?.[0], { source: "old", target: "product", sourceUrls: ["https://example.com/new"] });
+  const layout = validateChainLayout({ scenes: [{ ...first, items: [{ ...first.items[0], title: "TGV 加工设备", detail: "人工说明", status: "manual" }] }] });
+  const merged = mergeConfirmedChain(layout, [next]);
+  assert.equal(merged[0].items.length, 1);
+  assert.equal(merged[0].items[0].detail, "人工说明");
+  assert.equal(merged[0].items[0].status, "manual");
+  assert.deepEqual(merged[0].items[0].companies, ["帝尔激光", "汇成真空"]);
+  assert.deepEqual(merged[0].items[0].sourceUrls, ["https://example.com/old"]);
+  assert.equal(merged[0].links, undefined);
+});
+
+test("confirmed industry logic fills evidence within existing nodes", () => {
+  const manual = validateDemandLayout({ layers: [{ id: "demand", title: "需求", nodes: [{ id: "need", title: "人工节点", note: "人工解释", sourceUrls: [], routeIds: [] }] }, { id: "scenes", title: "场景", nodes: [] }] });
+  const ai = validateDemandLayout({ layers: [{ id: "demand", title: "需求", nodes: [{ id: "need", title: "AI改名", note: "", sourceUrls: ["https://example.com/new"], routeIds: ["r"] }, { id: "extra", title: "新增", note: "", sourceUrls: [], routeIds: [] }] }, { id: "scenes", title: "场景", nodes: [] }] });
+  const merged = mergeConfirmedDemand(manual, ai);
+  assert.deepEqual(merged.layers[0].nodes.map(node => node.title), ["人工节点"]);
+  assert.deepEqual(merged.layers[0].nodes[0].sourceUrls, ["https://example.com/new"]);
+});
+
+test("old automatic company-name nodes disappear without removing manually named nodes", () => {
+  const item = (id: string, status: "manual" | "to_verify") => ({ id, stage: "material" as const,
+    title: "康宁 / NSG 等 2 家", detail: "", companies: ["康宁", "NSG"], sourceUrls: [], routeIds: [], status });
+  const generated = coalesceChainScenes([{ id: "scene", title: "场景", note: "", items: [item("scene:material:unlinked", "to_verify")] }]);
+  assert.equal(generated[0].items.length, 0);
+  const confirmed = coalesceChainScenes([{ id: "scene", title: "场景", note: "", items: [item("scene:material:unlinked", "manual")] }]);
+  assert.equal(confirmed[0].items.length, 1);
+});
+
+test("confirmed chain accepts company additions but rejects structural changes", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "制造");
+  const technologyId = createTechnology(db, { domainId, name: "新产业" });
+  db.prepare("UPDATE technologies SET watch_state='watched' WHERE id=?").run(technologyId);
+  const layout = { scenes: [{ id: "scene", title: "应用场景", note: "", items: [{ id: "n", title: "现有节点", stage: "product", detail: "", companies: ["原企业"], sourceUrls: [], routeIds: [], status: "manual" }] }] };
+  saveIndustryMapEdit(db, technologyId, "chain", layout, true);
+  const saved = snapshot(db).industryMapEdits.find((row) => row.panel === "chain");
+  assert.equal(saved?.confirmed, 1);
+  saveIndustryMapEdit(db, technologyId, "chain", { scenes: [{ ...layout.scenes[0], items: [{ ...layout.scenes[0].items[0], companies: ["原企业", "新企业"] }] }] }, true);
+  assert.deepEqual(JSON.parse(snapshot(db).industryMapEdits.find((row) => row.panel === "chain")!.data_json).scenes[0].items[0].companies, ["原企业", "新企业"]);
+  assert.throws(() => saveIndustryMapEdit(db, technologyId, "chain", { scenes: [{ ...layout.scenes[0], items: [] }] }, true), /只能在现有节点添加企业/);
+  assert.throws(() => saveIndustryMapEdit(db, technologyId, "chain", layout, true), /不能删除已有企业/);
+  saveIndustryMapEdit(db, technologyId, "chain", layout, false);
+  assert.equal(snapshot(db).industryMapEdits.find((row) => row.panel === "chain")?.confirmed, 0);
+  db.close();
 });

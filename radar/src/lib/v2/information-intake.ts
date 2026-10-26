@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { addEvidence } from "./store";
+import { informationUrlKey } from "./information-url";
 
 type Article = { technologyId: string; title: string; url: string; summary?: string; publishedAt?: string | null };
 const excluded = /^(盘前题材挖掘|早间新闻|晚间新闻)|概念震荡|概念走强|股价|涨超|盘中|板块融资|港股相关概念/u;
@@ -18,9 +19,8 @@ export function classifyInformation(title: string): "important" | "catalyst" | "
 export function intakeInformation(db: DatabaseSync, article: Article, origin: "rsshub" | "ai" = "rsshub") {
   const kind = classifyInformation(article.title);
   if (kind === "skip") return kind;
-  const existing = db.prepare("SELECT id FROM evidence WHERE technology_id=? AND url=? AND source_kind IN ('rsshub_article','rsshub_verified','rsshub_event','ai_search','ai_event') LIMIT 1")
-    .get(article.technologyId, article.url) as { id: string } | undefined;
-  const evidenceId = existing?.id || addEvidence(db, {
+  const urlKey = informationUrlKey(article.url);
+  const evidenceId = addEvidence(db, {
     technologyId: article.technologyId,
     title: article.title,
     url: article.url,
@@ -31,10 +31,14 @@ export function intakeInformation(db: DatabaseSync, article: Article, origin: "r
       (kind === "important" ? "ai_search" : "ai_event"),
     stance: kind === "exit" ? "contradicts" : "supports",
   });
-  if (kind !== "important" && !db.prepare("SELECT 1 FROM events WHERE evidence_id=? AND kind=?").get(evidenceId, kind === "exit" ? "reverse-evidence" : "catalyst")) {
+  const eventKind = kind === "exit" ? "reverse-evidence" : "catalyst";
+  const duplicateEvent = kind !== "important" && (db.prepare(`SELECT e.url FROM events ev JOIN evidence e ON e.id=ev.evidence_id
+    WHERE ev.technology_id=? AND ev.kind=?`).all(article.technologyId, eventKind) as {url:string}[])
+    .some(row => informationUrlKey(row.url) === urlKey);
+  if (kind !== "important" && !duplicateEvent) {
     db.prepare(`INSERT INTO events(id,technology_id,evidence_id,kind,title,impact,suggested_action,created_at)
       VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(), article.technologyId, evidenceId,
-      kind === "exit" ? "reverse-evidence" : "catalyst", article.title,
+      eventKind, article.title,
       (article.summary || article.title).slice(0, 500), "阅读原文并判断产业方向影响", new Date().toISOString());
   }
   return kind;

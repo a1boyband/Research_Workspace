@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { companyChainDirections } from "../src/lib/stock/chain-company-directions";
+import type { ChainScene } from "../src/lib/v2/industry-chain";
+
+test("company directions include only its occupied chain nodes, even when other actor products exist", () => {
+  const item = (id: string, title: string, companies: string[]) => ({ id, stage: "product" as const, title, detail: "", companies, sourceUrls: [], routeIds: [], status: "manual" as const });
+  const scenes: ChainScene[] = [
+    { id: "s1", title: "场景一", note: "", items: [item("a", "玻璃基板", ["沃格光电"]), item("b", "CPO", ["其他公司"]) ] },
+    { id: "s2", title: "场景二", note: "", items: [item("c", "玻璃基板", ["沃格光电"])] },
+  ];
+  const actors = [
+    { company: "沃格光电", product: "玻璃基板", segment: "基板", sourceUrls: ["https://example.com/a"] },
+    { company: "沃格光电", product: "CPO", segment: "光互连", sourceUrls: ["https://example.com/b"] },
+  ];
+  const result = companyChainDirections(scenes, "沃格光电", actors);
+  assert.deepEqual(result.map(item => item.id), ["s1:a", "s2:c"]);
+  assert.deepEqual(result.map(item => item.label), ["场景一 · 玻璃基板", "场景二 · 玻璃基板"]);
+  assert.equal(result.every(item => item.actors.length === 1 && item.actors[0].product === "玻璃基板"), true);
+});
+
+test("a confirmed custom node retains its mapped company product and progress", () => {
+  const scenes: ChainScene[] = [{ id: "custom-scene", title: "封装", note: "", items: [{
+    id: "custom-node", stage: "product", title: "人工定义的产品方向", detail: "", companies: ["沃格光电"],
+    sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  const actor = { company: "沃格光电", product: "玻璃基线路板", segment: "玻璃加工", stage: "E",
+    sourceUrls: ["https://example.com/report"], chainPlacements: [{ sceneId: "custom-scene", nodeId: "custom-node" }] };
+  const result = companyChainDirections(scenes, "沃格光电", [actor]);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].actors, [actor]);
+});
+
+test("a generic TGV substrate claim does not establish a glass interposer stage", () => {
+  const scenes: ChainScene[] = [{ id: "glass", title: "封装", note: "", items: [{
+    id: "interposer", stage: "product", title: "玻璃中介层（glass interposer）", detail: "",
+    companies: ["蓝思科技"], sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  const actors = [{ company: "蓝思科技", product: "TGV玻璃基板", claim: "已送样", sourceUrls: ["https://example.com/source"] }];
+  const direction = companyChainDirections(scenes, "蓝思科技", actors)[0];
+  assert.equal(direction.actors.length, 0);
+});

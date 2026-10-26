@@ -1,4 +1,7 @@
 import { checkAccess } from "@/lib/server/access";
+import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
+import { startCompanyStageResearch } from "@/lib/v2/company-stage-research";
+import { metricsSchema } from "@/lib/v2/ai-runtime";
 import { followClsTopic } from "@/lib/server/cls-topics";
 import {
   activateProfile,
@@ -53,7 +56,23 @@ export async function GET(request: Request) {
   try {
     checkAccess(request);
     const db = getStore();
+    recoverInterruptedJobs(db);
     const url = new URL(request.url);
+    if (url.searchParams.get("view") === "jobs") {
+      metricsSchema(db);
+      return Response.json(
+        { jobs: db.prepare("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id ORDER BY j.created_at DESC LIMIT 100").all(),
+          activeJobs: db.prepare("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id WHERE j.status IN ('queued','running')").all(),
+          metrics: { ...db.prepare(`SELECT count(CASE WHEN cache_hit=0 AND attempt IS NOT NULL THEN 1 END) AS requests,coalesce(sum(cache_hit),0) AS cacheHits,
+            count(CASE WHEN attempt>1 THEN 1 END) AS retries,sum(input_tokens) AS inputTokens,sum(output_tokens) AS outputTokens,
+            sum(cached_tokens) AS cachedTokens FROM ai_request_metrics WHERE julianday(created_at)>=julianday('now','-1 day')`).get(),
+            recent: db.prepare(`SELECT m.job_id,j.kind,j.status,count(CASE WHEN m.attempt IS NOT NULL THEN 1 END) AS requests,
+              sum(m.cache_hit) AS cacheHits,count(CASE WHEN m.attempt>1 THEN 1 END) AS retries,
+              sum(m.input_tokens) AS inputTokens,sum(m.output_tokens) AS outputTokens,sum(m.duration_ms) AS requestMs
+              FROM ai_request_metrics m LEFT JOIN ai_jobs j ON j.id=m.job_id GROUP BY m.job_id ORDER BY max(m.created_at) DESC LIMIT 10`).all() } },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (url.searchParams.get("view") === "evidence") {
       const page = Math.min(
         100000,
@@ -188,6 +207,9 @@ export async function POST(request: Request) {
         break;
       case "industry.portrait":
         result = startIndustryPortrait(db, String(payload.id));
+        break;
+      case "industry.companyStages":
+        result = startCompanyStageResearch(db, String(payload.id));
         break;
       case "industry.map.save":
         result = saveIndustryMapEdit(db, payload.id, payload.panel, payload.data, payload.confirmed);

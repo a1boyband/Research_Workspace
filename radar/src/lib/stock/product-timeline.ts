@@ -5,6 +5,7 @@ export type ProductActor = {
   application?: string;
   claim?: string;
   stage?: string | null;
+  stageLocked?: boolean;
   sourceUrls?: string[];
   reviewState?: string;
 };
@@ -62,8 +63,10 @@ export function actorStage(actor: ProductActor): { letter: string; inferred: boo
   if (!sourced(actor)) return null;
   const recorded = stageLetter(actor.stage);
   if (recorded) return { letter: recorded, inferred: false };
+  if (actor.stageLocked) return null;
   const claim = String(actor.claim || "");
-  if (/小批量(?:交付|供货|生产)|批量(?:交付|生产(?:和)?商用)/.test(claim)) return { letter: "G", inferred: true };
+  if (/小批量(?:交付|供货|生产)|批量(?:交付|生产(?:和)?商用)/.test(claim) &&
+    !/部分产品|部分品类|若干产品/.test(claim)) return { letter: "G", inferred: true };
   if (/(?:首批|首次)(?:商业)?(?:订单|出货)/.test(claim)) return { letter: "F", inferred: true };
   if (/送样|客户验证|客户认证|方案验证/.test(claim)) return { letter: "E", inferred: true };
   return null;

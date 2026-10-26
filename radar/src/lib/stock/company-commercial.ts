@@ -1,15 +1,13 @@
 import type { WinnerFactors } from "./winner-scoring";
-import type { InvestmentValueAssumptions } from "./investment-value";
 
 /** Company-level evidence coverage, not an industry score or a profitability forecast. */
-export function companyCommercialScore(factors: WinnerFactors | undefined, valuation?: InvestmentValueAssumptions) {
+export function companyCommercialScore(factors: WinnerFactors | undefined) {
   if (!factors) return null;
   const supported = (key: keyof WinnerFactors) => Boolean(factors[key]?.sourceUrls?.length && factors[key].value >= 50);
   const partial = (key: keyof WinnerFactors) => Boolean(factors[key]?.sourceUrls?.length && factors[key].value > 0);
   const evidence = (key: keyof WinnerFactors) => supported(key) ? 1 : partial(key) ? 0.5 : 0;
-  const refs = valuation?.evidenceRefs;
-  const economics = refs && ["orders", "margin", "capacity"].every((key) => Array.isArray(refs[key as keyof typeof refs]) && refs[key as keyof typeof refs].length)
-    ? 1 : refs && ["orders", "margin", "capacity"].some((key) => refs[key as keyof typeof refs]?.length) ? 0.5 : 0;
+  // Product-level economic evidence is assessed separately; retired valuation outputs are not proof.
+  const economics = 0;
   const dimensions = [evidence("signedDemand"), evidence("customerValidation"),
     (evidence("technicalReadiness") + evidence("themeRelevance")) / 2,
     evidence("committedCapacity"), evidence("deliveryCapability"), economics];

@@ -222,3 +222,9 @@
 {"timestamp":"2026-10-26 10:15:33.096","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 1s"}
 {"timestamp":"2026-10-26 10:15:33.134","level":"info","message":"<-- GET /cls/subject/12632"}
 {"timestamp":"2026-10-26 10:15:36.676","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-26 14:15:03.720","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-26 14:15:07.568","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-26 15:14:45.297","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-26 15:14:45.973","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 661ms"}
+{"timestamp":"2026-10-26 15:15:30.969","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-26 15:15:30.979","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 10ms"}

@@ -19,6 +19,7 @@ export function WinnerProfilePanel({
   quote,
   actors,
   scenes,
+  sourceDates,
   watched,
   onWatch,
 }: {
@@ -26,6 +27,7 @@ export function WinnerProfilePanel({
   quote: StockQuote | undefined;
   actors: Actor[];
   scenes: ChainScene[];
+  sourceDates: Map<string, string>;
   watched: boolean;
   onWatch: () => void;
 }) {
@@ -37,10 +39,10 @@ export function WinnerProfilePanel({
   useEffect(() => { setTab("overview"); setRoute(""); setExpandedFactors({}); }, [profile.id]);
   const stockUrl = xueqiuStockUrl(profile.ticker);
   const name = quote?.name || profile.companyName;
-  const directions = companyChainDirections(scenes, profile.companyName, actors);
+  const directions = companyChainDirections(scenes, profile.companyName, actors, quote?.name ? [quote.name] : []);
   const selectedDirection = directions.find((item) => item.id === route) || directions[0];
   const selectedStage = selectedDirection ? directionStage(selectedDirection.actors) : null;
-  const timeline = productTimeline(selectedDirection?.actors || []);
+  const timeline = productTimeline(selectedDirection?.actors || [], sourceDates);
   const nextGate = selectedDirection ? nextProductGate(selectedDirection.name, selectedStage?.letter || null) : null;
   const commercial = companyCommercialScore(profile.factors);
   return (
@@ -148,7 +150,7 @@ export function WinnerProfilePanel({
             </section>}
             </div>
             <ol className="app-winner-timeline">{timeline.map((item, index) => {
-              const published = sourcePublishedDate(item.sourceUrls);
+              const published = sourcePublishedDate(item.sourceUrls, sourceDates);
               const stage = actorStage(item);
               return <li key={`${item.product}-${index}`}><strong>{published ? `资料发布 ${published}` : "资料日期未知"}{stage ? ` · ${stage.letter} 阶段线索` : " · 产品进展"}</strong><p>{item.claim || item.product || "已收录有来源的产品信息"}</p><small>{item.reviewState === "carried_forward" ? "历史资料" : "本轮画像资料"}</small>{item.sourceUrls?.[0] && <a href={item.sourceUrls[0]} target="_blank" rel="noopener noreferrer">查看来源 <ExternalLink size={12} aria-hidden="true" /></a>}</li>;
             })}</ol>

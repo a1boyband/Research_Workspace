@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actorStage, directionStage, groupProductDirections, nextProductGate, sourcePublishedDate } from "../src/lib/stock/product-timeline";
+import { actorStage, directionStage, groupProductDirections, nextProductGate, productTimeline, sourcePublishedDate, timelineSourceDates } from "../src/lib/stock/product-timeline";
 
 const url = "https://static.cninfo.com.cn/finalpage/2026-08-26/report.PDF";
 
@@ -30,6 +30,21 @@ test("company stage only uses sourced product evidence and distinguishes inferen
   assert.deepEqual(actorStage({ stage: "F", claim: "客户送样", sourceUrls: [url] }), { letter: "F", inferred: false });
   assert.equal(sourcePublishedDate([url]), "2026-08-26");
   assert.equal(sourcePublishedDate(["https://finance.eastmoney.com/a/202605253748410427.html"]), "2026-05-25");
+});
+
+test("timeline uses a publication date from the information library when URLs contain no date", () => {
+  const micro="https://wgtechjx.com/news/484.html";
+  const mini="https://static.sse.com.cn/stock/disclosure/announcement/c/202512/603773_20251229_4E8J.pdf";
+  const dates=timelineSourceDates([
+    {url:"https://www.wgtechjx.com/news/484.html",disclosed_at:"2026-03-28"},
+    {url:mini,disclosed_at:"2025-12-29"},
+    {url:mini,disclosed_at:"2026-13-99"},
+  ]);
+  assert.equal(sourcePublishedDate([micro],dates),"2026-03-28");
+  assert.equal(sourcePublishedDate([mini],dates),"2025-12-29");
+  assert.deepEqual(productTimeline([{product:"Mini LED",sourceUrls:[mini]},{product:"Micro LED",sourceUrls:[micro]}],dates)
+    .map(item=>item.product),["Micro LED","Mini LED"]);
+  assert.equal(sourcePublishedDate(["https://example.com/report/484.html"],dates),null);
 });
 
 test("next-stage gates follow both the selected product and its A–K stage", () => {

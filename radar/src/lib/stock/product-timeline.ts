@@ -12,6 +12,35 @@ export type ProductActor = {
 
 export type ProductDirection = { name: string; actors: ProductActor[] };
 
+type DatedSource = { url?: string | null; disclosed_at?: string | null; published_at?: string | null };
+
+function sourceUrlKey(value: string) {
+  try {
+    const url = new URL(value);
+    return `${url.hostname.toLowerCase().replace(/^www\./, "")}${url.pathname.replace(/\/$/, "")}${url.search}`;
+  } catch { return value.trim(); }
+}
+
+function validSourceDate(value?: string | null) {
+  const date = String(value || "").slice(0, 10);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return null;
+  const parsed = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === date ? date : null;
+}
+
+/** Publication dates from the information library, never ingestion timestamps. */
+export function timelineSourceDates(sources: DatedSource[]) {
+  const dates = new Map<string, string>();
+  for (const source of sources) {
+    if (!source.url) continue;
+    const date = validSourceDate(source.published_at) || validSourceDate(source.disclosed_at);
+    if (!date) continue;
+    const key = sourceUrlKey(source.url);
+    if (!dates.has(key) || date < dates.get(key)!) dates.set(key, date);
+  }
+  return dates;
+}
+
 const sourced = (actor: ProductActor) => actor.sourceUrls?.some((url) => /^https:\/\//i.test(url));
 const stageLetter = (value?: string | null) => value && /^[A-K]$/.test(value) ? value : null;
 
@@ -47,8 +76,10 @@ export function groupProductDirections(actors: ProductActor[]): ProductDirection
   return [...groups].map(([name, entries]) => ({ name, actors: entries }));
 }
 
-export function sourcePublishedDate(urls?: string[]): string | null {
+export function sourcePublishedDate(urls?: string[], dates?: Map<string, string>): string | null {
   for (const url of urls || []) {
+    const known = dates?.get(sourceUrlKey(url));
+    if (known) return known;
     const dashed = url.match(/(?:\/|^)(20\d{2})-(\d{2})-(\d{2})(?:\/|\b)/);
     const compact = url.match(/\/a\/(20\d{2})(\d{2})(\d{2})\d+|(?:\/|^)(20\d{2})(\d{2})(\d{2})(?:\/|\b)/);
     const parts = dashed || compact;
@@ -79,7 +110,7 @@ export function directionStage(actors: ProductActor[]): { letter: string; inferr
   return (recorded.length ? recorded : stages).sort((a, b) => b.letter.localeCompare(a.letter))[0];
 }
 
-export function productTimeline(actors: ProductActor[]): ProductActor[] {
+export function productTimeline(actors: ProductActor[], dates?: Map<string, string>): ProductActor[] {
   const seen = new Set<string>();
   return [...actors].filter((actor) => {
     const key = `${actor.product || ""}|${actor.claim || ""}`;
@@ -87,7 +118,7 @@ export function productTimeline(actors: ProductActor[]): ProductActor[] {
     seen.add(key);
     return true;
   }).sort((a, b) => {
-    const date = (sourcePublishedDate(b.sourceUrls) || "").localeCompare(sourcePublishedDate(a.sourceUrls) || "");
+    const date = (sourcePublishedDate(b.sourceUrls, dates) || "").localeCompare(sourcePublishedDate(a.sourceUrls, dates) || "");
     return date || Number(a.reviewState === "carried_forward") - Number(b.reviewState === "carried_forward");
   }).slice(0, 4);
 }

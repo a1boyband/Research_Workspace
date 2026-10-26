@@ -12,19 +12,43 @@ export type CompanyChainDirection = {
   actors: ProductActor[];
 };
 
-const companyKey = (value: unknown) => String(value || "").normalize("NFKC")
-  .toLocaleLowerCase().replace(/股份有限公司|有限责任公司|有限公司|集团|\s/g, "");
+export const chainCompanyKey = (value: unknown) => String(value || "").normalize("NFKC")
+  .toLocaleLowerCase().replace(/股份有限公司|有限责任公司|有限公司|集团|\s/g, "")
+  .replace(/(?<=\p{Script=Han})a$/u, "");
 const textKey = (value: unknown) => String(value || "").normalize("NFKC")
   .toLocaleLowerCase().replace(/[\s·・_／/（）()【】\[\]：:，,。;；.-]+/g, "");
 
+/** Match a stock's legal name and A-share display name to one company in the visible chain. */
+export function resolveChainCompanyName(scenes: ChainScene[], company: string, actors: ProductActor[], aliases: string[] = []): string {
+  const names = [...new Set([...scenes.flatMap((scene) => scene.items.flatMap((item) => item.companies)),
+    ...actors.map((actor) => actor.company)].filter(Boolean))];
+  for (const alias of [company, ...aliases]) {
+    const key = chainCompanyKey(alias);
+    if (!key) continue;
+    const exact = names.find((name) => chainCompanyKey(name) === key);
+    if (exact) return exact;
+  }
+  // A legal name may contain an extra business descriptor (for example 科技)
+  // after the shorter stock and chain name. Accept only one unambiguous match.
+  if (/股份有限公司|有限责任公司|有限公司/u.test(company)) {
+    const legal = chainCompanyKey(company);
+    const matching = names.filter((name) => {
+      const key = chainCompanyKey(name);
+      return key.length >= 3 && /\p{Script=Han}/u.test(key) && legal.startsWith(key);
+    });
+    if (new Set(matching.map(chainCompanyKey)).size === 1 && matching.length) return matching[0]!;
+  }
+  return company;
+}
+
 /** Node identity comes exclusively from the visible industry-chain portrait. */
-export function companyChainDirections(scenes: ChainScene[], company: string, actors: ProductActor[]): CompanyChainDirection[] {
-  const target = companyKey(company);
+export function companyChainDirections(scenes: ChainScene[], company: string, actors: ProductActor[], aliases: string[] = []): CompanyChainDirection[] {
+  const target = chainCompanyKey(resolveChainCompanyName(scenes, company, actors, aliases));
   if (!target) return [];
-  const ownActors = actors.filter(actor => companyKey(actor.company) === target);
+  const ownActors = actors.filter(actor => chainCompanyKey(actor.company) === target);
   const directions: CompanyChainDirection[] = [];
   for (const scene of scenes) for (const item of scene.items) {
-    if (!item.companies.some(name => companyKey(name) === target)) continue;
+    if (!item.companies.some(name => chainCompanyKey(name) === target)) continue;
     const itemKey = textKey(item.title);
     const englishAlias = item.title.match(/[（(]([A-Za-z][A-Za-z\s-]{7,})[）)]/)?.[1];
     const aliasKey = englishAlias ? textKey(englishAlias) : "";

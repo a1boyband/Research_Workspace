@@ -40,3 +40,14 @@ test("a generic TGV substrate claim does not establish a glass interposer stage"
   const direction = companyChainDirections(scenes, "蓝思科技", actors)[0];
   assert.equal(direction.actors.length, 0);
 });
+
+test("BOE legal and fullwidth A-share names resolve to its existing chain node", () => {
+  const scenes: ChainScene[] = [{ id: "glass", title: "玻璃基板/TGV", note: "", items: [{
+    id: "core", stage: "product", title: "玻璃核心基板", detail: "", companies: ["京东方"],
+    sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  const actors = [{ company: "京东方", product: "玻璃核心基板", stage: "E",
+    sourceUrls: ["https://example.com/boe"], chainPlacements: [{ sceneId: "glass", nodeId: "core" }] }];
+  assert.equal(companyChainDirections(scenes, "京东方科技集团股份有限公司", actors)[0]?.actors.length, 1);
+  assert.equal(companyChainDirections(scenes, "京东方科技集团股份有限公司", actors, ["京东方Ａ"])[0]?.actors.length, 1);
+});

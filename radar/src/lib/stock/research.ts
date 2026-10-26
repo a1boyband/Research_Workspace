@@ -267,3 +267,22 @@ export function startStockOpportunity(db: DatabaseSync, profileId: string) {
     return saved ? undefined : "insufficient";
   }, { lockKey: String(target.technology_id) });
 }
+
+export function validateStockOpportunityBatch(db: DatabaseSync, technologyId: string, value: unknown): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 20 ||
+    value.some((id) => typeof id !== "string" || !id.trim()))
+    throw new Error("请选择 1 至 20 家股票进行投资机会分析");
+  const ids = value.map((id: string) => id.trim());
+  if (new Set(ids).size !== ids.length) throw new Error("同一股票不能重复选择");
+  const rows = db.prepare(`SELECT id,technology_id FROM stock_profiles WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as Row[];
+  if (rows.length !== ids.length || rows.some((row) => String(row.technology_id) !== technologyId))
+    throw new Error("所选股票须属于当前产业的赢家画像");
+  return ids;
+}
+
+/** The shared industry lock queues these jobs in the requested order, one stock at a time. */
+export function startStockOpportunityBatch(db: DatabaseSync, technologyId: string, profileIds: unknown): string[] {
+  return validateStockOpportunityBatch(db, technologyId, profileIds)
+    .map((profileId) => startStockOpportunity(db, profileId));
+}

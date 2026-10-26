@@ -107,3 +107,34 @@ export function assessFactor(record: FactorRecord, settings: OpportunitySettings
   return {a:settings.expectation,b,c,stageReference:stage,score,q,zone,confidence,
     boundary:Math.abs(score-60)<=5||(q!=null&&Math.abs(q)<=0.05),gaps:[...new Set(gaps)]};
 }
+
+/** Replace only the stock's latest price. The index, baseline and stage remain fixed. */
+export function factorPriceScenario(record: FactorRecord, settings: OpportunitySettings,
+  currentPrice: number | null, simulatedPrice: number | null, today = new Date()) {
+  const pricing = record.pricing;
+  const valid = (value: number | null | undefined): value is number =>
+    value != null && Number.isFinite(value) && value > 0;
+  const quotePrice = valid(currentPrice) ? currentPrice : pricing?.latestPrice;
+  const hasSimulation = valid(simulatedPrice) && valid(quotePrice) && !!pricing;
+  const comparablePrice = hasSimulation ? pricing!.latestPrice * simulatedPrice! / quotePrice! : pricing?.latestPrice ?? null;
+  const validBaseline = !!pricing && valid(pricing.basePrice);
+  const stockReturn = validBaseline && valid(comparablePrice) ? comparablePrice / pricing.basePrice - 1 : null;
+  const industryExcess = stockReturn != null && pricing?.industryReturn != null && 1 + pricing.industryReturn > 0
+    ? relativeReturn(stockReturn, pricing.industryReturn) : null;
+  const adjusted = hasSimulation && pricing && stockReturn != null
+    ? {...record, pricing: {...pricing, latestPrice: comparablePrice!, stockReturn,
+      marketExcess: 1 + pricing.marketReturn > 0 ? relativeReturn(stockReturn, pricing.marketReturn) : pricing.marketExcess,
+      industryExcess}} : record;
+  const assessment = assessFactor(adjusted, settings, today);
+  return {assessment, comparablePrice, stockReturn, industryExcess, quotePrice};
+}
+
+/** Keep the axis qualitative while allowing an in-place price scenario to move its point. */
+export function opportunityPointX(q: number) {
+  return q > 0 ? 62 + Math.min(q, 1) * 26 : 38 - Math.min(-q, 1) * 26;
+}
+
+/** Percent from the bottom of the plotted quadrant. */
+export function opportunityPointY(score: number) {
+  return score >= 60 ? 62 + (score - 60) / 40 * 26 : 12 + score / 60 * 26;
+}

@@ -42,10 +42,12 @@ function labelPriority(profile: AiCompanyProfile) {
 export function WinnerQuadrantMap({
   profiles,
   quotes,
+  industryNames,
   onSelect,
 }: {
   profiles: AiCompanyProfile[];
   quotes: StockQuote[];
+  industryNames: string[];
   onSelect: (id: string) => void;
 }) {
   const clipId = useId().replaceAll(":", "");
@@ -77,7 +79,7 @@ export function WinnerQuadrantMap({
           )
           .map((point) => ({
             id: point.profile.id,
-            label: quadrantStockName(point.profile, quotes),
+            label: quadrantStockName(point.profile, quotes, industryNames),
             x: point.screenX,
             y: point.screenY,
             radius: QUADRANT_POINT_RADIUS,
@@ -86,7 +88,7 @@ export function WinnerQuadrantMap({
         PLOT,
         16,
       ),
-    [points, quotes],
+    [points, quotes, industryNames],
   );
   const hiddenCount = labels.filter((label) => label.hidden).length;
 

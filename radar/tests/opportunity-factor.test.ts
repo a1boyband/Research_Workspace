@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
 import { stockSnapshot } from "../src/lib/stock/store";
-import { assessFactor, defaultOpportunitySettings, FACTOR_VERSION, neutralStage, priceComparison, relativeReturn, stageReference, StartDateBeforeIndustryError, validateOpportunitySettings, type DailyPrice, type FactorRecord } from "../src/lib/stock/opportunity-factor";
+import { assessFactor, defaultOpportunitySettings, factorPriceScenario, opportunityPointX, FACTOR_VERSION, neutralStage, priceComparison, relativeReturn, stageReference, StartDateBeforeIndustryError, validateOpportunitySettings, type DailyPrice, type FactorRecord } from "../src/lib/stock/opportunity-factor";
 import { factorHistory, factorSnapshot, getFactorSettings, getFactorStartDate, saveFactorRecord, saveFactorSettings, saveFactorStartDate } from "../src/lib/stock/opportunity-factor-store";
 import { latestStagedDirection, type CompanyChainDirection } from "../src/lib/stock/chain-company-directions";
 import { opportunityInputs } from "../src/lib/stock/opportunity-factor-context";
@@ -10,6 +10,7 @@ import { analyzeFactorOpportunity, verifiedAssociation } from "../src/lib/stock/
 import { existingIndustryBenchmark, historyUrl, parseHistory } from "../src/lib/stock/opportunity-factor-market";
 import { loadOpportunitySkill } from "../src/lib/stock/opportunity-skill";
 import { retireFinancialValuation } from "../src/lib/stock/retire-financial-valuation";
+import { validateStockOpportunityBatch } from "../src/lib/stock/research";
 
 const today=new Date("2026-10-24T08:00:00Z");
 const days=Array.from({length:20},(_,i)=>`2026-09-${String(i+1).padStart(2,"0")}`);
@@ -27,6 +28,17 @@ test("relative price comparison removes industry co-movement without double subt
   const r=assessFactor(record({stageReference:{factor:1.1,count:5,calibrated:true,sampleIds:[]}}),settings,today);
   assert.ok(Math.abs(r.q!-(1.125/1.2-1))<1e-10);
   assert.equal(r.zone,"黄金机会区");
+});
+test("simulated price changes Q and chart position without changing recorded prices",()=>{
+  const r=record();
+  const real=factorPriceScenario(r,settings,36,null,today);
+  const simulated=factorPriceScenario(r,settings,36,50,today);
+  assert.equal(real.assessment.zone,"黄金机会区");
+  assert.equal(simulated.assessment.zone,"赢家/等待区");
+  assert.equal(simulated.comparablePrice,25);
+  assert.ok(Math.abs(simulated.assessment.q!-(2.5/1.6/1.2-1))<1e-10);
+  assert.equal(r.pricing?.latestPrice,18);
+  assert.ok(opportunityPointX(simulated.assessment.q!)>opportunityPointX(real.assessment.q!));
 });
 test("baseline excludes association day and rejects incomplete or stale daily histories",()=>{
   const p=priceComparison([...bars(10,18),{date:"2026-09-21",close:500}],bars(100,115),[],"2026-09-21",20,null,[],today);
@@ -132,6 +144,16 @@ function fixture() {
   db.prepare("INSERT INTO industry_chain_edits VALUES(?,'chain',?,1,?)").run(technologyId,JSON.stringify({scenes:[{id:"s",title:"场景",note:"",items:[{id:"node",stage:"product",title:"核心产品",detail:"关键瓶颈",companies:["测试股份"],sourceUrls:[url],routeIds:[],status:"manual"}]}]}),today.toISOString());
   return {db,technologyId,url};
 }
+test("batch opportunity analysis validates one industry's stocks in selected order",()=>{
+  const {db,technologyId}=fixture();
+  try {
+    db.prepare(`INSERT INTO stock_profiles(id,technology_id,ticker,company_name,quadrant,x,y,factors_json,updated_at)
+      VALUES('p2',?,'603774','测试企业二','核心赢家',70,70,'{}',?)`).run(technologyId,today.toISOString());
+    assert.deepEqual(validateStockOpportunityBatch(db,technologyId,["p2","p"]),["p2","p"]);
+    assert.throws(()=>validateStockOpportunityBatch(db,technologyId,["p","p"]),/重复/);
+    assert.throws(()=>validateStockOpportunityBatch(db,technologyId,["missing"]),/当前产业/);
+  }finally{db.close();}
+});
 test("fifth-position company reads L1 importance, confirmed edits affect fingerprints, settings persist",()=>{
   const {db,technologyId}=fixture();
   try {
@@ -171,6 +193,10 @@ test("A-share display suffix and a shared product alias retain the company's cit
     assert.equal(input.importance,"L1");
     assert.equal(input.nodes.length,1);
     assert.equal(latestStagedDirection(input.products)?.currentStage,"E");
+    db.prepare("UPDATE stock_profiles SET company_name='京东方科技集团股份有限公司' WHERE id='p'").run();
+    const legalNameInput=opportunityInputs(db,"p");
+    assert.equal(legalNameInput.nodes.length,1);
+    assert.equal(legalNameInput.importance,"L1");
   }finally{db.close();}
 });
 test("mixed L2/L3 roles use the participant map's L2 importance and repair old opportunity display",()=>{

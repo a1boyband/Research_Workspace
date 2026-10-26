@@ -7,6 +7,8 @@ import { factorSnapshot } from "./opportunity-factor-store";
 import { FACTOR_VERSION, stageReference } from "./opportunity-factor";
 import { opportunityInputs } from "./opportunity-factor-context";
 import { loadOpportunitySkill } from "./opportunity-skill";
+import { technicalBuyLevels, type OpportunityTechnical } from "./opportunity-technical";
+import { historyUrl } from "./opportunity-factor-market";
 
 type Row = Record<string, any>;
 // Earlier evidence remains usable; old pricing must be recomputed under the new start-date rule.
@@ -33,6 +35,20 @@ export function stockSnapshot(db: DatabaseSync) {
   const revisions = (db.prepare("SELECT * FROM stock_profile_revisions WHERE status='pending' ORDER BY created_at DESC").all() as Row[])
     .map((row) => ({ id: String(row.id), profileId: String(row.profile_id), proposed: parse(row.proposed_json, {} as StockProfile), reason: String(row.reason), createdAt: String(row.created_at) }));
   const factors=factorSnapshot(db);
+  const technicals: Record<string, OpportunityTechnical> = {};
+  const analyzedTickers = new Set(profiles.filter((profile) => factors.opportunityResults.some(
+    (record) => record.profileId === profile.id)).map((profile) => profile.ticker));
+  const cachedPrice = db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?");
+  for (const ticker of analyzedTickers) {
+    const secid=`${ticker.startsWith("6") ? "1" : "0"}.${ticker}`;
+    const cached=cachedPrice.get(`qfq-price-v1:${secid}`) as {payload_json:string;fetched_at:string}|undefined;
+    if (!cached) continue;
+    try {
+      const history=parse(cached.payload_json, {bars:[] as {date:string;close:number}[]});
+      const summary=technicalBuyLevels(history.bars,historyUrl(secid),cached.fetched_at);
+      if (summary) technicals[ticker]=summary;
+    } catch { /* Damaged cache is not a source for price levels. */ }
+  }
   const startDates=new Map(factors.opportunityStartDates.map(row=>[row.profileId,row.startDate]));
   let skillHash="";
   if(factors.opportunityResults.some(r=>r.skillHash))try {skillHash=loadOpportunitySkill().hash;}catch {/* Changed or missing skill requires fresh analysis. */}
@@ -56,7 +72,7 @@ export function stockSnapshot(db: DatabaseSync) {
       skillChanged || (record.startDateOverride||null)!==(startDates.get(record.profileId)||null) ||
       Boolean(record.pricing && !record.pricing.requestedStartDate);
   }
-  return { ...factors, profiles, quotes, revisions,
+  return { ...factors, profiles, quotes, revisions, technicals,
     watches: watches.map((row) => ({ technologyId: String(row.technology_id), ticker: String(row.ticker), watched: Boolean(row.watched), firstWatchedAt: String(row.first_watched_at) })) };
 }
 

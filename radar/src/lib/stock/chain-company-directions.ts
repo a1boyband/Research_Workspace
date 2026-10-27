@@ -83,3 +83,15 @@ export function latestStagedDirection(directions: CompanyChainDirection[]) {
     .filter((entry): entry is { direction: CompanyChainDirection; currentStage: string; stageFromDisplay: boolean } => entry.currentStage !== null)
     .sort((a, b) => b.currentStage.localeCompare(a.currentStage) || a.direction.id.localeCompare(b.direction.id))[0] || null;
 }
+
+/** Opportunity pricing may use an existing company node at the neutral A factor while its stage is unknown. */
+export function opportunityDirection(directions: CompanyChainDirection[]) {
+  const evidenced=latestStagedDirection(directions);
+  if(evidenced)return {...evidenced,stageAssumed:false};
+  const stagePriority:Record<string,number>={product:5,process:4,equipment:3,material:2,application:1};
+  const fallback=[...directions].sort((a,b)=>{
+    const sourced=(direction:CompanyChainDirection)=>direction.actors.filter(actor=>actor.sourceUrls?.some(url=>/^https:\/\//i.test(url))).length;
+    return sourced(b)-sourced(a)||(stagePriority[b.stage]||0)-(stagePriority[a.stage]||0)||a.id.localeCompare(b.id);
+  })[0];
+  return fallback?{direction:fallback,currentStage:null,stageFromDisplay:false,stageAssumed:true}:null;
+}

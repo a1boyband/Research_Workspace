@@ -56,16 +56,15 @@ export function technicalBuyPoints(technical: OpportunityTechnical | undefined, 
   settings: OpportunitySettings, realPrice: number | null, quoteAsOf: string | null, today = new Date()) {
   const assessment=factorPriceScenario(record,settings,realPrice,null,today).assessment;
   if (!technical || !realPrice || realPrice<=0 || !Number.isFinite(realPrice) ||
-    !quoteAsOf || technical.asOf!==quoteAsOf || assessment.score<60 || assessment.q==null ||
+    !quoteAsOf || assessment.score<60 || assessment.q==null ||
     !assessment.zone || technical.levels.length!==3) return [];
   const momentum=technical.rsi14>=70 ? "RSI(14)处于超买区，等待回落确认" :
     technical.rsi14<=30 ? "RSI(14)处于超卖区，等待止跌确认" : "RSI(14)处于中性区，观察支撑是否有效";
-  const sameBenchmarkDate=record.pricing?.asOf===quoteAsOf;
   return technical.levels.map((level) => {
     const price=level.price*realPrice/technical.latestClose;
-    const q=sameBenchmarkDate?factorPriceScenario(record,settings,realPrice,price,today).assessment.q:null;
+    const q=factorPriceScenario(record,settings,realPrice,price,today).assessment.q;
     return {horizon:level.horizon,price,q,method:level.method,momentum,
       inGoldenZone:q!=null&&q<=0,
-      reason:`${level.method}；${momentum}。${!sameBenchmarkDate?"产业基准与真实行情不同日，Q 待重算。":q!=null&&q<=0?"同日产业基准下 Q 不高于 0。":"同日产业基准下 Q 仍高于 0，需继续等待。"}`};
+      reason:`${level.method}；${momentum}。${q!=null&&q<=0?"本轮最新产业基准下 Q 不高于 0。":"本轮最新产业基准下 Q 仍高于 0，需继续等待。"}`};
   });
 }

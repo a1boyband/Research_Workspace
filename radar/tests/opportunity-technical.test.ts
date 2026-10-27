@@ -37,9 +37,9 @@ test("buy points use the real quote, known price dates, K-line ranges and RSI",(
   assert.match(points[0].reason,/RSI\(14\)/);
   const olderBenchmark=technicalBuyPoints(technical,{...record,pricing:{...record.pricing!,asOf:"2026-10-22"}},settings,36,asOf,today);
   assert.equal(olderBenchmark.length,3);
-  assert.equal(olderBenchmark[0].q,null);
-  assert.match(olderBenchmark[0].reason,/不同日/);
-  assert.deepEqual(technicalBuyPoints(technical,record,settings,36,"2026-10-22",today),[]);
+  assert.ok(olderBenchmark[0].q!=null);
+  assert.match(olderBenchmark[0].reason,/最新产业基准/);
+  assert.equal(technicalBuyPoints(technical,record,settings,36,"2026-10-22",today).length,3);
   assert.deepEqual(technicalBuyPoints(technical,record,{...settings,expectation:0},36,asOf,today),[]);
   assert.deepEqual(technicalBuyPoints(technical,{...record,pricing:{...record.pricing!,industryExcess:null}},settings,36,asOf,today),[]);
 });

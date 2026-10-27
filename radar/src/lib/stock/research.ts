@@ -6,12 +6,14 @@ import { directFetch } from "../server/direct-fetch";
 import { askModel, loadProfile } from "../v2/ai";
 import { candidateDecisionSummary, type CandidateLeader } from "../v2/candidate-summary";
 import { buildParticipantTiers } from "../v2/industry-participants";
+import { participantAdditions, type ParticipantLayout } from "../v2/industry-map-edits";
 import { analysisFingerprint, readAnalysisCache, writeAnalysisCache } from "../v2/incremental-cache";
 import { collect, completeJobStep, enqueue, evidenceBlock, planJobSteps, portraitCitations, progress } from "../v2/research";
 import { normalizeAShareTicker } from "./a-share";
 import { participantEvidenceHash, readIdentityCheck, saveIdentityCheck } from "./identity-cache";
-import { resolveStockIdentity, selectParticipantStocks, type StockCandidate } from "./participant-selection";
+import { resolveStockIdentity, selectParticipantStocks, stockParticipantNames, type StockCandidate } from "./participant-selection";
 import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stock-market";
+import { MarketConnectionError } from "./opportunity-factor-market";
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
 import { everWatchedTickers, markQuoteError, saveQuote, upsertStockProfile, type StockProfile } from "./store";
 import { refreshResearchRsshub, researchContext } from "../v2/research-context";
@@ -25,7 +27,9 @@ const proofUrls = (value: Row, sources: Awaited<ReturnType<typeof collect>>) => 
 async function quoteJson(url: string): Promise<Row> {
   const options: RequestInit = { signal: AbortSignal.timeout(20_000), redirect: "manual", cache: "no-store",
     headers: { Accept: "application/json", "User-Agent": "TechnologyRadar/2.0 (local research)" } };
-  let response = await directFetch(url, options);
+  let response:Response;
+  try { response=await directFetch(url, options); }
+  catch(error) { throw new MarketConnectionError(new URL(url).hostname,error); }
   if ([301, 302, 307, 308].includes(response.status)) {
     const location = response.headers.get("location");
     const target = location ? new URL(location, url) : null;
@@ -35,7 +39,8 @@ async function quoteJson(url: string): Promise<Row> {
       target.search !== original.search || target.username || target.password || target.port || target.hash)
       throw new Error("行情源跳转到未授权地址");
     await response.body?.cancel();
-    response = await directFetch(target.toString(), { ...options, redirect: "error" });
+    try { response = await directFetch(target.toString(), { ...options, redirect: "error" }); }
+    catch(error) { throw new MarketConnectionError(target.hostname,error); }
   }
   if (!response.ok) throw new Error(`行情源返回 HTTP ${response.status}`);
   const body = await response.text();
@@ -57,6 +62,22 @@ export async function refreshOpportunityQuote(db: DatabaseSync, ticker: string,
     markQuoteError(db, ticker, reason);
     throw new Error(`股票 ${ticker} 行情更新失败：${reason}`);
   }
+}
+
+/** Use the price already shown in the app while it is still a recent trading close. */
+export async function ensureOpportunityQuote(db: DatabaseSync, ticker: string,
+  load: (ticker: string) => Promise<StockQuote> = fetchStockQuote, now=new Date()) {
+  const stored=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(ticker) as {payload_json:string}|undefined;
+  if(stored)try {
+    const quote=JSON.parse(stored.payload_json) as StockQuote;
+    const age=(now.getTime()-Date.parse(`${quote.asOf}T00:00:00Z`))/86400000;
+    if(quote.ticker===ticker&&quote.priceCny!=null&&Number.isFinite(quote.priceCny)&&quote.priceCny>0&&age>=0&&age<=7) {
+      db.prepare("UPDATE stock_quotes SET last_error=NULL WHERE ticker=?").run(ticker);
+      return quote;
+    }
+  }catch {/* Invalid saved quote requires a fresh fetch. */}
+  await refreshOpportunityQuote(db,ticker,load);
+  return JSON.parse((db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(ticker) as {payload_json:string}).payload_json) as StockQuote;
 }
 
 export function startStockQuoteRefresh(db: DatabaseSync) {
@@ -157,9 +178,21 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
   catch { /* Retain actors from the saved portrait. */ }
   const tiers = buildParticipantTiers(String(technology.name), summary.leaders, aiLeaders,
     Array.isArray(portrait.actors) ? portrait.actors : []);
-  const participants = [...new Map(tiers.flatMap((tier) => tier.companies)
+  const generatedParticipants = [...new Map(tiers.flatMap((tier) => tier.companies)
     .sort((a, b) => Number(b.status !== "candidate") - Number(a.status !== "candidate"))
     .map((item) => [item.name.normalize("NFKC").trim().toLocaleLowerCase(), item.name])).values()];
+  const actors = Array.isArray(portrait.actors) ? portrait.actors : [];
+  const edit = db.prepare("SELECT data_json FROM industry_map_edits WHERE technology_id=? AND panel='participants' AND confirmed=1")
+    .get(technologyId) as { data_json: string } | undefined;
+  let confirmed: ParticipantLayout | null = null;
+  if (edit) {
+    try {
+      const parsed = JSON.parse(edit.data_json) as ParticipantLayout;
+      if (Array.isArray(parsed.tiers) && parsed.tiers.every((tier) => Array.isArray(tier.companies))) confirmed = parsed;
+    } catch { /* Invalid old manual layout falls back to the generated portrait. */ }
+  }
+  const participants = stockParticipantNames(generatedParticipants, confirmed,
+    confirmed ? participantAdditions(confirmed, actors).map((item) => item.company.name) : []);
   if (!participants.length) throw new Error("当前产业画像尚无产业参与者，请先补充产业链画像");
   return enqueue(db, "stock-portrait", technologyId, async (jobId) => {
     await refreshResearchRsshub(db, technologyId);
@@ -177,7 +210,6 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     const knownNames = new Set(selectParticipantStocks(participants, [], current, watched, participants.length).map((item) => item.name));
     const unknown = participants.filter((name) => !knownNames.has(name));
     const needsScreen: string[] = [];
-    const actors = Array.isArray(portrait.actors) ? portrait.actors : [];
     for (const name of unknown) {
       const check = readIdentityCheck(db, technologyId, name, participantEvidenceHash(name, actors));
       if (check?.status === "confirmed") discovered.push(check.candidate);
@@ -237,11 +269,10 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     for (const [index, item] of eligible.entries()) {
       progress(db, jobId, `逐家公司机会分析 ${index + 1}/${eligible.length}`);
       try {
-        const gaps:string[]=[];
-        try {await refreshOpportunityQuote(db,String(item.ticker));}catch(error){assertJobActive();gaps.push(String(error));}
-        if (!await analyzeFactorOpportunity(db, jobId, String(item.id), false, gaps)) skipped.push(`${item.ticker}：机会分析数据待补充`);
+        await ensureOpportunityQuote(db,String(item.ticker));
+        if (!await analyzeFactorOpportunity(db, jobId, String(item.id), false)) skipped.push(`${item.ticker}：机会分析数据待补充`);
       }
-      catch (error) { skipped.push(`${item.ticker}：估值失败`); }
+      catch (error) { assertJobActive();skipped.push(`${item.ticker}：${error instanceof Error?error.message:String(error)}`); }
       finally { completeJobStep(db, jobId); }
     }
     if (skipped.length) {
@@ -259,11 +290,9 @@ export function startStockOpportunity(db: DatabaseSync, profileId: string) {
   return enqueue(db, "stock-opportunity", profileId, async (jobId) => {
     planJobSteps(db, jobId, 6);
     progress(db, jobId, `更新 ${target.ticker} 股票行情`);
-    const gaps: string[] = [];
-    try { await refreshOpportunityQuote(db, String(target.ticker)); }
-    catch (error) { assertJobActive(); gaps.push(error instanceof Error ? error.message : String(error)); }
+    await ensureOpportunityQuote(db, String(target.ticker));
     completeJobStep(db, jobId);
-    const saved = await analyzeFactorOpportunity(db, jobId, profileId, true, gaps);
+    const saved = await analyzeFactorOpportunity(db, jobId, profileId, true);
     return saved ? undefined : "insufficient";
   }, { lockKey: String(target.technology_id) });
 }

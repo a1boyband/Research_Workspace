@@ -60,16 +60,16 @@ export function stockSnapshot(db: DatabaseSync) {
     }
     const input=inputs.get(record.profileId);
     // Recalculate the presentation copy from its saved stage; keep the historical row intact.
-    record.stageReference=stageReference(record.stage);
+    record.stageReference=stageReference(record.stage||record.stageAssumption||null);
     // Importance is a live participant attribute; recompute b without another paid AI scan
     // when the rest of the research inputs still match the saved result.
     const importanceOnlyChanged=!!input && record.inputFingerprint===input.fingerprintForImportance(record.importance);
     if(importanceOnlyChanged)record.importance=input.importance;
     const skillChanged=Boolean(record.skillHash&&record.skillHash!==skillHash&&
       !(compatibleEvidenceSkillHashes.has(record.skillHash)&&skillHash===startDateSkillHash));
-    record.contextChanged=record.version!==FACTOR_VERSION ||
-      (!importanceOnlyChanged && record.inputFingerprint!==input?.inputFingerprint) ||
-      skillChanged || (record.startDateOverride||null)!==(startDates.get(record.profileId)||null) ||
+    record.ruleChanged=record.version!==FACTOR_VERSION || skillChanged;
+    record.contextChanged=(!importanceOnlyChanged && record.inputFingerprint!==input?.inputFingerprint) ||
+      (record.startDateOverride||null)!==(startDates.get(record.profileId)||null) ||
       Boolean(record.pricing && !record.pricing.requestedStartDate);
   }
   return { ...factors, profiles, quotes, revisions, technicals,

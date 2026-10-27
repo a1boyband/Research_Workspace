@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ReactFlow, Background, Controls, MarkerType, type Edge, type Node } from "@xyflow/react";
 import { ExternalLink } from "lucide-react";
 import type { ChainItem, ChainScene, ChainStage } from "@/lib/v2/industry-chain";
-import { parseMapEdit, type ChainLayout, type MapEditRow } from "@/lib/v2/industry-map-edits";
+import { chainCompanyLabelKey, parseMapEdit, type ChainLayout, type MapEditRow } from "@/lib/v2/industry-map-edits";
 
 const columns: { key: ChainStage; title: string }[] = [
   { key: "material", title: "上游 · 材料" },
@@ -38,7 +38,14 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
   };
   const updateScene = (patch: Partial<ChainScene>) => setLayout((current) => ({ ...current, scenes: current.scenes.map((item) => item.id === scene.id ? { ...item, ...patch } : item) }));
   const updateItem = (itemId: string, patch: Partial<ChainItem>) => setLayout((current) => ({ ...current, scenes: current.scenes.map((item) => item.id === scene.id ? {
-    ...item, items: item.items.map((entry) => entry.id === itemId ? { ...entry, ...patch, status: "manual" as const, sourceUrls: [], routeIds: [], historicalCompanies: [] } : entry),
+    ...item, items: item.items.map((entry) => {
+      if(entry.id!==itemId)return entry;
+      const nextNames=patch.companies?.map(name=>name.trim()).filter(Boolean);
+      const dismissed=nextNames ? [...new Set([...(entry.dismissedCompanies||[]),
+        ...entry.companies.filter(name=>!nextNames.some(next=>chainCompanyLabelKey(next)===chainCompanyLabelKey(name)))]
+        .filter(name=>!nextNames.some(next=>chainCompanyLabelKey(next)===chainCompanyLabelKey(name))))] : entry.dismissedCompanies;
+      return { ...entry, ...patch, dismissedCompanies:dismissed, status: "manual" as const, sourceUrls: [], routeIds: [], historicalCompanies: [] };
+    }),
     links: item.links?.filter((link) => link.source !== itemId && link.target !== itemId),
   } : item) }));
   const addItem = (stage: ChainStage) => {

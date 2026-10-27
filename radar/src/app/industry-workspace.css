@@ -59,11 +59,9 @@
 .research-leader-detail p { margin: 0; }
 .research-catalyst-list { margin: 0; padding-left: 18px; color: #536b60; font-size: 11px; line-height: 1.4; }
 .research-catalyst-list li + li { margin-top: 4px; }
-.research-contrarian-list { margin: 0; padding-left: 18px; color: #263e33; font-size: 12px; line-height: 1.45; }
-.research-contrarian-list li + li { margin-top: 9px; padding-top: 8px; border-top: 1px solid #e2ebe5; }
-.research-contrarian-list strong { display: block; font-size: 13px; }
-.research-contrarian-list p { margin: 3px 0; overflow-wrap: anywhere; }
-.research-contrarian-list small { color: #667c72; }
+.research-index-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.research-index-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 7px 9px; border: 1px solid #bad5c6; border-radius: 7px; background: #e8f3ee; color: #17664f; font-size: 12px; }
+.research-index-chips small { color: #60766b; font-size: 10px; }
 .research-section { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 24px 0 11px; scroll-margin-top: 16px; }
 .research-section h3 { margin: 0; font-size: 16px; }
 .research-section > small,.research-section .research-tools { color: #667c72; font-size: 11px; }

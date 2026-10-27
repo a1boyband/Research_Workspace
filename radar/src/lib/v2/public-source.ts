@@ -1,10 +1,33 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { assertJobActive, jobSignal } from "./ai-runtime";
 
 const MAX_HTML_BYTES = 2_000_000;
 const MAX_PDF_BYTES = 15_000_000;
+
+export function decodePublicHtml(bytes: Uint8Array, contentType = "", contentEncoding = "") {
+  let body = Buffer.from(bytes);
+  const encoding = contentEncoding.trim().toLowerCase();
+  if (encoding === "gzip") body = gunzipSync(body);
+  else if (encoding === "deflate") body = inflateSync(body);
+  else if (encoding === "br") body = brotliDecompressSync(body);
+  else if (encoding && encoding !== "identity") throw new Error(`不支持的网页压缩格式：${encoding}`);
+  if (body.length > MAX_HTML_BYTES) throw new Error("解压后网页超过 2 MB");
+  const head = body.subarray(0, 8192).toString("latin1");
+  const declared = /charset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1] ||
+    /<meta\b[^>]*charset\s*=\s*["']?([\w-]+)/i.exec(head)?.[1] ||
+    /<meta\b[^>]*content\s*=\s*["'][^"']*charset\s*=\s*([\w-]+)/i.exec(head)?.[1];
+  const charset = declared?.toLowerCase() === "gb2312" ? "gb18030" : declared || "utf-8";
+  try {
+    return new TextDecoder(charset, { fatal: true }).decode(body);
+  } catch (error) {
+    if (declared) throw new Error(`网页声明 ${declared}，但正文无法按该编码解码：${String(error)}`);
+    try { return new TextDecoder("gb18030", { fatal: true }).decode(body); }
+    catch { throw new Error("网页正文无法按 UTF-8 或 GB18030 解码"); }
+  }
+}
 
 export async function extractPdfText(bytes: Uint8Array) {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -95,6 +118,7 @@ function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title
         family: 4,
         headers: {
           Accept: "text/html, text/plain, application/pdf",
+          "Accept-Encoding": "identity",
           "User-Agent": "TechnologyRadar/2.0",
         },
         lookup: (hostname, _options, callback) => {
@@ -157,7 +181,11 @@ function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title
             extractPdfText(bytes).then((content) => resolve({ title: "", content }), reject);
             return;
           }
-          const html = Buffer.concat(chunks).toString("utf8");
+          let html: string;
+          try {
+            html = decodePublicHtml(Buffer.concat(chunks), contentType,
+              String(response.headers["content-encoding"] || ""));
+          } catch (error) { reject(error); return; }
           if (/<title>[^<]*(?:验证|captcha|access denied)/i.test(html)) {
             reject(new Error("获取到验证页"));
             return;

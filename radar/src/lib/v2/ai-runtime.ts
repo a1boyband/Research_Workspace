@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 
-type Context = { db: DatabaseSync; id: string; controller: AbortController; requests: number; tokens: number; tokenLimit: number; requestLimit: number };
+type Context = { db: DatabaseSync; id: string; controller: AbortController; tokens: number; tokenLimit: number };
 const context = new AsyncLocalStorage<Context>();
 export function jobSignal() { return context.getStore()?.controller.signal; }
 export function metricsSchema(db: DatabaseSync) {
@@ -28,20 +28,17 @@ export function assertJobActive() {
 }
 export function requestSignal(timeout: number) {
   const c = context.getStore(); assertJobActive();
-  if (c && ++c.requests > c.requestLimit) throw new Error(`任务已达到 ${c.requestLimit} 次请求预算，已完成结果保留`);
   return c ? AbortSignal.any([c.controller.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
 }
 export async function withJobBudget<T>(db: DatabaseSync, id: string, work: () => Promise<T>) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error("任务达到 45 分钟总时限，已完成结果保留")), 45 * 60000);
-  // Whole-job token usage is metered, but does not stop multi-company research.
-  try { return await context.run({db,id,controller,requests:0,tokens:0,tokenLimit:Infinity,requestLimit:120}, work); }
-  finally { clearTimeout(timer); }
+  // Whole-job usage is metered; completion depends on work and per-request timeouts.
+  return context.run({db,id,controller,tokens:0,tokenLimit:Infinity}, work);
 }
-/** Each company scan has its own request budget; the deadline remains job-wide. */
+/** Each company scan has its own token budget. */
 export async function withJobBudgetSegment<T>(work: () => Promise<T>, tokenLimit = 150000) {
   const parent = context.getStore();
   if (!parent) return work();
   assertJobActive();
-  return context.run({ ...parent, tokens: 0, requests: 0, tokenLimit, requestLimit: 30 }, work);
+  return context.run({ ...parent, tokens: 0, tokenLimit }, work);
 }

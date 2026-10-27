@@ -20,7 +20,6 @@ type Portrait = {
   bottlenecks?: Row[];
   routes?: Row[];
   actors?: Row[];
-  contrarian?: Array<{ title: string; consensus: string; thesis: string; test: string; sourceUrls: string[] }>;
   sourceStatus?: string;
 };
 const STAGES = "ABCDEFGHIJK".split("");
@@ -49,14 +48,16 @@ function CommercialNecessityPanel({ name, view }: { name: string; view: Necessit
   </section>;
 }
 
-export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, evidence, jobs, portraitRuns, selectedId, onSelect, activeJob, activeStageJob, busy, onAnalyze, onSaveMap }: {
+export function IndustryWorkspace({ technologies, domains, portraits, industryIndexLinks, mapEdits, evidence, jobs, portraitRuns, selectedId, onSelect, activeJob, activeStageJob, busy, onAnalyze, onSaveMap }: {
   technologies: Row[]; domains: Row[]; portraits: Row[]; mapEdits: MapEditRow[]; evidence: Row[]; jobs: Row[]; portraitRuns: Row[];
+  industryIndexLinks: {technologyId:string;indexId:string}[];
   selectedId: string; onSelect: (id: string) => void; activeJob?: Row; activeStageJob?: Row; busy: boolean; onAnalyze: (id: string) => void;
   onSaveMap: (id: string, panel: MapPanel, layout: DemandLayout | ParticipantLayout | ChainLayout, confirmed: boolean) => Promise<unknown>;
 }) {
   const watched = technologies.filter((item) => item.watch_state === "watched");
   const technology = watched.find((item) => item.id === selectedId) || watched[0];
   const [selectionRestored, setSelectionRestored] = useState(false);
+  const [linkedIndices,setLinkedIndices] = useState<{id:string;name:string;kind:string}[]>([]);
   useEffect(() => {
     if (selectionRestored || !watched.length) return;
     const lastId = window.localStorage.getItem("radar-v2-last-watched-industry");
@@ -70,6 +71,15 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
     else window.localStorage.setItem("radar-v2-last-watched-industry", technology.id);
   }, [selectionRestored, selectedId, technology?.id, onSelect]);
   const saved = portraits.find((item) => item.technology_id === technology?.id);
+  const linkedIds = industryIndexLinks.filter(link=>link.technologyId===technology?.id).map(link=>link.indexId).join(",");
+  useEffect(()=>{
+    if(!technology?.id){setLinkedIndices([]);return;}
+    let active=true;
+    fetch(`/api/v2/industry-indices?technologyId=${encodeURIComponent(technology.id)}`,{cache:"no-store"})
+      .then(response=>response.json()).then(body=>{if(active)setLinkedIndices(Array.isArray(body.items)?body.items:[]);})
+      .catch(()=>{if(active)setLinkedIndices([]);});
+    return ()=>{active=false;};
+  },[technology?.id,linkedIds]);
   const portrait = useMemo(() => parsePortrait(saved?.portrait_json), [saved?.portrait_json]);
   const actors = portrait.actors || [];
   const domain = domains.find((item) => item.id === technology?.domain_id);
@@ -99,11 +109,13 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
   const stageProgress = String(activeStageJob?.progress || "").match(/逐篇研判\s+(\d+)\/(\d+)/);
   const stageDone = Number(stageProgress?.[1] || 0);
   const stageTotal = Number(stageProgress?.[2] || 0);
+  const stageRunning = activeStageJob?.status === "running";
+  const analysisBusy = Boolean(activeJob || activeStageJob);
   return <div className="research-workspace">
     <div className="research-top"><div><div className="research-eyebrow">INDUSTRY INTELLIGENCE / INDUSTRIAL RESEARCH</div><h2>产业研究工作台</h2><p>产业需求 → 产业参与者 → 商业必要性</p></div><div className="research-tools"><select aria-label="选择已观察的研究方向" value={technology?.id || ""} disabled={!watched.length} onChange={(event) => onSelect(event.target.value)}>{!watched.length && <option value="">暂无已观察产业</option>}{watched.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div></div>
     {!watched.length && <div className="research-alert">请先在产业候选池将一个产业方向加入观察，再进行产业研究。</div>}
     {technology && <>
-      <div className="research-hero"><div><div className="research-pills"><span className="blue">{domain?.name || "产业研究"}</span><span>已加入观察</span></div><h3>{technology.name} · 产业研究</h3><p>{technology.definition || "产业方向介绍待补充。"}</p><small>研究原则：需求已验证 ≠ 某条技术路线胜出 ≠ 具体公司盈利兑现</small></div><div className="research-hero-actions"><button type="button" className="research-primary" disabled={busy || Boolean(activeJob)} aria-busy={Boolean(activeJob)} onClick={() => onAnalyze(technology.id)}><RefreshCw size={15} aria-hidden="true" />{activeJob ? running ? "画像分析中" : "画像排队中" : busy ? "提交中" : saved ? "重新生成画像" : "AI 分析画像"}</button><small>上次生成：{lastGenerated || "尚未生成"}</small></div></div>
+      <div className="research-hero"><div><div className="research-pills"><span className="blue">{domain?.name || "产业研究"}</span><span>已加入观察</span></div><h3>{technology.name} · 产业研究</h3><p>{technology.definition || "产业方向介绍待补充。"}</p><small>研究原则：需求已验证 ≠ 某条技术路线胜出 ≠ 具体公司盈利兑现</small></div><div className="research-hero-actions"><button type="button" className="research-primary" disabled={busy || analysisBusy} aria-busy={analysisBusy} title={activeStageJob ? "企业产业阶段逐篇研判完成后可重新生成画像" : undefined} onClick={() => onAnalyze(technology.id)}><RefreshCw size={15} aria-hidden="true" />{activeJob ? running ? "画像分析中" : "画像排队中" : activeStageJob ? stageRunning ? "阶段研判中" : "阶段研判排队中" : busy ? "提交中" : saved ? "重新生成画像" : "AI 分析画像"}</button><small>上次生成：{lastGenerated || "尚未生成"}</small></div></div>
       {activeJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
         <div className="research-job-progress-head"><strong>{running ? "画像分析进度" : "画像排队中"}</strong>
           <span>{stepTotal > 0 ? `已完成 ${stepCompleted}/${stepTotal} · 剩余 ${stepTotal - stepCompleted} 项` : "开始后显示任务数"}</span></div>
@@ -139,8 +151,8 @@ export function IndustryWorkspace({ technologies, domains, portraits, mapEdits, 
           {selectedLeader ? <div className="research-leader-detail"><b>{selectedLeader.name} · {leaderRole(selectedLeader.influence)}</b><p>{selectedLeader.scope}</p><small>{selectedLeader.basis}</small>{cite(selectedLeader.sourceUrls)}</div> : <small>人工指定的企业同步展示；点击企业查看角色依据</small>}
         </article>
         <article className="research-metric-card">
-          <div className="research-metric-title"><h4>产业反共识</h4><span>{Math.min(portrait.contrarian?.length || 0, 2)} 项判断</span></div>
-          {portrait.contrarian?.length ? <ol className="research-contrarian-list">{portrait.contrarian.slice(0, 2).map((item, index) => <li key={`${item.title}-${index}`}><strong>{item.title}</strong><p><b>常见预期：</b>{item.consensus}</p><p><b>反向判断：</b>{item.thesis}</p><small>验证：{item.test}</small>{cite(item.sourceUrls)}</li>)}</ol> : <p>暂无带来源的反共识判断；重新生成画像后研判。</p>}
+          <div className="research-metric-title"><h4>产业指数</h4><span>{linkedIndices.length} 个已关联</span></div>
+          {linkedIndices.length ? <div className="research-index-chips">{linkedIndices.map(item=><span key={item.id} title={item.id}>{item.name}<small>{item.kind==="concept"?"概念":"行业"}</small></span>)}</div> : <p>尚未关联产业指数。请在产业发现 → 产业指数中选择。</p>}
         </article>
       </div>
 

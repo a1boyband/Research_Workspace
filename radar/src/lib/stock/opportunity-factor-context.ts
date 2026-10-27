@@ -6,6 +6,7 @@ import { mergeConfirmedChain, participantImportance, type ChainLayout, type Part
 import { chainCompanyKey, companyChainDirections, resolveChainCompanyName } from "./chain-company-directions";
 import { companyStageNodes, companyStageRows, withCompanyStages } from "../v2/company-stage";
 import type { FactorRecord } from "./opportunity-factor";
+import { linkedIndustryIndices } from "../v2/industry-indices";
 type Row=Record<string,any>;
 const parse=<T>(value:unknown,fallback:T):T=>{try{return JSON.parse(String(value)) as T;}catch{return fallback;}};
 export function opportunityInputs(db: DatabaseSync, profileId: string) {
@@ -29,7 +30,8 @@ export function opportunityInputs(db: DatabaseSync, profileId: string) {
     .map(n=>[`${n.stage}:${chainCompanyKey(n.title)}`,n])).values()];
   const products=companyChainDirections(chain,String(industryCompany),actors)
     .map(item=>({ ...item, name:item.label }));
-  const fingerprintForImportance=(level:FactorRecord["importance"])=>createHash("sha256").update(JSON.stringify({source:"industry-chain-latest-stage-v2",portraitVersion:saved?.version,actors,importance:level,nodes,products:products.map(p=>p.id),demandEdit:demandEdit?.data_json})).digest("hex");
+  const benchmarkIds=linkedIndustryIndices(db,String(row.technology_id)).map(item=>[item.id,item.name]);
+  const fingerprintForImportance=(level:FactorRecord["importance"])=>createHash("sha256").update(JSON.stringify({source:"industry-chain-latest-stage-v3",portraitVersion:saved?.version,actors,importance:level,nodes,products:products.map(p=>p.id),demandEdit:demandEdit?.data_json,benchmarkIds})).digest("hex");
   const inputFingerprint=fingerprintForImportance(importance);
   return {row,actors,importance,nodes,products,demand:parse<unknown>(demandEdit?.data_json,demand),inputFingerprint,fingerprintForImportance};
 }

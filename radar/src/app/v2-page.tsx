@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { TopicPlazaPage } from "./topic-plaza-page";
+import { IndustryIndexPage } from "./industry-index-page";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
 import { InformationLibrary, InformationSources, mergedMonitoringRows } from "./information-center";
@@ -39,6 +40,7 @@ type Data = {
   discoveries: Row[];
   discoveryProfiles: Row[];
   industryPortraits: Row[];
+  industryIndexLinks: {technologyId:string;indexId:string}[];
   industryMapEdits: MapEditRow[];
   evidence: Row[];
   legacyInformation: Row[];
@@ -65,6 +67,7 @@ const empty: Data = {
   discoveries: [],
   discoveryProfiles: [],
   industryPortraits: [],
+  industryIndexLinks: [],
   industryMapEdits: [],
   evidence: [],
   legacyInformation: [],
@@ -88,7 +91,7 @@ const sections = [
   {
     label: "产业发现",
     icon: Search,
-    children: ["产业候选池", "话题广场", "标签管理", "RSSHub路由"],
+    children: ["产业候选池", "话题广场", "产业指数", "标签管理", "RSSHub路由"],
   },
   {
     label: "产业研究",
@@ -810,6 +813,7 @@ export default function V2Page() {
               }}
             />
           )}
+          {view === "产业指数" && <IndustryIndexPage technologies={data.technologies.map(item=>({id:String(item.id),name:String(item.name),domain_id:String(item.domain_id)}))} domains={data.domains.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "标签管理" && (
             <Panel
               title="标签管理"
@@ -889,6 +893,7 @@ export default function V2Page() {
               technologies={data.technologies}
               domains={data.domains}
               portraits={data.industryPortraits}
+              industryIndexLinks={data.industryIndexLinks}
               mapEdits={data.industryMapEdits}
               evidence={data.evidence}
               jobs={data.jobs}

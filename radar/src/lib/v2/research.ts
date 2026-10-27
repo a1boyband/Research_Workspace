@@ -140,7 +140,7 @@ async function cachedSearch(db: DatabaseSync, profile: Profile, query: string, j
   return results;
 }
 export async function cachedFetch(db: DatabaseSync, profile: Profile, url: string, jobId: string) {
-  const key = `fetch:v3:${isOfficialDeepSeek(profile) ? profile.baseUrl : "public"}:${sha(url)}`;
+  const key = `fetch:v4:${isOfficialDeepSeek(profile) ? profile.baseUrl : "public"}:${sha(url)}`;
   const cached = db
     .prepare("SELECT result_json,created_at FROM research_cache WHERE key=?")
     .get(key) as Row | undefined;
@@ -189,9 +189,9 @@ export async function collect(
       const url = compact(item.url, 2000);
       if (!url || primary.has(url) || fallback.has(url)) continue;
       (rank < perQueryLimit ? primary : fallback).set(url, {
-        title: compact(item.title, 300),
+        title: String(item.title || "").includes("\uFFFD") ? "" : compact(item.title, 300),
         url,
-        summary: compact(item.summary || item.snippet, 1000),
+        summary: String(item.summary || item.snippet || "").includes("\uFFFD") ? "" : compact(item.summary || item.snippet, 1000),
         content: "",
         publisher: compact(item.site_name, 120),
         date: compact(item.date, 30),
@@ -206,8 +206,9 @@ export async function collect(
     if (originalCount >= targetOriginals) break;
     try {
       const page = await sourceFetcher(db, profile, item.url, jobId);
+      if (page.content.includes("\uFFFD")) throw new Error("网页正文包含解码替换字符");
       item.content = page.content.slice(0,200000);
-      item.title = page.title || item.title;
+      item.title = page.title && !page.title.includes("\uFFFD") ? page.title : item.title;
       if (item.content.length >= 80) originalCount++;
     } catch (error) {
       audit(db, "ai_job", jobId, "source_fetch_failed", { url: item.url, error: String(error) });
@@ -237,6 +238,7 @@ function addCitedEvidence(
 ) {
   const ids: string[] = [];
   for (const item of items) {
+    if (!item.title || item.title.includes("\uFFFD")) continue;
     try {
       if (classifyInformation(item.title) !== "important") {
         intakeInformation(db, { technologyId, title: item.title, url: item.url,
@@ -560,7 +562,7 @@ function sourcedPortraitItems(value: unknown, items: ResearchItem[], mapper: (ro
 
 export function validPortraitAnalysis(result: Row, sources: ResearchItem[]) {
   const claims: Row[] = [];
-  for (const key of ["driver", "bottlenecks", "counterEvidence", "routes", "comparison", "taskSuccess", "deploymentCost", "buyer", "yield", "cost", "contrarian"]) {
+  for (const key of ["driver", "bottlenecks", "counterEvidence", "routes", "comparison", "taskSuccess", "deploymentCost", "buyer", "yield", "cost"]) {
     const value = result?.[key];
     for (const item of Array.isArray(value) ? value : value ? [value] : []) {
       if (item && typeof item === "object" && Object.keys(item).length) claims.push(item);
@@ -572,6 +574,9 @@ export function validPortraitAnalysis(result: Row, sources: ResearchItem[]) {
 export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
   const watch = db.prepare("SELECT watch_state FROM technologies WHERE id=?").get(technologyId) as Row | undefined;
   if (watch?.watch_state !== "watched") throw new Error("只有已观察的产业方向可以生成产业研究画像");
+  const stageJob = db.prepare("SELECT id FROM ai_jobs WHERE kind='company-stage' AND subject_id=? AND status IN ('queued','running') LIMIT 1")
+    .get(technologyId) as Row | undefined;
+  if (stageJob) throw new Error("企业产业阶段逐篇研判尚未完成，请在当前产业的研判结束后重新生成画像");
   return enqueue(db, "industry-portrait", technologyId, async (jobId) => {
     const technology = db.prepare("SELECT t.*,d.name AS domain_name FROM technologies t JOIN domains d ON d.id=t.domain_id WHERE t.id=?")
       .get(technologyId) as Row | undefined;
@@ -680,7 +685,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       history,
       routeRaw.companies,
     );
-    planJobSteps(db, jobId, 9 + candidates.length);
+    planJobSteps(db, jobId, 8 + candidates.length);
     const freshActors: Row[] = [];
     const failedParts: string[] = [];
     let reusedCompanies = 0;
@@ -692,7 +697,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       db.prepare("INSERT INTO industry_portraits(id,technology_id,version,portrait_json,created_at) VALUES(?,?,?,?,?)")
         .run(id, technologyId, Number(latest.version) + 1, JSON.stringify({
           driver, bottlenecks, counterEvidence, routes, actors,
-          commercialNecessity: priorPortrait.commercialNecessity || {}, contrarian: priorPortrait.contrarian || [],
+          commercialNecessity: priorPortrait.commercialNecessity || {},
           coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
             companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
             companyLimitReached: candidates.length === 20, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
@@ -738,7 +743,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
                 context: `企业：${company}\n历史位置（不是本轮证据）：${JSON.stringify(previousPositions)}\n人工确认定位：${context || "无"}\n${evidenceBlock(bodySources, 5, company)}` });
               remember(sources);
             } catch (error) {
-              if (/token 预算|请求预算|45 分钟/.test(String(error))) throw error;
+              if (/token 预算/.test(String(error))) throw error;
               failedParts.push(`${company}：${String(error).slice(0, 160)}`);
               audit(db, "industry_portrait", technologyId, "company_research_failed", { company, error: String(error) });
             }
@@ -780,7 +785,6 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       } catch (error) {
         failedParts.push(`${group[0]}：${String(error).slice(0, 160)}`);
         audit(db, "industry_portrait", technologyId, "company_batch_failed", {batchNumber, companies: group, error: String(error)});
-        if (/45 分钟/.test(String(error))) throw error;
       }
       for (const _company of group) completeJobStep(db, jobId);
       saveBatchCheckpoint(batchNumber);
@@ -831,26 +835,12 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       } catch (error) { failedParts.push("商业经济性核查失败：" + String(error).slice(0,160)); audit(db, "industry_portrait", technologyId, "necessity_economics_failed", {error: String(error)}); }
     }
     completeJobStep(db, jobId);
-    const contrarianSources = [...new Map([...demandSources, ...routeSources, ...economicSources].map((item) => [item.url, item])).values()].slice(0, 6);
-    let contrarian: Row[] = [];
-    if (contrarianSources.length) {
-      try {
-        progress(db, jobId, "提炼最重要的反共识判断");
-        const raw = await askPortrait("industry-contrarian",
-          `针对「${name}」提出最多2条最重要、可证伪的反共识判断。先写普遍预期，再写公开资料支持的相反判断及会改变判断的验证条件。优先挑战商业化速度、替代方案、成本/良率或真实需求，不写泛泛风险，不把资料不足说成已证伪，不臆造市场共识。每条需有给定 URL 的逐字摘录；同质观点合并，证据不足可返回空数组。标题不超过24字，判断不超过90字。返回 JSON：{"contrarian":[{"title":"","consensus":"","thesis":"","test":"","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(contrarianSources, 4, "延期 失败 风险 替代 成本 竞争")}`, contrarianSources);
-        contrarian = sourcedPortraitItems(raw.contrarian, contrarianSources, (row, urls) => ({
-          title: portraitText(row.title, 24), consensus: portraitText(row.consensus, 90),
-          thesis: portraitText(row.thesis, 90), test: portraitText(row.test, 90), sourceUrls: urls,
-        }), 2).filter((row) => row.title && row.consensus && row.thesis && row.test);
-      } catch (error) { failedParts.push("反共识分析失败：" + String(error).slice(0,160)); audit(db, "industry_portrait", technologyId, "contrarian_failed", {error: String(error)}); }
-    }
-    completeJobStep(db, jobId);
-    const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity, contrarian,
+    const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity,
       coverage: {companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
         companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
         companyLimitReached: candidates.length === 20},
       sourceStatus: "正向资料自动入库；反向线索待人工核验" };
-    const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, ...contrarian, commercialNecessity.comparison, commercialNecessity.economics]
+    const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, commercialNecessity.comparison, commercialNecessity.economics]
       .flatMap((item) => item?.sourceUrls || []));
     const latest = db.prepare("SELECT coalesce(max(version),0) AS version FROM industry_portraits WHERE technology_id=?").get(technologyId) as Row;
     assertJobActive();

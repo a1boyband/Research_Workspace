@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
 import { everWatchedTickers, reviewStockRevision, setStockWatch, stockSnapshot, upsertStockProfile, type StockProfile } from "../src/lib/stock/store";
 import { scoreWinnerFactors, type WinnerFactors } from "../src/lib/stock/winner-scoring";
-import { refreshOpportunityQuote } from "../src/lib/stock/research";
+import { ensureOpportunityQuote, refreshOpportunityQuote } from "../src/lib/stock/research";
 import type { StockQuote } from "../src/lib/stock/stock-market";
 
 const factors = (technical = 75, theme = 75): WinnerFactors => ({
@@ -60,6 +60,10 @@ test("valuation refresh stores the selected stock quote before analysis and repo
     quoteUrl: "https://example.com/quote", historyUrl: "https://example.com/history", error: null };
   await refreshOpportunityQuote(db, "600000", async () => quote);
   assert.equal(stockSnapshot(db).quotes[0].marketCapCny100m, 100);
+  let loaded=false;
+  const reused=await ensureOpportunityQuote(db,"600000",async()=>{loaded=true;throw new Error("不应重新抓取");},new Date("2026-10-23T12:00:00Z"));
+  assert.equal(reused.priceCny,10);
+  assert.equal(loaded,false);
   await assert.rejects(refreshOpportunityQuote(db, "600000", async () => { throw new Error("行情源断开"); }), /行情更新失败/);
   assert.match(String(stockSnapshot(db).quotes[0].error), /行情源断开/);
   db.close();

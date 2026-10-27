@@ -1,6 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
 import { requestSignal } from "../v2/ai-runtime";
+
+export class MarketConnectionError extends Error {
+  constructor(source: string, cause: unknown) {
+    const nested=cause instanceof Error?cause.cause:null;
+    const code=nested&&typeof nested==="object"&&"code" in nested?String(nested.code):null;
+    super(`${source} 行情连接失败${code?` [${code}]`:""}，请稍后重试`);
+    this.name="MarketConnectionError";
+    this.cause=cause;
+  }
+}
 import { factorSchema } from "./opportunity-factor-store";
 import { FACTOR_VERSION, type DailyPrice, type FactorRecord } from "./opportunity-factor";
 
@@ -71,14 +81,22 @@ export function parseHistory(raw: unknown, secid: string) {
   if(!bars.length)throw new Error("历史行情没有有效交易日");
   return {bars,name:String(result.data.name||"")};
 }
-export async function fetchFactorHistory(db: DatabaseSync, secid: string) {
+export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceRefresh=false, currentAsOf?:string):Promise<ReturnType<typeof parseHistory>&{url:string;cacheFallback?:boolean}> {
   factorSchema(db);
   const url=historyUrl(secid);
   // Cache one consistent adjusted series for six hours, never append bars across adjustment bases.
   const cacheKey=`qfq-price-v1:${secid}`;
   const row=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
-  if(row&&Date.now()-Date.parse(row.fetched_at)<6*3600000)return {...JSON.parse(row.payload_json) as ReturnType<typeof parseHistory>,url};
-  const response=await directFetch(url,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"});
+  let cached:ReturnType<typeof parseHistory>|null=null;
+  if(row)try { cached=JSON.parse(row.payload_json) as ReturnType<typeof parseHistory>; } catch {/* Re-fetch a corrupt cache. */}
+  const current=!!cached&&!!currentAsOf&&cached.bars.at(-1)?.date===currentAsOf;
+  if(!forceRefresh&&cached&&(current||Date.now()-Date.parse(row!.fetched_at)<6*3600000))return {...cached,url};
+  let response:Response;
+  try { response=await directFetch(url,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"}); }
+  catch(error) {
+    if(forceRefresh&&current)return {...cached!,url,cacheFallback:true};
+    throw new MarketConnectionError(`历史日线 ${secid}`,error);
+  }
   if(!response.ok)throw new Error(`历史行情返回 HTTP ${response.status}`);
   const text=await response.text();if(text.length>4_000_000)throw new Error("历史行情响应过大");
   const parsed=parseHistory(JSON.parse(text),secid);

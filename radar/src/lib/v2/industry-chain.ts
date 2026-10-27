@@ -9,6 +9,7 @@ export type ChainItem = {
   detail: string;
   companies: string[];
   historicalCompanies?: string[];
+  dismissedCompanies?: string[];
   sourceUrls: string[];
   routeIds: string[];
   status: "sourced" | "to_verify" | "manual";

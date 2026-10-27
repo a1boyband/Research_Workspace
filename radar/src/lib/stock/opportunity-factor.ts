@@ -1,5 +1,5 @@
-/** V6.2 evidence schema; V6.3 scoring removes broker forecasts and uses stage rules. */
-export const FACTOR_VERSION = "opportunity-factor-v6.2";
+/** V6.5: model-scored node capability with an explicit neutral fallback. */
+export const FACTOR_VERSION = "opportunity-factor-v6.5";
 export type OpportunitySettings = { technologyId: string; expectation: number; windowDays: number; updatedAt: string };
 export type DailyPrice = { date: string; close: number };
 export type Association = { date: string; description: string; sourceUrl: string; quote: string };
@@ -7,14 +7,17 @@ export type FactorPricing = { baselineStart: string; baselineEnd: string; asOf: 
   basePrice: number; latestPrice: number; stockReturn: number; marketReturn: number;
   industryReturn: number | null; marketExcess: number; industryExcess: number | null;
   benchmarkName: string | null; benchmarkId: string | null; sourceUrls: string[]; eventAgeDays: number;
+  benchmarkIds?: string[]; benchmarkMode?: "single" | "average";
+  benchmarkAsOfDates?: string[];
+  baselineDates?: {stock:string;market:string;industry:string[]};
   requestedStartDate?: string; benchmarkFirstDate?: string | null; startDateMode?: "manual" | "index-first" | "association-window" };
 export type StageReference = { factor: number; count: number; calibrated: boolean; sampleIds: string[] };
 export type FactorRecord = { version: typeof FACTOR_VERSION; profileId: string; technologyId: string; ticker: string;
-  companyName: string; product: string; stage: string | null; importance: "L1" | "L2" | "L3" | null;
-  breadth: number | null; criticality: number | null; chainExplanation: string; chainNodes: string[];
+  companyName: string; product: string; stage: string | null; stageAssumption?: "A" | null; importance: "L1" | "L2" | "L3" | null;
+  breadth: number | null; criticality: number | null; criticalitySource?: "model" | "default"; chainExplanation: string; chainNodes: string[];
   association: Association | null; pricing: FactorPricing | null;
   stageReference: StageReference; gaps: string[]; sourceUrls: string[]; updatedAt: string;
-  inputFingerprint: string; windowDays: number; startDateOverride?: string | null; model: string; contextChanged?: boolean; skillHash?: string };
+  inputFingerprint: string; windowDays: number; startDateOverride?: string | null; model: string; contextChanged?: boolean; ruleChanged?: boolean; skillHash?: string };
 export const neutralStage: StageReference = { factor: 1, count: 0, calibrated: false, sampleIds: [] };
 export const defaultOpportunitySettings = (technologyId: string): OpportunitySettings => ({ technologyId, expectation: 50, windowDays: 365, updatedAt: "" });
 export function validateOpportunitySettings(a: unknown, x: unknown) {
@@ -37,43 +40,58 @@ export class StartDateBeforeIndustryError extends Error {}
 const validPrices = (rows: DailyPrice[]) => [...new Map(rows.filter(r=> /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Number.isFinite(r.close) && r.close > 0)
   .map(r=>[r.date,r])).values()].sort((a,b)=>a.date.localeCompare(b.date));
 
-/** Compare the same baseline trading date and latest trading date across price series. */
-export function priceComparison(stock: DailyPrice[], market: DailyPrice[], industry: DailyPrice[], associationDate: string,
-  windowDays: number, benchmark: { id: string; name: string } | null, sourceUrls: string[], today = new Date(), startDateOverride: string | null = null): FactorPricing {
+/** Use each series' nearest available baseline and latest available close. */
+export function priceComparison(stock: DailyPrice[], market: DailyPrice[], industry: DailyPrice[] | DailyPrice[][], associationDate: string,
+  windowDays: number, benchmark: { id: string; name: string } | { id: string; name: string }[] | null, sourceUrls: string[], today = new Date(), startDateOverride: string | null = null): FactorPricing {
   validateOpportunitySettings(50, windowDays);
   const bars = validPrices(stock).filter(r=>r.date<=today.toISOString().slice(0,10));
-  const marketBars=validPrices(market),industryBars=validPrices(industry);
+  const marketBars=validPrices(market);
+  const benchmarks=benchmark ? Array.isArray(benchmark)?benchmark:[benchmark] : [];
+  const industrySeries=benchmarks.map((_,i)=>validPrices(Array.isArray(industry[0])?(industry as DailyPrice[][])[i]||[]:industry as DailyPrice[]));
   const start=new Date(`${associationDate}T00:00:00Z`);
   if(Number.isNaN(start.getTime()))throw new Error("关联日期无效");
   start.setUTCDate(start.getUTCDate()-windowDays);
-  const indexFirst=benchmark?industryBars[0]?.date||null:null;
+  const indexFirst=benchmarks.length?industrySeries.reduce<string|null>((latest,rows)=>rows[0]?.date && (!latest||rows[0].date>latest)?rows[0].date:latest,null):null;
   const manual=validateStartDate(startDateOverride);
   if(manual && benchmark && !indexFirst)throw new Error("产业指数行情未取得，无法校验自定义起始日");
   if(manual && indexFirst && manual<indexFirst)
     throw new StartDateBeforeIndustryError(`自定义起始日 ${manual} 早于产业指数首日 ${indexFirst}，请调整起始日`);
-  const mode=manual?"manual":indexFirst && indexFirst>associationDate?"index-first":"association-window";
-  const startDate=manual || (mode==="index-first"?indexFirst!:start.toISOString().slice(0,10));
-  const marketDates=new Set(marketBars.map(r=>r.date));
-  const industryDates=new Set(industryBars.map(r=>r.date));
-  const baseline=bars.find(r=>r.date>=startDate && marketDates.has(r.date) && (!benchmark || industryDates.has(r.date)));
-  if(!baseline || (Date.parse(baseline.date)-Date.parse(startDate))/86400000>14)
-    throw new Error(`起始日 ${startDate} 后 14 天内缺少股票、沪深300与产业指数的共同交易日行情`);
+  const windowStart=start.toISOString().slice(0,10);
+  const mode=manual?"manual":indexFirst && indexFirst>windowStart?"index-first":"association-window";
+  const startDate=manual || (mode==="index-first"?indexFirst!:windowStart);
+  const nearest=(rows:DailyPrice[],label:string)=>{
+    const chosen=rows.filter(r=>r.date<=today.toISOString().slice(0,10))
+      .reduce<DailyPrice|null>((best,row)=>!best || Math.abs(Date.parse(row.date)-Date.parse(startDate))<
+        Math.abs(Date.parse(best.date)-Date.parse(startDate))?row:best,null);
+    if(!chosen)throw new Error(`${label}缺少有效历史行情`);
+    return chosen;
+  };
+  const baseline=nearest(bars,"股票");
+  const marketBaseline=nearest(marketBars,"沪深300");
+  const industryBaselines=industrySeries.map((rows,i)=>nearest(rows,benchmarks[i].name));
   const end = bars.at(-1);
   if (!end || end.date<associationDate || (today.getTime()-Date.parse(end.date))/86400000>7) throw new Error("历史行情未更新到最近 7 天");
   const stockReturn = end.close/baseline.close-1;
-  const benchmarkReturn = (rows: DailyPrice[]) => {
-    const byDate = new Map(rows.map(r=>[r.date,r.close]));
-    const latest = byDate.get(end.date),base=byDate.get(baseline.date);
-    if (!latest || !base) return null;
-    return latest/base-1;
+  const benchmarkReturn = (rows: DailyPrice[], base:DailyPrice) => {
+    const latest = rows.filter(r=>r.date<=today.toISOString().slice(0,10)).at(-1)?.close;
+    const price=base.close;
+    if (!latest || !price) return null;
+    return latest/price-1;
   };
-  const marketReturn=benchmarkReturn(marketBars); if (marketReturn==null) throw new Error("宽基指数缺少与股票一致的交易日行情");
-  const industryReturn=benchmark ? benchmarkReturn(industryBars) : null;
-  return { baselineStart: baseline.date, baselineEnd: baseline.date, asOf:end.date, sampleCount:1,
+  const marketReturn=benchmarkReturn(marketBars,marketBaseline); if (marketReturn==null) throw new Error("宽基指数缺少有效历史行情");
+  const industryReturns=industrySeries.map((rows,i)=>benchmarkReturn(rows,industryBaselines[i]));
+  const industryReturn=industryReturns.length&&industryReturns.every((value):value is number=>value!=null)
+    ?industryReturns.reduce((sum,value)=>sum+value!,0)/industryReturns.length:null;
+  const baselineDates=[baseline.date,marketBaseline.date,...industryBaselines.map(r=>r.date)];
+  return { baselineStart: baselineDates.reduce((a,b)=>a<b?a:b), baselineEnd:baselineDates.reduce((a,b)=>a>b?a:b), asOf:end.date, sampleCount:1,
     basePrice:baseline.close, latestPrice:end.close,
     stockReturn, marketReturn, industryReturn, marketExcess:relativeReturn(stockReturn,marketReturn),
     industryExcess:industryReturn==null?null:relativeReturn(stockReturn,industryReturn),
-    benchmarkName:benchmark?.name||null,benchmarkId:benchmark?.id||null,sourceUrls,
+    benchmarkName:benchmarks.length>1?`等权平均：${benchmarks.map(item=>item.name).join(" / ")}`:benchmarks[0]?.name||null,
+    benchmarkId:benchmarks.length===1?benchmarks[0].id:null,benchmarkIds:benchmarks.map(item=>item.id),
+    benchmarkMode:benchmarks.length>1?"average":benchmarks.length===1?"single":undefined,sourceUrls,
+    benchmarkAsOfDates:industrySeries.map(rows=>rows.filter(r=>r.date<=today.toISOString().slice(0,10)).at(-1)?.date||""),
+    baselineDates:{stock:baseline.date,market:marketBaseline.date,industry:industryBaselines.map(r=>r.date)},
     requestedStartDate:startDate,benchmarkFirstDate:indexFirst,startDateMode:mode,
     eventAgeDays:Math.round((Date.parse(end.date)-Date.parse(associationDate))/86400000) };
 }
@@ -89,21 +107,25 @@ export function assessFactor(record: FactorRecord, settings: OpportunitySettings
   const b=record.importance?{L1:90,L2:65,L3:40}[record.importance]:50;
   const c=0.3*(record.breadth??50)+0.7*(record.criticality??50);
   const score=(0.3*settings.expectation+0.2*b+0.35*c)/0.85;
-  const stage=stageReference(record.stage);
+  const stage=stageReference(record.stage||record.stageAssumption||null);
   const gaps=[...record.gaps];
   if(!record.importance)gaps.push("企业重要性未明确，b 暂用中性 50 分");
-  if(!record.stage)gaps.push("当前产品产业化阶段尚未明确");
+  if(!record.stage)gaps.push(record.stageAssumption==="A"
+    ?"当前节点的产业化阶段尚未确认；投资机会计算暂用 A 档 y=1.00，不代表已达到 A 阶段"
+    :"当前产品产业化阶段尚未明确");
   if(record.breadth==null||record.criticality==null)gaps.push("产业链能力存在缺项，缺项暂用中性 50 分");
+  if(record.criticalitySource==="default")gaps.push("节点核心瓶颈能力缺少可核对的 AI 评分，本轮暂用中性 50 分计算");
   const stale=!!record.pricing && (today.getTime()-Date.parse(record.pricing.asOf))/86400000>7;
   if(stale)gaps.push("行情已超过 7 天，请重新分析");
   if(record.windowDays!==settings.windowDays)gaps.push("历史窗口已改变，请重新分析");
   if(record.pricing && record.pricing.industryExcess==null)gaps.push("缺少有效产业基准，仅展示相对宽基收益");
   if(record.contextChanged)gaps.push("产业画像、起始日或计算规则已更新，请重新分析");
-  const q=record.pricing?.industryExcess!=null&&!stale&&!record.contextChanged&&record.windowDays===settings.windowDays
+  if(record.ruleChanged)gaps.push("分析规则已有更新；当前展示保存时的历史判断，重新分析后更新计算口径");
+  const q=(record.stage||record.stageAssumption==="A")&&record.pricing?.industryExcess!=null&&!stale&&!record.contextChanged&&record.windowDays===settings.windowDays
     ?(1+record.pricing.industryExcess)/stage.factor-1:null;
   const spaceKnown=record.importance!=null && record.breadth!=null && record.criticality!=null;
   const zone=q==null||!spaceKnown?null:score>=60?(q>0?"赢家/等待区":"黄金机会区"):(q>0?"预期透支区":"潜伏观察区");
-  const confidence=zone==null?"不足":"有限";
+  const confidence=zone==null?"不足":record.criticalitySource==="default"||record.stageAssumption==="A"&&!record.stage?"低":"有限";
   return {a:settings.expectation,b,c,stageReference:stage,score,q,zone,confidence,
     boundary:Math.abs(score-60)<=5||(q!=null&&Math.abs(q)<=0.05),gaps:[...new Set(gaps)]};
 }

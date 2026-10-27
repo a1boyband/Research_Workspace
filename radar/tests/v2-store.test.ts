@@ -144,6 +144,21 @@ test("industry portrait accepts only exact excerpts from this search and keeps p
   db.close();
 });
 
+test("industry portrait cannot restart while the same industry's article-stage task is pending", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "机器人");
+  const technologyId = createTechnology(db, { domainId, name: "具身智能" });
+  db.prepare("UPDATE technologies SET watch_state='watched' WHERE id=?").run(technologyId);
+  for (const status of ["queued", "running"]) {
+    db.prepare("DELETE FROM ai_jobs WHERE id='stage-test'").run();
+    db.prepare("INSERT INTO ai_jobs VALUES(?,?,?,?,?,?,?,?)")
+      .run("stage-test", "company-stage", technologyId, status, "逐篇研判", null, "2026-10-26", "2026-10-26");
+    assert.throws(() => startIndustryPortrait(db, technologyId), /逐篇研判尚未完成/);
+    assert.equal((db.prepare("SELECT count(*) n FROM ai_jobs WHERE kind='industry-portrait'").get() as {n:number}).n, 0);
+  }
+  db.close();
+});
+
 test("media and core-company tags support batches without replacing existing discovery keywords", () => {
   const db = openStore(":memory:");
   const ai = createDomain(db, "AI");

@@ -128,6 +128,17 @@ test("confirmed chain keeps manual scenes and nodes while adding companies to ex
   assert.equal(merged.length, 1);
 });
 
+test("a manually removed company stays absent from its confirmed node across AI merges",()=>{
+  const node={id:"synthetic",stage:"material" as const,title:"合成数据与仿真",detail:"",
+    companies:["Unity","NVIDIA"],dismissedCompanies:["英伟达"],sourceUrls:[],routeIds:[],status:"manual" as const};
+  const layout=validateChainLayout({scenes:[{id:"scene",title:"场景",note:"",items:[node]}]});
+  const generated=[{id:"scene",title:"场景",note:"",items:[{...node,companies:["英伟达","NVIDIA","Unity","新公司"]}]}];
+  const actors=[{company:"英伟达",chainPlacements:[{sceneId:"scene",nodeId:"synthetic"}],sourceUrls:["https://example.com/nvidia"]}];
+  const merged=mergeConfirmedChain(layout,generated,actors);
+  assert.deepEqual(merged[0].items[0].companies,["Unity","NVIDIA","新公司"]);
+  assert.deepEqual(merged[0].items[0].dismissedCompanies,["英伟达"]);
+});
+
 test("a newly researched company enters only its cited confirmed chain nodes", () => {
   const node = (id: string, title: string) => ({ id, stage: "product" as const, title, detail: "", companies: [], sourceUrls: [], routeIds: [], status: "manual" as const });
   const layout = validateChainLayout({ scenes: [{ id: "custom-scene", title: "人工场景", note: "", items: [node("glass-core", "自定义玻璃芯板"), node("optical", "自定义光模块")] }] });

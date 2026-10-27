@@ -228,3 +228,317 @@
 {"timestamp":"2026-10-26 15:14:45.973","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 661ms"}
 {"timestamp":"2026-10-26 15:15:30.969","level":"info","message":"<-- GET /cls/subject/11626"}
 {"timestamp":"2026-10-26 15:15:30.979","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 10ms"}
+{"timestamp":"2026-10-26 20:05:54.366","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-26 20:05:58.073","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-26 21:57:32.398","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-26 21:57:36.378","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-26 21:57:36.410","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-26 21:57:39.850","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-26 21:57:39.913","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-26 21:57:42.205","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 2s"}
+{"timestamp":"2026-10-26 21:57:42.242","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-26 21:57:46.044","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-26 22:13:48.190","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-26 22:13:48.728","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 534ms"}
+{"timestamp":"2026-10-26 22:13:48.771","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-26 22:13:49.643","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 872ms"}
+{"timestamp":"2026-10-26 22:13:49.671","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-26 22:13:50.028","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 356ms"}
+{"timestamp":"2026-10-26 22:13:50.052","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-26 22:13:50.980","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 928ms"}
+{"timestamp":"2026-10-26 22:39:56.143","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-26 22:39:56.610","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 461ms"}
+{"timestamp":"2026-10-26 22:39:56.657","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-26 22:39:57.561","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 904ms"}
+{"timestamp":"2026-10-26 22:39:57.602","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-26 22:39:58.001","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 398ms"}
+{"timestamp":"2026-10-26 22:39:58.040","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-26 22:39:58.917","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 877ms"}
+{"timestamp":"2026-10-26 23:07:50.668","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-26 23:07:51.188","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 513ms"}
+{"timestamp":"2026-10-26 23:07:51.274","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-26 23:07:52.211","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 937ms"}
+{"timestamp":"2026-10-26 23:07:52.245","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-26 23:07:52.621","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 375ms"}
+{"timestamp":"2026-10-26 23:07:52.659","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-26 23:07:53.582","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 923ms"}
+{"timestamp":"2026-10-26 23:25:50.674","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-26 23:25:51.230","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 546ms"}
+{"timestamp":"2026-10-26 23:25:51.325","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-26 23:25:52.075","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 749ms"}
+{"timestamp":"2026-10-26 23:25:52.113","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-26 23:25:52.760","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 647ms"}
+{"timestamp":"2026-10-26 23:25:52.808","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-26 23:25:53.406","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 597ms"}
+{"timestamp":"2026-10-27 09:05:31.944","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:05:35.741","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 09:05:35.784","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:05:38.598","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 09:05:38.636","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:05:40.977","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 2s"}
+{"timestamp":"2026-10-27 09:05:41.015","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:05:44.955","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 09:17:12.897","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:17:13.431","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 528ms"}
+{"timestamp":"2026-10-27 09:17:13.470","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:17:14.359","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 888ms"}
+{"timestamp":"2026-10-27 09:17:14.417","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:17:14.827","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 409ms"}
+{"timestamp":"2026-10-27 09:17:14.868","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:17:15.760","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 892ms"}
+{"timestamp":"2026-10-27 09:18:10.353","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:18:10.366","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 12ms"}
+{"timestamp":"2026-10-27 09:18:10.404","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:18:10.412","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 09:18:10.446","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:18:10.454","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 09:18:10.494","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:18:10.502","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 09:18:40.223","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:18:40.229","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 09:18:40.262","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:18:40.272","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 10ms"}
+{"timestamp":"2026-10-27 09:18:40.311","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:18:40.319","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 09:18:40.358","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:18:40.366","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 09:18:53.502","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:18:53.508","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 09:18:53.543","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:18:53.555","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 11ms"}
+{"timestamp":"2026-10-27 09:18:53.587","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:18:53.599","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 12ms"}
+{"timestamp":"2026-10-27 09:18:53.832","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:18:53.837","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 09:19:05.795","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 09:19:05.802","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 09:19:05.829","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 09:19:05.839","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 10ms"}
+{"timestamp":"2026-10-27 09:19:05.870","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 09:19:05.881","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 11ms"}
+{"timestamp":"2026-10-27 09:19:05.919","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 09:19:05.924","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 14:02:26.847","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 14:02:30.708","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 14:02:30.765","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 14:02:34.520","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 14:02:34.556","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 14:02:37.110","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 14:02:37.168","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 14:02:41.157","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 14:39:42.186","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 14:39:42.763","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 568ms"}
+{"timestamp":"2026-10-27 14:39:42.809","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 14:39:43.738","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 929ms"}
+{"timestamp":"2026-10-27 14:39:43.790","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 14:39:44.191","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 400ms"}
+{"timestamp":"2026-10-27 14:39:44.240","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 14:39:45.210","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 969ms"}
+{"timestamp":"2026-10-27 15:10:59.730","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:11:00.355","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 613ms"}
+{"timestamp":"2026-10-27 15:11:00.415","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:11:01.016","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 601ms"}
+{"timestamp":"2026-10-27 15:11:01.050","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:11:02.222","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 1s"}
+{"timestamp":"2026-10-27 15:11:02.262","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:11:02.611","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 349ms"}
+{"timestamp":"2026-10-27 15:27:19.086","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:27:19.750","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 646ms"}
+{"timestamp":"2026-10-27 15:27:19.791","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:27:20.417","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 625ms"}
+{"timestamp":"2026-10-27 15:27:20.461","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:27:21.617","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 1s"}
+{"timestamp":"2026-10-27 15:27:21.651","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:27:21.997","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 345ms"}
+{"timestamp":"2026-10-27 15:29:07.374","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:29:07.382","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 15:29:07.418","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:29:07.429","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 11ms"}
+{"timestamp":"2026-10-27 15:29:07.465","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:29:07.470","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:29:07.499","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:29:07.505","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:31:19.957","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:31:19.965","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 15:31:20.045","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:31:20.051","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 15:31:20.091","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:31:20.098","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 15:31:20.131","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:31:20.140","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 15:40:49.335","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:40:50.009","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 668ms"}
+{"timestamp":"2026-10-27 15:40:50.063","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:40:50.630","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 566ms"}
+{"timestamp":"2026-10-27 15:40:50.683","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:40:51.839","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 1s"}
+{"timestamp":"2026-10-27 15:40:51.873","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:40:52.297","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 424ms"}
+{"timestamp":"2026-10-27 15:47:07.529","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:47:11.500","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 15:47:11.547","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:47:14.489","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 15:47:14.535","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:47:17.253","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 15:47:17.294","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:47:20.705","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 15:48:23.478","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:48:23.485","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 15:48:23.524","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:48:23.531","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 15:48:23.567","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:48:23.572","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:48:23.605","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:48:23.611","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:48:37.489","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:48:37.495","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:48:37.534","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:48:37.541","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 15:48:37.577","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:48:37.581","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 15:48:37.614","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:48:37.618","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 15:48:52.421","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:48:52.427","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:48:52.466","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:48:52.474","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 15:48:52.512","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:48:52.518","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:48:52.553","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:48:52.559","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 15:51:23.325","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:51:23.340","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 15ms"}
+{"timestamp":"2026-10-27 15:51:23.383","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:51:23.398","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 15ms"}
+{"timestamp":"2026-10-27 15:51:23.436","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:51:23.444","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 15:51:23.478","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:51:23.485","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 15:53:48.409","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 15:53:48.859","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 449ms"}
+{"timestamp":"2026-10-27 15:53:48.902","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 15:53:49.771","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 868ms"}
+{"timestamp":"2026-10-27 15:53:49.812","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 15:53:50.177","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 365ms"}
+{"timestamp":"2026-10-27 15:53:50.212","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 15:53:51.121","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 908ms"}
+{"timestamp":"2026-10-27 16:04:26.926","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:04:30.766","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 16:04:30.830","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:04:35.242","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 16:04:35.299","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:04:37.767","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 2s"}
+{"timestamp":"2026-10-27 16:04:37.805","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:04:42.058","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 16:08:14.178","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:08:18.288","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 16:08:18.357","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:08:21.747","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 16:08:21.798","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:08:24.813","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 16:08:24.856","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:08:28.985","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 16:11:32.256","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:11:32.273","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 17ms"}
+{"timestamp":"2026-10-27 16:11:32.315","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:11:32.328","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 12ms"}
+{"timestamp":"2026-10-27 16:11:32.364","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:11:32.372","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:11:32.407","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:11:32.415","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:11:33.247","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:11:33.257","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 9ms"}
+{"timestamp":"2026-10-27 16:11:33.296","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:11:33.305","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:11:33.351","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:11:33.357","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 16:11:33.391","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:11:33.396","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 16:11:53.590","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:11:53.598","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:11:53.635","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:11:53.644","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 9ms"}
+{"timestamp":"2026-10-27 16:11:53.685","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:11:53.691","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 16:11:53.723","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:11:53.729","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 16:12:09.578","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:12:09.585","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 16:12:09.628","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:12:09.637","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:12:09.678","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:12:09.685","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 16:12:09.727","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:12:09.735","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:12:43.585","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:12:43.592","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 16:12:43.631","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:12:43.639","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:12:43.677","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:12:43.683","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 16:12:43.717","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:12:43.723","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 16:12:57.367","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 16:12:57.373","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 16:12:57.411","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 16:12:57.420","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 16:12:57.457","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 16:12:57.463","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 16:12:57.496","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 16:12:57.501","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 20:20:47.833","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:20:51.831","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 20:20:51.883","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:20:54.981","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 20:20:55.031","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:20:57.241","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 2s"}
+{"timestamp":"2026-10-27 20:20:57.273","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:21:01.140","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 20:21:01.502","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:21:01.509","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 20:21:01.544","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:21:01.551","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 20:21:01.588","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:21:01.592","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:21:01.618","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:21:01.623","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:21:02.656","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:21:02.661","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:21:02.701","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:21:02.706","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 20:21:02.743","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:21:02.747","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:21:02.774","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:21:02.778","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:37:45.552","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:37:49.688","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 20:37:49.734","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:37:52.559","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 20:37:52.606","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:37:55.495","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 3s"}
+{"timestamp":"2026-10-27 20:37:55.530","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:37:59.455","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 20:37:59.961","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:37:59.968","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 20:38:00.012","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:38:00.021","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 9ms"}
+{"timestamp":"2026-10-27 20:38:00.072","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:38:00.076","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:38:00.109","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:38:00.115","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 5ms"}
+{"timestamp":"2026-10-27 20:38:01.086","level":"info","message":"<-- GET /cls/subject/12868"}
+{"timestamp":"2026-10-27 20:38:01.094","level":"info","message":"--> GET /cls/subject/12868 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 20:38:01.137","level":"info","message":"<-- GET /cls/subject/12683"}
+{"timestamp":"2026-10-27 20:38:01.144","level":"info","message":"--> GET /cls/subject/12683 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 20:38:01.191","level":"info","message":"<-- GET /cls/subject/1309"}
+{"timestamp":"2026-10-27 20:38:01.196","level":"info","message":"--> GET /cls/subject/1309 \u001b[32m200\u001b[0m 4ms"}
+{"timestamp":"2026-10-27 20:38:01.232","level":"info","message":"<-- GET /cls/subject/12632"}
+{"timestamp":"2026-10-27 20:38:01.239","level":"info","message":"--> GET /cls/subject/12632 \u001b[32m200\u001b[0m 6ms"}
+{"timestamp":"2026-10-27 20:45:19.046","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-27 20:45:23.185","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 4s"}
+{"timestamp":"2026-10-27 20:46:51.168","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-27 20:46:51.176","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 7ms"}
+{"timestamp":"2026-10-27 20:48:12.428","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-27 20:48:12.437","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 8ms"}
+{"timestamp":"2026-10-27 20:49:34.751","level":"info","message":"<-- GET /cls/subject/11626"}
+{"timestamp":"2026-10-27 20:49:34.756","level":"info","message":"--> GET /cls/subject/11626 \u001b[32m200\u001b[0m 5ms"}

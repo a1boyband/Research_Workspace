@@ -52,6 +52,7 @@ const companyKey = (name: string) => name.normalize("NFKC").trim().toLocaleLower
   .replace(/^(?:波士顿动力|boston dynamics)$/, "boston dynamics")
   .replace(/^(?:智元|智元机器人)$/, "智元")
   .replace(/^(?:nsg|日本电气硝子)$/, "nsg");
+export const chainCompanyLabelKey = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase();
 export const participantAdditionKey = (name: string, tierIndex: number | null) => `${companyKey(name)}:${tierIndex ?? "unplaced"}`;
 
 /** A confirmed importance wins; otherwise use the strongest current sourced role. */
@@ -148,14 +149,17 @@ export function mergeConfirmedChain(layout: ChainLayout, generated: ChainScene[]
         const fresh = incoming?.items.find((entry) => entry.id === item.id ||
           (entry.stage === item.stage && nodeTitleKey(entry.title) === nodeTitleKey(item.title)));
         const explicitActors = actorsByNode.get(placementKey(scene.id, item.id)) || [];
+        const dismissed = new Set((item.dismissedCompanies || []).map(chainCompanyLabelKey));
         const explicitNames = new Set(explicitActors.map((actor) => companyKey(String(actor.company || ""))));
         const generatedCompanies = (fresh?.companies || []).filter((company) =>
-          !explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company)));
+          !dismissed.has(chainCompanyLabelKey(company)) && (!explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company))));
         return { ...item,
-          companies: unique([...item.companies, ...generatedCompanies, ...explicitActors.map((actor) => String(actor.company))]),
+          companies: unique([...item.companies, ...generatedCompanies, ...explicitActors.map((actor) => String(actor.company))]
+            .filter(company=>!dismissed.has(chainCompanyLabelKey(company)))),
           historicalCompanies: unique([...(item.historicalCompanies || []), ...(fresh?.historicalCompanies || []).filter((company) =>
-            !explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company))),
-            ...explicitActors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => String(actor.company))]),
+            !dismissed.has(chainCompanyLabelKey(company)) && (!explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company)))),
+            ...explicitActors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => String(actor.company))]
+            .filter(company=>!dismissed.has(chainCompanyLabelKey(company)))),
         };
       });
     return { ...scene, items };
@@ -183,6 +187,7 @@ export function validateChainLayout(value: unknown): ChainLayout {
       return { id: itemId, title: itemTitle, stage: item.stage, detail: trimmed(item.detail, 1000),
         companies: unique((Array.isArray(item.companies) ? item.companies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 60),
         historicalCompanies: unique((Array.isArray(item.historicalCompanies) ? item.historicalCompanies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 60),
+        dismissedCompanies: unique((Array.isArray(item.dismissedCompanies) ? item.dismissedCompanies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 120),
         sourceUrls: unique((Array.isArray(item.sourceUrls) ? item.sourceUrls : []).filter((url): url is string => typeof url === "string" && /^https:\/\//i.test(url))).slice(0, 12),
         routeIds: unique((Array.isArray(item.routeIds) ? item.routeIds : []).map((id) => trimmed(id, 100))).slice(0, 30),
         status: item.status === "manual" ? "manual" as const : item.status === "sourced" && item.sourceUrls?.length ? "sourced" as const : "to_verify" as const };

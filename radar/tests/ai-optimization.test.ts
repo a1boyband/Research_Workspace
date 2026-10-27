@@ -26,11 +26,10 @@ test("document windows do not overlap",()=>{
  for(let i=1;i<starts.length;i++) assert.ok(starts[i]-starts[i-1]>=1000);
  assert.ok(excerpt.length<=6000);
 });
-test("request cap and reported token metrics are tracked per job",async()=>{
+test("requests have no fixed job cap and reported token metrics are tracked",async()=>{
  const db=openStore(":memory:");
  try {await withJobBudget(db,"job",async()=>{
-  for(let i=0;i<120;i++)requestSignal(1000);
-  assert.throws(()=>requestSignal(1000),/120/);
+  for(let i=0;i<121;i++) assert.equal(requestSignal(1000).aborted,false);
   metric("test",{attempt:1,duration:20,usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:50}}});
   metric("test",{cacheHit:true});
   const row=db.prepare("SELECT sum(input_tokens) AS input,sum(output_tokens) AS output,sum(cached_tokens) AS cached,sum(cache_hit) AS hits FROM ai_request_metrics").get();
@@ -46,6 +45,14 @@ test("whole-job usage above 300000 tokens stays metered without stopping subsequ
   metric("company",{usage:{input_tokens:400000,output_tokens:10000}});
   assert.doesNotThrow(assertJobActive);
   assert.equal((db.prepare("SELECT SUM(input_tokens+output_tokens) AS tokens FROM ai_request_metrics").get() as {tokens:number}).tokens,720000);
+ });} finally {db.close();}
+});
+test("a job may continue after the former 45 minute deadline", async()=>{
+ const db=openStore(":memory:");
+ try {await withJobBudget(db,"job",async()=>{
+  const signal=requestSignal(1000);
+  assert.equal(signal.aborted,false);
+  assert.doesNotThrow(assertJobActive);
  });} finally {db.close();}
 });
 

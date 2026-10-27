@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveStockIdentity, selectParticipantStocks } from "../src/lib/stock/participant-selection";
+import { resolveStockIdentity, selectParticipantStocks, stockParticipantNames } from "../src/lib/stock/participant-selection";
+
+test("confirmed participant layers, including layer four, feed winner research", () => {
+  const names = stockParticipantNames(["已从人工图删除的旧企业"], { tiers: [
+    { companies: [{ name: "具身智能整机" }] },
+    { companies: [{ name: "天娱数科" }] },
+  ] }, ["有来源的新参与者", "天娱数科"]);
+  assert.deepEqual(names, ["具身智能整机", "天娱数科", "有来源的新参与者"]);
+  assert.deepEqual(selectParticipantStocks(names, [{ name: "天娱数科", ticker: "002354" }], [], []),
+    [{ name: "天娱数科", ticker: "002354" }]);
+});
 
 test("automatic winner research stays inside industry participants and A-share codes", () => {
   const selected = selectParticipantStocks(

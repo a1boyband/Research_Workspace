@@ -7,6 +7,7 @@ import { companyStageNodes, companyStageRows, withCompanyStages } from "./compan
 import { type Stage } from "./domain";
 import { retireFinancialValuation } from "../stock/retire-financial-valuation";
 import { validateChainLayout, validateConfirmedChainAdditions, validateDemandLayout, validateParticipantLayout, type ChainLayout, type MapPanel } from "./industry-map-edits";
+import { industryIndexLinks, industryIndexSchema, pruneExcludedIndustryIndices } from "./industry-indices";
 
 type Row = Record<string, any>;
 const stamp = () => new Date().toISOString();
@@ -77,6 +78,18 @@ export function openStore(file: string) {
     CREATE INDEX IF NOT EXISTS events_by_read ON events(read_at,created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS event_by_evidence_milestone ON events(evidence_id,milestone_id) WHERE evidence_id IS NOT NULL AND milestone_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS ai_jobs_by_status ON ai_jobs(status,created_at DESC);`);
+  industryIndexSchema(db);
+  pruneExcludedIndustryIndices(db);
+  if (!db.prepare("SELECT 1 FROM settings WHERE key='industry_contrarian_retired'").get()) {
+    db.exec("SAVEPOINT retire_industry_contrarian");
+    try {
+      db.exec(`UPDATE industry_portraits SET portrait_json=json_remove(portrait_json,'$.contrarian')
+        WHERE json_valid(portrait_json) AND json_type(portrait_json,'$.contrarian') IS NOT NULL;
+        DELETE FROM ai_runs WHERE kind='industry-contrarian';`);
+      db.prepare("INSERT INTO settings(key,value) VALUES('industry_contrarian_retired',?)").run(stamp());
+      db.exec("RELEASE retire_industry_contrarian");
+    } catch(error) {db.exec("ROLLBACK TO retire_industry_contrarian; RELEASE retire_industry_contrarian");throw error;}
+  }
   const stageReviewColumns = db.prepare("PRAGMA table_info(company_stage_article_reviews)").all() as Row[];
   if (!stageReviewColumns.some((column) => column.name === "context_at")) {
     db.exec("ALTER TABLE company_stage_article_reviews ADD COLUMN context_at TEXT NOT NULL DEFAULT ''");
@@ -261,6 +274,7 @@ export function snapshot(db = getStore()) {
     discoveries: all("SELECT * FROM technology_discoveries ORDER BY updated_at DESC LIMIT 200"),
     discoveryProfiles: all("SELECT * FROM technology_discovery_profiles ORDER BY updated_at DESC"),
     industryPortraits: portraits,
+    industryIndexLinks: industryIndexLinks(db),
     companyStages: stageRows,
     companyStageReviewCounts: all("SELECT technology_id,count(*) AS reviewed_articles,min(published_at) AS oldest_article,max(reviewed_at) AS last_reviewed FROM company_stage_article_reviews GROUP BY technology_id"),
     industryMapEdits: all("SELECT * FROM industry_map_edits UNION ALL SELECT * FROM industry_chain_edits ORDER BY updated_at DESC"),
@@ -828,6 +842,7 @@ function remindReverseEvidence(db: DatabaseSync, id: string, technologyId: strin
 }
 
 export function addEvidence(db: DatabaseSync, input: Row) {
+  if (String(input.title || "").includes("\uFFFD")) throw new Error("标题包含解码乱码，未入库");
   const technologyId = required(input.technologyId, "技术ID", 100);
   const url = required(input.url, "原文链接", 2000);
   const parsed = new URL(url);

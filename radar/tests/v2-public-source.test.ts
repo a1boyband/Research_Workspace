@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { openStore } from "../src/lib/v2/store";
 import { collect, rankCompanyResearchSources, selectCompanyEvidenceLeads } from "../src/lib/v2/research";
-import { extractPdfText, publicInformationUrl } from "../src/lib/v2/public-source";
+import { decodePublicHtml, extractPdfText, publicInformationUrl } from "../src/lib/v2/public-source";
+import { gzipSync } from "node:zlib";
 
 function samplePdf(text: string) {
   const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
@@ -36,6 +37,13 @@ test("public PDF body is extracted into citable text", async () => {
 test("public URL validation still rejects private redirect targets", () => {
   assert.throws(() => publicInformationUrl("https://127.0.0.1/private.pdf"), /仅允许/);
   assert.throws(() => publicInformationUrl("http://example.com/report.pdf"), /仅允许/);
+});
+
+test("public HTML honors Chinese charset and compression without replacement characters", () => {
+  const gbk = Buffer.from("<meta charset=gbk><title>\xce\xd6\xb8\xf1\xb9\xe2\xb5\xe7</title>", "latin1");
+  assert.match(decodePublicHtml(gbk), /沃格光电/);
+  assert.match(decodePublicHtml(gzipSync(gbk), "text/html; charset=gb2312", "gzip"), /沃格光电/);
+  assert.throws(() => decodePublicHtml(Buffer.from([0xc3, 0x28]), "text/html; charset=utf-8"), /无法按该编码解码/);
 });
 
 test("research fetches later search results when the first three have no body", async () => {

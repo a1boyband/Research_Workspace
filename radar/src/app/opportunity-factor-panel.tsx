@@ -10,13 +10,15 @@ import { technicalBuyPoints, type OpportunityTechnical } from "@/lib/stock/oppor
 
 export type FactorData = { opportunityActivatedAt: string; opportunityResults: FactorRecord[]; opportunitySettings: OpportunitySettings[];
   opportunityStartDates: {profileId:string;startDate:string}[]; technicals?:Record<string,OpportunityTechnical> };
+const usableStage=(record:FactorRecord)=>Boolean((record.stage&&/^[A-K]$/.test(record.stage))||record.stageAssumption==="A");
+const stageOrder=(record:FactorRecord)=>record.stage||record.stageAssumption||"";
 export function chosenFactor(data: FactorData, profileId: string) {
-  return data.opportunityResults.filter(r=>r.profileId===profileId&&!r.contextChanged&&r.stage&&/^[A-K]$/.test(r.stage))
-    .sort((a,b)=>b.stage!.localeCompare(a.stage!)||b.updatedAt.localeCompare(a.updatedAt)||a.product.localeCompare(b.product,"zh-CN"))[0];
+  return data.opportunityResults.filter(r=>r.profileId===profileId&&!r.contextChanged&&usableStage(r))
+    .sort((a,b)=>stageOrder(b).localeCompare(stageOrder(a))||b.updatedAt.localeCompare(a.updatedAt)||a.product.localeCompare(b.product,"zh-CN"))[0];
 }
 function latestFactor(data: FactorData, profileId: string) {
-  return data.opportunityResults.filter(r=>r.profileId===profileId&&r.stage&&/^[A-K]$/.test(r.stage))
-    .sort((a,b)=>b.stage!.localeCompare(a.stage!)||b.updatedAt.localeCompare(a.updatedAt))[0];
+  return data.opportunityResults.filter(r=>r.profileId===profileId&&usableStage(r))
+    .sort((a,b)=>stageOrder(b).localeCompare(stageOrder(a))||b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 const percent=(n:number|null|undefined)=>n==null?"待补充":`${n>=0?"+":""}${(n*100).toFixed(1)}%`;
 const colors:Record<string,string>={"黄金机会区":"#247d66","赢家/等待区":"#b57820","潜伏观察区":"#387ba7","预期透支区":"#b74646"};
@@ -37,7 +39,7 @@ export function FactorQuadrantMap({profiles,quotes,industryNames,data,technology
     const y=opportunityPointY(score);
     return [{profile,record,assessment,x:P.x+x/100*P.width,y:P.y+(100-y)/100*P.height}];
   });
-  const labels=layoutRadarLabels(points.map(p=>({id:p.profile.id,label:quadrantStockName(p.profile,quotes,industryNames),x:p.x,y:p.y,radius:pointRadius,priority:p.assessment.score})),P,16);
+  const labels=layoutRadarLabels(points.map(p=>({id:p.profile.id,label:`${quadrantStockName(p.profile,quotes,industryNames)}${p.record.ruleChanged?" · 旧版分析":""}`,x:p.x,y:p.y,radius:pointRadius,priority:p.assessment.score})),P,16);
   const hiddenCount=labels.filter(label=>label.hidden).length;
   const pending=profiles.filter(p=>!points.some(point=>point.profile.id===p.id));
   return <div className="investment-map-wrap">
@@ -100,9 +102,7 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
     !quote?.priceCny?"当前股票行情未取得；模拟股价只能参照上次分析的收盘价。":"",
     quote?.marketCapCny100m==null?"当前市值未取得；买入点只能展示参考股价。":"",
     record&&result&&result.score>=60&&result.q!=null&&buyPoints.length===0?
-      "周/月/季买入参考点缺少与真实行情同日的至少 60 个交易日收盘价；请重新运行投资机会分析更新行情。":"",
-    record?.pricing&&quote?.asOf&&record.pricing.asOf!==quote.asOf?
-      `产业基准截至 ${record.pricing.asOf}，真实行情截至 ${quote.asOf}；三个技术价位可展示，但对应 Q 需要同日行情重算。`:"",
+      "周/月/季买入参考点缺少至少 60 个交易日收盘价或有效计算参数；请重新运行投资机会分析更新行情。":"",
   ];
   const gaps=[...new Set([...(result?.gaps||[]),...extraGaps,...quoteGaps].filter(Boolean))];
   const currentMarketCap=quote?.marketCapCny100m??null;
@@ -129,7 +129,9 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
           "输入后立即重算 Q 与左图点位；不修改真实行情或历史分析记录。"}</small>
       </div>
       <div className="opportunity-verdict"><strong>{result?.zone||"待补充，暂不落位"}</strong></div>
-      {record&&<p className="opportunity-selected-direction">阶段依据：{record.product} · {record.stage} 阶段。系统从该公司已有当前阶段的节点中取最靠后的阶段计算。</p>}
+      {record&&<p className="opportunity-selected-direction">阶段依据：{record.product} · {record.stage?
+        `${record.stage} 阶段。系统从该公司已有当前阶段的节点中取最靠后的阶段计算。`:
+        "真实阶段待核验；仅本次机会计算暂用 A 档（y=1.00），不代表已达到 A 阶段。"}</p>}
       {scenario&&result?.q!=null&&record?.pricing&&<div className="opportunity-calculation">
         <strong>计算公式与结果{enteredPrice&&!invalidPrice?" · 模拟股价":" · 真实股价"}</strong>
         <p>z = ({scenario.comparablePrice?.toFixed(2)} ÷ {record.pricing.basePrice.toFixed(2)}) ÷ (1 + {percent(record.pricing.industryReturn)}) − 1 = {percent(scenario.industryExcess)}</p>
@@ -143,7 +145,7 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
         </div>)}</div><ul className="opportunity-buy-reasons">{buyPoints.map((point)=><li key={point.horizon}>{point.horizon}线：{point.reason}</li>)}</ul>
           <small>RSI(14)：{technical?.rsi14.toFixed(1)}；行情截至 {technical?.asOf}。仅使用真实行情，模拟股价不改变价位。<a href={technical?.sourceUrl} target="_blank" rel="noreferrer">查看日线来源 ↗</a></small>
           <small>收盘低位与历史波动区间是条件性研究参考；跌破低位或 RSI 超卖均不保证反弹，不代表目标价。</small></>:
-          <p className="opportunity-meta">{result?.score!=null&&result.score<60?"产业机会空间尚未达到黄金区分界（60 分），暂不提供买入价位。":"缺少与真实行情同日的周/月/季价格数据或有效象限判断，暂无法给出三个价位。"}</p>}
+          <p className="opportunity-meta">{result?.score!=null&&result.score<60?"产业机会空间尚未达到黄金区分界（60 分），暂不提供买入价位。":"缺少周/月/季价格数据或有效象限判断，暂无法给出三个价位。"}</p>}
       </div>}
       {result?<>
         <details className="opportunity-factor-section" open={gaps.length>0}><summary>数据缺口与计算口径（{gaps.length}）</summary>{gaps.length?<ul>{gaps.map(g=><li key={g}>{g}</li>)}</ul>:<p>暂无记录的缺口。</p>}</details>
@@ -165,8 +167,8 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
       <section className="opportunity-factor-section"><h4>产业机会空间 <strong>{result.score.toFixed(1)} / 100</strong></h4>
         <dl><div><dt>a 产业预期 · 30/85</dt><dd>{result.a}</dd></div><div><dt>b 企业重要性 · 20/85</dt><dd>{record.importance||"未知"} · {result.b}</dd></div>
           <div><dt>c 产业链能力 · 35/85</dt><dd>{result.c.toFixed(1)}</dd></div></dl>
-        <p>横向覆盖：{record.breadth??"未知"}；核心瓶颈能力：{record.criticality??"未知"}。c = 30% 横向 + 70% 核心能力。</p>
-        <p>{record.chainExplanation||"产品对应的核心瓶颈能力待补充。"}</p>
+        <p>横向覆盖：{record.breadth??"未知"}；节点核心瓶颈能力：{record.criticality??"未知"}{record.criticalitySource==="default"?"（缺少有效 AI 评分，暂用 50）":record.criticalitySource==="model"?"（AI 判断）":""}。c = 30% 横向 + 70% 节点能力。</p>
+        <p>{record.chainExplanation||"当前产业画像中的节点与角色待补充。"}</p>
         {record.chainNodes.length>0&&<p>相关环节：{record.chainNodes.join("；")}</p>}
       </section>
     </>:<p className="empty">暂无产业机会空间分析。</p>}</div>}
@@ -179,7 +181,7 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
       <form className="opportunity-settings opportunity-tab-setting" onSubmit={async e=>{e.preventDefault();await onSaveStartDate(startDate||null);}}>
         <label>自定义起始日（当前股票）<input aria-label="自定义起始日" type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} disabled={busy}/></label>
         <button className="app-action-button primary" type="submit" disabled={busy||startDate===savedStartDate}>保存起始日</button>
-        <small>留空采用默认规则；手动日期早于产业指数首日时，投资机会分析会报错。日期按该日或之后首个三方共同交易日计算。</small>
+        <small>留空采用默认规则；手动日期早于产业指数首日时，投资机会分析会报错。各行情序列取起始日前后最近的可用日期。</small>
       </form>
       {record&&result?<>
       <section className="opportunity-factor-section"><h4>市场预期计入程度</h4>
@@ -190,9 +192,9 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
           <div><dt>相对沪深300收益</dt><dd>{percent(record.pricing?.marketExcess)}</dd></div>
           <div><dt>产业指数同期涨幅</dt><dd>{percent(record.pricing?.industryReturn)}</dd></div>
           <div><dt>z 相对产业收益</dt><dd>{percent(record.pricing?.industryExcess)}</dd></div>
-          <div><dt>y 阶段参考溢价（{record.stage||"阶段未知"}）</dt><dd>{result.stageReference.factor.toFixed(2)}× · 演示假设，未校准</dd></div>
+          <div><dt>y 阶段参考溢价（{record.stage||"A 档计算默认，真实阶段未知"}）</dt><dd>{result.stageReference.factor.toFixed(2)}× · 演示假设，未校准</dd></div>
           <div><dt>Q 阶段调整后的相对溢价</dt><dd>{percent(result.q)}</dd></div></dl>
-        {record.pricing&&<p>请求起始日：{record.pricing.requestedStartDate||"待补充"}；实际共同交易日：{record.pricing.baselineStart}；产业指数首日：{record.pricing.benchmarkFirstDate||"待补充"}；最新交易日：{record.pricing.asOf}；产业基准：{record.pricing.benchmarkName||"待补充"}。</p>}
+        {record.pricing&&<p>请求起始日：{record.pricing.requestedStartDate||"待补充"}；实际基准日期：{record.pricing.baselineStart}{record.pricing.baselineEnd!==record.pricing.baselineStart?` 至 ${record.pricing.baselineEnd}`:""}；产业指数首日：{record.pricing.benchmarkFirstDate||"待补充"}；最新交易日：{record.pricing.asOf}；产业基准：{record.pricing.benchmarkName||"待补充"}。</p>}
         <small>Q = (1 + z) ÷ y − 1。股价采用前复权日线收盘价；指数为价格指数，分红口径可能不同。相对表现不等于该产业的独立贡献，也不代表目标价或低估幅度。</small>
       </section>
     </>:<p className="empty">暂无市场预期分析。</p>}</div>}

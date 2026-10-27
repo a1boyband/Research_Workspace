@@ -15,7 +15,16 @@ export function resolveStockIdentity(reported: unknown, hint: string, freshUrls:
 
 const key = (name: string) => name.normalize("NFKC").trim().replace(/[\s（）()·.]/g, "").toLocaleLowerCase();
 
-/** The portrait's participant list is the only company universe for automatic stock research. */
+/** The confirmed participant map is the company universe when one exists. */
+export function stockParticipantNames(generated: string[], confirmed?: {tiers: {companies: {name: string}[]}[]} | null,
+  sourcedAdditions: string[] = []) {
+  const names = confirmed
+    ? [...confirmed.tiers.flatMap((tier) => tier.companies.map((company) => company.name)), ...sourcedAdditions]
+    : generated;
+  return [...new Map(names.filter(Boolean).map((name) => [key(name), name])).values()];
+}
+
+/** Analyze only companies currently shown as participants, at most 20 stocks. */
 export function selectParticipantStocks(
   participantNames: string[], discovered: StockCandidate[], existing: StockCandidate[], watchedTickers: string[], limit = 20,
 ): StockCandidate[] {

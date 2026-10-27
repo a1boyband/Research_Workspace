@@ -70,7 +70,7 @@ export async function collectLocalResearchSources(
       try {
         const page = await checkPublicInformationUrl(String(item.url));
         content = page.content;
-        title = page.title || title;
+        title = page.title && !page.title.includes("\uFFFD") ? page.title : title;
         const table = "rsshub_articles";
         if (item.source_kind !== "legacy") db.prepare(
           `UPDATE ${table} SET title=?,content_text=?,last_checked_at=?,last_error=NULL WHERE id=?`,

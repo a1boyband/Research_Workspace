@@ -17,6 +17,7 @@ export function classifyInformation(title: string): "important" | "catalyst" | "
 
 /** Auto-file sourced claims; monitoring events stay unread until the user opens them. */
 export function intakeInformation(db: DatabaseSync, article: Article, origin: "rsshub" | "ai" = "rsshub") {
+  if (article.title.includes("\uFFFD")) return "skip";
   const kind = classifyInformation(article.title);
   if (kind === "skip") return kind;
   const urlKey = informationUrlKey(article.url);

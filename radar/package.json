@@ -10,8 +10,6 @@
     "start": "next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "node --require ./scripts/node-os-userinfo-shim.cjs --import tsx --test tests/*.test.ts",
-    "migrate:v2": "tsx scripts/migrate-v2.ts",
-    "import:v1-information": "tsx scripts/import-v1-information.ts",
     "backup": "tsx scripts/backup.ts",
     "format": "prettier --write src scripts tests next.config.ts",
     "format:check": "prettier --check src scripts tests next.config.ts"

@@ -9,7 +9,6 @@ import { opportunityInputs } from "../src/lib/stock/opportunity-factor-context";
 import { analyzeFactorOpportunity, verifiedAssociation } from "../src/lib/stock/opportunity-factor-research";
 import { existingIndustryBenchmark, fetchFactorHistory, historyUrl, parseHistory, MarketConnectionError } from "../src/lib/stock/opportunity-factor-market";
 import { loadOpportunitySkill } from "../src/lib/stock/opportunity-skill";
-import { retireFinancialValuation } from "../src/lib/stock/retire-financial-valuation";
 import { validateStockOpportunityBatch } from "../src/lib/stock/research";
 import { setIndustryIndexLink, industryIndexSchema } from "../src/lib/v2/industry-indices";
 import { chooseIndustryBenchmarks } from "../src/lib/stock/industry-benchmark-selection";
@@ -373,7 +372,6 @@ test("a cached stock series covering the saved quote date is reused without anot
     assert.equal(history.bars.at(-1)?.close,10);
   }finally{db.close();}
 });
-
 test("opportunity research continues on a confirmed company node with no sourced A-K stage",async()=>{
   const {db,technologyId,url}=fixture();
   try {
@@ -459,28 +457,5 @@ test("a company absent from all chain nodes gets no placeholder product or stale
     assert.equal(called,false);
     assert.equal(stockSnapshot(db).opportunityResults.length,0);
     assert.equal(factorHistory(db).length,1);
-  }finally{db.close();}
-});
-
-test("retired valuations and their private logs are removed without deleting current opportunity results or company research",()=>{
-  const {db,technologyId}=fixture();
-  try {
-    db.prepare("DELETE FROM settings WHERE key='financial_valuation_v4_v5_retired'").run();
-    db.exec("CREATE TABLE stock_valuation_models(profile_id TEXT,payload_json TEXT); CREATE TABLE stock_valuation_history(payload_json TEXT); CREATE TABLE stock_valuation_gaps(profile_id TEXT);");
-    db.prepare("INSERT INTO stock_valuation_models VALUES('p',?)").run('{"method":"opportunity-v5"}');
-    db.prepare("INSERT INTO stock_valuation_history VALUES(?)").run('{"method":"opportunity-v4"}');
-    for(const [id,kind] of [["old","stock-valuation"],["new","stock-opportunity"],["portrait","industry-portrait"]])
-      db.prepare("INSERT INTO ai_jobs VALUES(?,?,?,?,?,?,?,?)").run(id,kind,"p","success","",null,"now","now");
-    db.prepare("INSERT INTO ai_runs VALUES(?,?,?,?,?,?,?,?,?,?)").run("old-run","old","stock-valuation","model","{}","{}","success",null,"now","now");
-    saveFactorRecord(db,record({technologyId}));
-    retireFinancialValuation(db);
-    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='stock_valuation_models'").get(),undefined);
-    assert.equal(db.prepare("SELECT 1 FROM ai_jobs WHERE id='old'").get(),undefined);
-    assert.ok(db.prepare("SELECT 1 FROM ai_jobs WHERE id='new'").get());
-    assert.ok(db.prepare("SELECT 1 FROM industry_portraits").get());
-    assert.ok(db.prepare("SELECT 1 FROM stock_profiles").get());
-    assert.equal(factorSnapshot(db).opportunityResults.length,1);
-    retireFinancialValuation(db);
-    assert.equal(factorSnapshot(db).opportunityResults.length,1);
   }finally{db.close();}
 });

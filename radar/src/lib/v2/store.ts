@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { informationUrlKey } from "./information-url";
 import { companyStageNodes, companyStageRows, withCompanyStages } from "./company-stage";
 import { type Stage } from "./domain";
-import { retireFinancialValuation } from "../stock/retire-financial-valuation";
 import { validateChainLayout, validateConfirmedChainAdditions, validateDemandLayout, validateParticipantLayout, type ChainLayout, type MapPanel } from "./industry-map-edits";
 import { industryIndexLinks, industryIndexSchema, pruneExcludedIndustryIndices } from "./industry-indices";
 
@@ -224,7 +223,6 @@ export function openStore(file: string) {
     "UPDATE ai_jobs SET status='interrupted',error='服务已重启，请重新运行',updated_at=? WHERE status IN ('running','queued')",
   ).run(stamp());
   db.prepare("UPDATE ai_runs SET status='interrupted',error='服务重启，请查看恢复任务',completed_at=? WHERE status='running'").run(stamp());
-  retireFinancialValuation(db);
   return db;
 }
 

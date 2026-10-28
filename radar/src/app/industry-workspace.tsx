@@ -60,7 +60,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
   const [linkedIndices,setLinkedIndices] = useState<{id:string;name:string;kind:string}[]>([]);
   useEffect(() => {
     if (selectionRestored || !watched.length) return;
-    const lastId = window.localStorage.getItem("radar-v2-last-watched-industry");
+    const lastId = new URL(window.location.href).searchParams.get("industry") || window.localStorage.getItem("radar-v2-last-watched-industry");
     const restored = watched.find((item) => item.id === lastId) || watched[0];
     if (selectedId !== restored.id) onSelect(restored.id);
     setSelectionRestored(true);

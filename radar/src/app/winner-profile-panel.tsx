@@ -1,4 +1,6 @@
 "use client";
+import { useUrlTab } from "./use-url-tab";
+import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useEffect, useState } from "react";
 import { Activity, ChevronDown, ExternalLink, Eye, EyeOff, Link2 } from "lucide-react";
@@ -31,12 +33,10 @@ export function WinnerProfilePanel({
   watched: boolean;
   onWatch: () => void;
 }) {
-  const [tab, setTab] = useState<"overview" | "timeline" | "evidence">(
-    "overview",
-  );
+  const [tab,setTab]=useUrlTab('winnerTab','overview',["overview","timeline","evidence"] as const);
   const [route, setRoute] = useState("");
   const [expandedFactors, setExpandedFactors] = useState<Partial<Record<WinnerFactorKey, boolean>>>({});
-  useEffect(() => { setTab("overview"); setRoute(""); setExpandedFactors({}); }, [profile.id]);
+  useEffect(() => { setRoute(""); setExpandedFactors({}); }, [profile.id]);
   const stockUrl = xueqiuStockUrl(profile.ticker);
   const name = quote?.name || profile.companyName;
   const directions = companyChainDirections(scenes, profile.companyName, actors, quote?.name ? [quote.name] : []);
@@ -74,10 +74,7 @@ export function WinnerProfilePanel({
         </div>
         <div className="app-stock-watch-controls"><button type="button" aria-pressed={watched} className={watched ? "watched" : ""} onClick={onWatch}>{watched ? <EyeOff size={16}/> : <Eye size={16}/>} {watched ? "取消观察" : "观察"}</button><span className="app-investment-zone">{profile.quadrant}</span></div>
       </div>
-      <nav
-        className="app-investment-tabs app-winner-tabs"
-        aria-label="技术赢家详情模块"
-      >
+      <AccessibleTabBar className="app-investment-tabs app-winner-tabs" label="技术赢家详情模块" panelId="winner-detail-panel">
         <button
           type="button"
           className={tab === "overview" ? "active" : ""}
@@ -104,7 +101,7 @@ export function WinnerProfilePanel({
           <Link2 size={15} aria-hidden="true" />
           证据链
         </button>
-      </nav>
+      </AccessibleTabBar><div id="winner-detail-panel" role="tabpanel" aria-label="技术赢家详情模块" tabIndex={0}>
       {tab === "overview" && (
         <div className="app-investment-tab-panel">
           <div className="app-investment-kpis app-winner-detail-kpis">
@@ -207,6 +204,7 @@ export function WinnerProfilePanel({
         规则 winner-v4 · 更新{" "}
         {new Date(profile.updatedAt).toLocaleString("zh-CN")}
       </p>
+</div>
     </section>
   );
 }

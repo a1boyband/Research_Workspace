@@ -16,22 +16,15 @@ export function TableMultiSelectFilter({
   onChange: (values: string[]) => void;
 }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelClose = () => {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = null;
-  };
   useEffect(() => {
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (!detailsRef.current?.contains(event.target as Node)) {
-        cancelClose();
         if (detailsRef.current) detailsRef.current.open = false;
       }
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
     return () => {
       document.removeEventListener("pointerdown", closeOnOutsideClick);
-      cancelClose();
     };
   }, []);
   const toggle = (value: string) =>
@@ -44,19 +37,9 @@ export function TableMultiSelectFilter({
     <details
       ref={detailsRef}
       className="app-multi-filter"
-      onPointerEnter={cancelClose}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse") return;
-        cancelClose();
-        closeTimer.current = setTimeout(() => {
-          if (detailsRef.current) detailsRef.current.open = false;
-          closeTimer.current = null;
-        }, 200);
-      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          cancelClose();
-          if (detailsRef.current) detailsRef.current.open = false;
+            if (detailsRef.current) detailsRef.current.open = false;
           detailsRef.current?.querySelector("summary")?.focus();
         }
       }}

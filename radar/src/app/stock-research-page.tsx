@@ -1,4 +1,6 @@
 "use client";
+import { useUrlTab } from "./use-url-tab";
+import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useEffect, useMemo, useState } from "react";
 import { ChartNoAxesCombined, CircleAlert, MapPinned, RefreshCw } from "lucide-react";
@@ -41,7 +43,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   stockCache: {data:StockData;revision:string}|null; onStockData: (data:StockData,revision:string)=>void;
   onIndustrySelect: (id: string) => void; onJobsRefresh: () => Promise<void>;
 }) {
-  const [tab, setTab] = useState<"winner" | "quotes">("winner");
+  const [tab,setTab]=useUrlTab('stockTab','winner',["winner","quotes"] as const);
   const data=stockCache?.data || blank;
   const [selectionRestored, setSelectionRestored] = useState(false);
   const [selectedWinnerId, setSelectedWinnerId] = useState("");
@@ -121,7 +123,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   useEffect(() => { setBatchSelectedIds((ids) => ids.filter((id) => investmentCandidates.some((item) => item.id === id))); }, [investmentCandidates]);
   useEffect(() => {
     if (selectionRestored || !watchedTechnologies.length) return;
-    const lastId = window.localStorage.getItem("radar-v2-last-watched-industry");
+    const lastId = new URL(window.location.href).searchParams.get("industry") || window.localStorage.getItem("radar-v2-last-watched-industry");
     const restored = watchedTechnologies.find((item) => item.id === lastId)
       || watchedTechnologies.find((item) => item.id === selectedIndustryId) || watchedTechnologies[0];
     if (selectedIndustryId !== restored.id) onIndustrySelect(restored.id);
@@ -129,7 +131,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   }, [selectionRestored, watchedTechnologies, selectedIndustryId, onIndustrySelect]);
   useEffect(() => {
     const saved = window.sessionStorage.getItem("radar-v2-stock-tab");
-    if (saved === "quotes" || saved === "winner") setTab(saved);
+    if (!new URL(window.location.href).searchParams.has("stockTab") && (saved === "quotes" || saved === "winner")) setTab(saved);
   }, []);
   useEffect(() => { window.sessionStorage.setItem("radar-v2-stock-tab", tab); }, [tab]);
 
@@ -189,14 +191,14 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const lastGenerated = portraitGeneratedTime(portraitRuns.find((item) => item.kind === "stock-portrait" && item.subject_id === currentId)?.completed_at);
 
   return <div className="v2-stock-research">
-    <nav className="v2-stock-tabs" aria-label="股票研究页面">
+    <AccessibleTabBar className="v2-stock-tabs" label="股票研究页面" panelId="stock-research-panel">
       <button type="button" className={tab === "winner" ? "active" : ""} aria-current={tab === "winner" ? "page" : undefined} onClick={() => setTab("winner")}>
         <MapPinned size={15} aria-hidden="true" /><span>赢家地图</span>
       </button>
       <button type="button" className={tab === "quotes" ? "active" : ""} aria-current={tab === "quotes" ? "page" : undefined} onClick={() => setTab("quotes")}>
         <ChartNoAxesCombined size={15} aria-hidden="true" /><span>股票信息</span>
       </button>
-    </nav>
+    </AccessibleTabBar><div id="stock-research-panel" role="tabpanel" aria-label="股票研究页面" tabIndex={0}>
     {error && <p className="notice error-banner" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
     {tab === "winner" ? <>
@@ -279,5 +281,6 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
             <td><a href={quote.quoteUrl} target="_blank" rel="noopener noreferrer">{quote.asOf} ↗</a>{quote.error && <small>上次更新失败：{quote.error}</small>}</td></tr>;
         })}</tbody></table>{!historicalQuotes.length && <p className="empty">暂无曾观察股票的行情。先在赢家地图观察股票，再更新行情。</p>}</div>
     </section>}
+</div>
   </div>;
 }

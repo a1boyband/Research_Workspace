@@ -1,4 +1,6 @@
 "use client";
+import { useUrlTab } from "./use-url-tab";
+import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useEffect, useId, useState } from "react";
 import type { StockProfile } from "@/lib/stock/store";
@@ -81,8 +83,8 @@ export function FactorQuadrantMap({profiles,quotes,industryNames,data,technology
 
 export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulatedPrice,onSimulatedPriceChange,onWatch,onSaveSettings,onSaveStartDate}:{profile:StockProfile;data:FactorData;quote:StockQuote|undefined;busy:boolean;
   watched:boolean;extraGaps:string[];simulatedPrice:string;onSimulatedPriceChange:(value:string)=>void;onWatch:()=>void;onSaveSettings:(a:number,x:number)=>Promise<boolean>;onSaveStartDate:(date:string|null)=>Promise<boolean>}) {
-  const [tab,setTab]=useState<"overview"|"space"|"pricing">("overview");
-  useEffect(()=>setTab("overview"),[profile.id]);
+  const [tab,setTab]=useUrlTab('opportunityTab','overview',["overview","space","pricing"] as const);
+
   const record=latestFactor(data,profile.id);
   const settings=data.opportunitySettings.find(s=>s.technologyId===profile.technologyId)||defaultOpportunitySettings(profile.technologyId);
   const [expectation,setExpectation]=useState(settings.expectation);
@@ -110,9 +112,9 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
     ?currentMarketCap*parsedPrice/quote.priceCny:null;
   return <div className="opportunity-factor-detail">
     <div className="panel-title"><div><h3>{profile.companyName}</h3><small>{profile.ticker}</small></div><button type="button" className="app-action-button" disabled={busy} onClick={onWatch}>{watched?"取消观察":"加入观察"}</button></div>
-    <nav className="app-investment-tabs app-winner-tabs" aria-label="投资机会详情模块">
+    <AccessibleTabBar className="app-investment-tabs app-winner-tabs" label="投资机会详情模块" panelId="opportunity-detail-panel">
       {([ ["overview","总览"],["space","空间分析"],["pricing","股价分析"] ] as const).map(([id,label])=><button key={id} type="button" className={tab===id?"active":""} aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}>{label}</button>)}
-    </nav>
+    </AccessibleTabBar><div id="opportunity-detail-panel" role="tabpanel" aria-label="投资机会详情模块" tabIndex={0}>
     {tab==="overview"&&<div className="app-investment-tab-panel">
       <div className="app-investment-kpis">
         <div><span>当前股价</span><strong>{quote?.priceCny == null?"—":quote.priceCny.toFixed(2)}</strong><small>{quote?.priceCny == null?"暂无行情":"元 · 真实行情"}</small></div>
@@ -198,5 +200,6 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
         <small>Q = (1 + z) ÷ y − 1。股价采用前复权日线收盘价；指数为价格指数，分红口径可能不同。相对表现不等于该产业的独立贡献，也不代表目标价或低估幅度。</small>
       </section>
     </>:<p className="empty">暂无市场预期分析。</p>}</div>}
+</div>
   </div>;
 }

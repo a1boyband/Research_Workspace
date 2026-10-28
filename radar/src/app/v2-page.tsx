@@ -1,4 +1,6 @@
 "use client";
+import { useUrlTab } from "./use-url-tab";
+import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -261,19 +263,21 @@ export default function V2Page() {
   const [data, setData] = useState<Data>(empty);
   const [stockCache, setStockCache] = useState<{data:StockData;revision:string}|null>(null);
   const onStockData = useCallback((next: StockData, revision: string) => setStockCache({data:next,revision}), []);
-  const [view, setView] = useState("总览");
+  const [view, updateView] = useState("总览");
+  const setView = (next:string) => { const url=new URL(window.location.href);url.searchParams.set("view",next);window.history.pushState(null,"",url);updateView(next); };
   const [viewRestored, setViewRestored] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, updateSelectedId] = useState("");
+  const setSelectedId=useCallback((id:string)=>{const url=new URL(window.location.href);if(id)url.searchParams.set("industry",id);else url.searchParams.delete("industry");window.history.replaceState(null,"",url);updateSelectedId(id);},[]);
   const [editingTechnologyId, setEditingTechnologyId] = useState("");
   const [editingDomainId, setEditingDomainId] = useState("");
   const [editingDomainName, setEditingDomainName] = useState("");
-  const [tagTab, setTagTab] = useState<"media" | "company" | "forecast">("media");
+  const [tagTab, setTagTab] = useUrlTab("tagTab","media",["media","company","forecast"] as const);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [profileId, setProfileId] = useState("");
-  const [logTab, setLogTab] = useState<"ai" | "configuration">("ai");
+  const [logTab, setLogTab] = useUrlTab("logTab","ai",["ai","configuration"] as const);
   const [logPage, setLogPage] = useState(1);
   const [logs, setLogs] = useState<{
     items: Row[];
@@ -303,11 +307,16 @@ export default function V2Page() {
     label: item.name,
   }));
   useEffect(() => {
-    const saved = window.sessionStorage.getItem("radar-v2-current-view");
-    if (saved === "产业研究工作台") setView("产业链研究");
-    else if (saved === "证据库" || saved === "事件监控") setView("信息库");
-    else if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) setView(saved);
+    const url=new URL(window.location.href);
+    const saved = url.searchParams.get("view") || window.sessionStorage.getItem("radar-v2-current-view");
+    if(url.searchParams.get("industry"))setSelectedId(url.searchParams.get("industry")!);
+    if (saved === "产业研究工作台") updateView("产业链研究");
+    else if (saved === "证据库" || saved === "事件监控") updateView("信息库");
+    else if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) updateView(saved);
     setViewRestored(true);
+    const restore=()=>{const u=new URL(window.location.href);const v=u.searchParams.get("view")||"总览";if(sections.some(g=>(g.children as readonly string[]).includes(v)))updateView(v);setSelectedId(u.searchParams.get("industry")||"");};
+    window.addEventListener("popstate",restore);
+    return ()=>window.removeEventListener("popstate",restore);
   }, []);
   useEffect(() => {
     if (viewRestored) window.sessionStorage.setItem("radar-v2-current-view", view);
@@ -819,11 +828,11 @@ export default function V2Page() {
               title="标签管理"
               description="管理媒体检索线索、核心企业名单，以及产业方向对应的预测机构。标签是研究线索，不代表已核实的事实。"
             >
-              <div className="v2-tabs" role="tablist" aria-label="标签类型">
+              <AccessibleTabBar className="v2-tabs" label="标签类型" panelId="tag-panel">
                 <button type="button" role="tab" aria-selected={tagTab === "media"} className={tagTab === "media" ? "active" : ""} onClick={() => setTagTab("media")}>媒体标签</button>
                 <button type="button" role="tab" aria-selected={tagTab === "company"} className={tagTab === "company" ? "active" : ""} onClick={() => setTagTab("company")}>核心企业标签</button>
                 <button type="button" role="tab" aria-selected={tagTab === "forecast"} className={tagTab === "forecast" ? "active" : ""} onClick={() => setTagTab("forecast")}>预测机构标签</button>
-              </div>
+              </AccessibleTabBar><div id="tag-panel" role="tabpanel" aria-label="标签类型" tabIndex={0}>
               <p className="v2-muted">{tagTab === "forecast" ? "按产业方向关键词选择机构；候选池 AI 分析会从对应配置中选 3 家，分别生成结果。可用顿号或逗号输入多个关键词与机构。" : "可用顿号、逗号或换行一次添加多个标签，例如：OFC、WAIC。"}</p>
               {tagTab === "forecast" ? <div className="v2-forecast-rules">
                 {data.forecastInstitutionRules.map((rule) => (
@@ -886,7 +895,7 @@ export default function V2Page() {
                 ))}
                 {!data.domains.length && <p className="empty">请先在产业候选池添加一级领域</p>}
               </div>}
-            </Panel>
+            </div></Panel>
           )}
           {view === "产业链研究" && (
             <IndustryWorkspace
@@ -1074,7 +1083,7 @@ export default function V2Page() {
               title="任务日志"
               description="AI 请求和响应全文仅保存在后台；页面按时间显示摘要，每页 10 条。"
             >
-              <div className="v2-tabs">
+              <AccessibleTabBar className="v2-tabs" label="任务日志模块" panelId="log-panel">
                 <button
                   className={logTab === "ai" ? "active" : ""}
                   onClick={() => {
@@ -1093,7 +1102,7 @@ export default function V2Page() {
                 >
                   配置错误日志
                 </button>
-              </div>
+              </AccessibleTabBar><div id="log-panel" role="tabpanel" aria-label="任务日志模块" tabIndex={0}>
               {logTab === "ai" ? (
                 <div className="v2-log-scroll">
                   <table className="v2-log-table">
@@ -1141,11 +1150,10 @@ export default function V2Page() {
                   下一页
                 </button>
               </div>
-            </Panel>
+            </div></Panel>
           )}
         </div>
       </main>
     </div>
   );
 }
-

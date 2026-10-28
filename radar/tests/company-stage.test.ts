@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openStore, snapshot } from "../src/lib/v2/store";
-import { applyStageVerdict, companyStageRows, hasStageArticleReview, resolveCompanyStage,
-  saveStageArticleReview, seedCompanyStages, stageArticleCandidates, withCompanyStages, type StageVerdict } from "../src/lib/v2/company-stage";
+import { applyStageVerdict, companyStageNodes, companyStageRows, hasStageArticleReview, resolveCompanyStage,
+  saveStageArticleReview, seedCompanyStages, stageArticleCandidates, stageNodeScope,
+  stageReviewScope, stageScopeNodes, stageUnreviewedScope, withCompanyStages, type StageVerdict } from "../src/lib/v2/company-stage";
 
 const verdict = (partial: Partial<StageVerdict> = {}): StageVerdict => ({ company: "沃格光电", sceneId: "scene", nodeId: "cpo",
   stage: "E", decision: "advance", reason: "客户送样", quote: "该产品通过客户送样和验证", majorFailure: false, ...partial });
@@ -49,6 +50,43 @@ test("stage scan uses the oldest assessed article date through the current cutof
     const changed = stageArticleCandidates(db, tech, "2026-10-08")[0];
     assert.equal(changed.previouslyReviewed, false);
     assert.equal(hasStageArticleReview(db, tech, changed.urlKey, body, changed.contextAt).reviewed, false);
+  } finally { db.close(); }
+});
+
+test("company-only chain edits reuse old article reviews and target newly linked company nodes", () => {
+  const db = openStore(":memory:");
+  try {
+    db.prepare("INSERT INTO domains(id,name,created_at) VALUES('d','产业','2026-01-01')").run();
+    db.prepare("INSERT INTO technologies(id,domain_id,name,created_at,updated_at) VALUES('t','d','测试','2026-01-01','2026-01-01')").run();
+    db.prepare(`INSERT INTO evidence(id,technology_id,title,url,collected_at,disclosed_at,source_hash,created_at)
+      VALUES('e','t','企业进展','https://example.com/news','2026-10-20','2026-10-20','hash','2026-10-20')`).run();
+    const node = { id: "n", stage: "product", title: "传感器", detail: "感知模组", companies: ["甲公司"] };
+    const layout = (companies: string[]) => ({ scenes: [{ id: "s", items: [{ ...node, companies }] }] });
+    db.prepare("INSERT INTO industry_chain_edits(technology_id,panel,data_json,confirmed,updated_at) VALUES('t','chain',?,1,'2026-10-21')")
+      .run(JSON.stringify(layout(["甲公司"])));
+    const article = stageArticleCandidates(db, "t", "2026-10-27")[0];
+    const body = "甲公司和乙公司均有相关产品进展";
+    const scope = stageReviewScope(stageScopeNodes(layout(["甲公司"])));
+    const state = hasStageArticleReview(db, "t", article.urlKey, body, article.contextAt);
+    saveStageArticleReview(db, "t", article, state.bodyHash, [], "2026-10-22", scope,
+      stageUnreviewedScope(db, "t", article.urlKey, body, "2026-10-20", scope).digest);
+    const edit = db.prepare("UPDATE industry_chain_edits SET data_json=?,updated_at=? WHERE technology_id='t'");
+    edit.run(JSON.stringify(layout(["甲公司"])), "2026-10-23");
+    assert.equal(stageArticleCandidates(db, "t", "2026-10-27")[0].previouslyReviewed, true);
+    edit.run(JSON.stringify(layout([])), "2026-10-24");
+    assert.equal(stageArticleCandidates(db, "t", "2026-10-27")[0].previouslyReviewed, true);
+    applyStageVerdict(db, "t", { url: article.url, articleAt: "2026-10-20" },
+      verdict({ company: "甲公司", sceneId: "s", nodeId: "n" }), "2026-10-22");
+    assert.equal(companyStageRows(db, "t").length, 1);
+    assert.equal(withCompanyStages({ actors: [] }, companyStageRows(db, "t"), companyStageNodes(db, "t")).actors.length, 0);
+    edit.run(JSON.stringify(layout(["甲公司", "乙公司"])), "2026-10-25");
+    const changed = stageArticleCandidates(db, "t", "2026-10-27")[0];
+    assert.equal(changed.previouslyReviewed, false);
+    const nodes = stageScopeNodes(layout(["甲公司", "乙公司"]));
+    const uncovered = stageUnreviewedScope(db, "t", changed.urlKey, body, "2026-10-20",
+      stageReviewScope(nodes)).uncovered;
+    assert.equal(uncovered.has(stageNodeScope(nodes[0], "甲公司")), false);
+    assert.equal(uncovered.has(stageNodeScope(nodes[0], "乙公司")), true);
   } finally { db.close(); }
 });
 

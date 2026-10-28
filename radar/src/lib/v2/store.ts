@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { informationUrlKey } from "./information-url";
-import { companyStageNodes, companyStageRows, withCompanyStages } from "./company-stage";
+import { companyStageNodes, companyStageRows, stageReviewScope, stageScopeNodes, withCompanyStages } from "./company-stage";
 import { type Stage } from "./domain";
 import { validateChainLayout, validateConfirmedChainAdditions, validateDemandLayout, validateParticipantLayout, type ChainLayout, type MapPanel } from "./industry-map-edits";
 import { industryIndexLinks, industryIndexSchema, pruneExcludedIndustryIndices } from "./industry-indices";
@@ -95,6 +95,23 @@ export function openStore(file: string) {
     db.exec(`UPDATE company_stage_article_reviews SET context_at=COALESCE(
       (SELECT updated_at FROM industry_chain_edits WHERE technology_id=company_stage_article_reviews.technology_id),'')
       WHERE context_at=''`);
+  }
+  if (!stageReviewColumns.some((column) => column.name === "scope_json"))
+    db.exec("ALTER TABLE company_stage_article_reviews ADD COLUMN scope_json TEXT");
+  if (!stageReviewColumns.some((column) => column.name === "body_digest"))
+    db.exec("ALTER TABLE company_stage_article_reviews ADD COLUMN body_digest TEXT");
+  // Reviews made under the still-confirmed layout covered all of its company/node
+  // relationships, including articles for which the model returned no verdict.
+  for (const row of db.prepare(`SELECT e.technology_id,e.updated_at,e.data_json
+    FROM industry_chain_edits e WHERE e.confirmed=1 AND EXISTS (
+      SELECT 1 FROM company_stage_article_reviews r
+      WHERE r.technology_id=e.technology_id AND r.context_at=e.updated_at AND r.scope_json IS NULL)`).all() as Row[]) {
+    try {
+      const scope = stageReviewScope(stageScopeNodes(JSON.parse(String(row.data_json))));
+      db.prepare(`UPDATE company_stage_article_reviews SET scope_json=?
+        WHERE technology_id=? AND context_at=? AND scope_json IS NULL`)
+        .run(JSON.stringify(scope), row.technology_id, row.updated_at);
+    } catch { /* Malformed historical layouts retain conservative re-review. */ }
   }
   const leaderColumns = db.prepare("PRAGMA table_info(leader_watch)").all() as Row[];
   const routeColumns = db.prepare("PRAGMA table_info(rsshub_routes)").all() as Row[];

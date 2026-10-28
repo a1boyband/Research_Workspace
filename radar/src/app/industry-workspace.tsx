@@ -109,6 +109,8 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
   const stageProgress = String(activeStageJob?.progress || "").match(/逐篇研判\s+(\d+)\/(\d+)/);
   const stageDone = Number(stageProgress?.[1] || 0);
   const stageTotal = Number(stageProgress?.[2] || 0);
+  const stageReused = String(activeStageJob?.progress || "").match(/复用\s+(\d+)\s+篇/);
+  const stageAiRequests = String(activeStageJob?.progress || "").match(/AI请求\s+(\d+)\s+次/);
   const stageRunning = activeStageJob?.status === "running";
   const analysisBusy = Boolean(activeJob || activeStageJob);
   return <div className="research-workspace">
@@ -123,9 +125,9 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
         <small>按研究步骤统计；发现新的待研究企业时，总数会增加。每步可能包含多次联网请求。</small>
       </div>}
       {activeStageJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
-        <div className="research-job-progress-head"><strong>企业产业阶段逐篇研判</strong><span>{stageTotal > 0 ? `已扫描 ${stageDone}/${stageTotal} 篇` : "排队中"}</span></div>
+        <div className="research-job-progress-head"><strong>企业产业阶段逐篇研判</strong><span>{stageTotal > 0 ? `候选扫描 ${stageDone}/${stageTotal} 篇${stageReused ? ` · 复用 ${stageReused[1]} 篇` : ""}${stageAiRequests ? ` · AI 请求 ${stageAiRequests[1]} 次` : ""}` : "排队中"}</span></div>
         <progress value={stageTotal > 0 ? stageDone : undefined} max={stageTotal || undefined} aria-label="企业产业阶段文章研判进度" />
-        <small>按文章日期回溯并跳过已研判内容；每篇结论保留来源。</small>
+        <small>候选篇数包含旧文章；已复用文章不再调用 AI。新增企业只核查与其相关的原文，每篇结论保留来源。</small>
       </div>}
       {!activeJob && ["error", "interrupted", "partial"].includes(String(latestJob?.status)) && <div className="research-alert error" role="alert">{latestJob?.status === "partial" ? "上次画像部分完成" : "上次画像未完成"}：{latestJob?.error || "请查看 AI 运行日志"}。已有成果保留；重新生成会复用有效检查点。</div>}
       <div className="research-metrics" aria-label="产业研究速览">

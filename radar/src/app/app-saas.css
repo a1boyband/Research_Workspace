@@ -3151,6 +3151,22 @@
   white-space: nowrap;
   vertical-align: middle;
 }
+.saas-shell .app-stock-panel .app-stock-sort-button {
+  min-height: 36px;
+  font-size: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.saas-shell .app-stock-panel .app-stock-sort-button:hover,
+.saas-shell .app-stock-panel .app-stock-sort-button:focus-visible {
+  border-color: var(--app-accent);
+}
+.saas-shell .app-stock-panel .app-stock-sort-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .saas-shell .app-stock-panel .app-source-table td:nth-child(2) {
   min-width: 190px;
   max-width: 250px;

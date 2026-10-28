@@ -8,6 +8,7 @@ import { WinnerQuadrantMap } from "./winner-quadrant-map";
 import { FactorQuadrantMap, FactorDetail, type FactorData } from "./opportunity-factor-panel";
 import { WinnerProfilePanel } from "./winner-profile-panel";
 import type { StockQuote } from "@/lib/stock/stock-market";
+import { sortStockQuotes, type QuoteSortKey } from "@/lib/stock/quote-sort";
 import type { StockProfile } from "@/lib/stock/store";
 import { chooseProfile, investmentCandidates as selectInvestmentCandidates } from "@/lib/stock/profile-selection";
 import { portraitGeneratedTime } from "@/lib/v2/portrait-time";
@@ -52,6 +53,8 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const [simulatedPrices, setSimulatedPrices] = useState<Record<string, string>>({});
   const [submittedBatch, setSubmittedBatch] = useState<{profileIds:string[];jobIds:string[]}|null>(null);
   const [busy, setBusy] = useState("");
+  const [quoteSortKey, setQuoteSortKey] = useState<QuoteSortKey>("priceCny");
+  const [quoteSortDescending, setQuoteSortDescending] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const watchedTechnologies = technologies.filter((item) => item.watch_state === "watched");
@@ -81,7 +84,23 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const investmentCandidates = useMemo(() => selectInvestmentCandidates(profiles, data.watches, currentId), [profiles, data.watches, currentId]);
   const selectedWinner = profiles.find((item) => item.id === selectedWinnerId);
   const selectedInvestment = investmentCandidates.find((item) => item.id === selectedInvestmentId);
-  const historicalQuotes = data.quotes.filter((quote) => data.watches.some((item) => item.ticker === quote.ticker));
+  const historicalQuotes = useMemo(() => sortStockQuotes(
+    data.quotes.filter((quote) => data.watches.some((item) => item.ticker === quote.ticker)),
+    quoteSortKey, quoteSortDescending,
+  ), [data.quotes, data.watches, quoteSortKey, quoteSortDescending]);
+  const toggleQuoteSort = (key: QuoteSortKey) => {
+    setQuoteSortDescending((current) => quoteSortKey === key ? !current : true);
+    setQuoteSortKey(key);
+  };
+  const quoteSortButton = (label: string, key: QuoteSortKey) =>
+    <button type="button" className="app-sort-button app-stock-sort-button"
+      onClick={() => toggleQuoteSort(key)} aria-label={`按${label}排序，${quoteSortKey === key ? (quoteSortDescending ? "当前降序，点击升序" : "当前升序，点击降序") : "点击降序"}`}>
+      {label} <span aria-hidden="true">{quoteSortKey === key ? (quoteSortDescending ? "↓" : "↑") : "↕"}</span>
+    </button>;
+  const quoteSortHeader = (label: string, key: QuoteSortKey) =>
+    <th aria-sort={quoteSortKey === key ? (quoteSortDescending ? "descending" : "ascending") : "none"}>
+      {quoteSortButton(label, key)}
+    </th>;
   const activeJobs = jobs.filter((job) => ["queued", "running"].includes(String(job.status)) &&
     ((job.kind === "stock-portrait" && job.subject_id === currentId) ||
       (job.kind === "stock-opportunity" && profiles.some((profile) => profile.id === job.subject_id)) ||
@@ -267,7 +286,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
         onClick={() => void run("quotes.refresh", {}, "行情更新已排队") }><RefreshCw size={15} />{busy === "quotes.refresh" ? "提交中…" : quoteRunning ? "拉取中…" : "更新股票行情"}</button></div>
       <p className="app-source-note"><CircleAlert size={15} aria-hidden="true" /> 请在网络直连情况下更新。PE/PB 为当前值，不能当作历史估值分位。</p>
       {activeJobs.filter((job) => job.kind === "stock-quotes").map((job) => <p key={job.id} role="status">{job.status === "queued" ? "排队中" : job.progress || "拉取中"}</p>)}
-      <div className="table-scroll"><table className="app-source-table"><thead><tr><th>股票</th><th>一级领域 / 产业方向</th><th>板块</th><th>股价</th><th>涨跌幅</th><th>总市值</th><th>PE / PB</th><th>近六月</th><th>一年价格位置</th><th>交易日 / 状态</th></tr></thead>
+      <div className="table-scroll"><table className="app-source-table"><thead><tr><th>股票</th><th>一级领域 / 产业方向</th><th>板块</th>{quoteSortHeader("股价", "priceCny")}{quoteSortHeader("涨跌幅", "changePercent")}{quoteSortHeader("总市值", "marketCapCny100m")}<th aria-sort={quoteSortKey === "peTtm" || quoteSortKey === "pb" ? (quoteSortDescending ? "descending" : "ascending") : "none"}><span className="app-stock-sort-pair">{quoteSortButton("PE", "peTtm")}<span aria-hidden="true">/</span>{quoteSortButton("PB", "pb")}</span></th>{quoteSortHeader("近六月", "return6mPct")}<th>一年价格位置</th><th>交易日 / 状态</th></tr></thead>
         <tbody>{historicalQuotes.map((quote) => {
           const linked = data.profiles.filter((profile) => profile.ticker === quote.ticker);
           const paths = [...new Set(linked.map((profile) => { const tech = technologies.find((item) => item.id === profile.technologyId); return tech ? `${domainOf(tech)} / ${tech.name}` : ""; }).filter(Boolean))];

@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
 import { stockSnapshot } from "../src/lib/stock/store";
-import { assessFactor, defaultOpportunitySettings, factorPriceScenario, opportunityPointX, FACTOR_VERSION, neutralStage, priceComparison, relativeReturn, stageReference, StartDateBeforeIndustryError, validateOpportunitySettings, type DailyPrice, type FactorRecord } from "../src/lib/stock/opportunity-factor";
+import { assessFactor, defaultOpportunitySettings, factorBaselineDate, factorPriceScenario, opportunityPointX, FACTOR_VERSION, neutralStage, priceComparison, relativeReturn, stageReference, StartDateBeforeIndustryError, validateOpportunitySettings, type DailyPrice, type FactorRecord } from "../src/lib/stock/opportunity-factor";
 import { factorHistory, factorSnapshot, getFactorSettings, getFactorStartDate, saveFactorRecord, saveFactorSettings, saveFactorStartDate } from "../src/lib/stock/opportunity-factor-store";
 import { latestStagedDirection, opportunityDirection, type CompanyChainDirection } from "../src/lib/stock/chain-company-directions";
 import { opportunityInputs } from "../src/lib/stock/opportunity-factor-context";
 import { analyzeFactorOpportunity, verifiedAssociation } from "../src/lib/stock/opportunity-factor-research";
-import { existingIndustryBenchmark, fetchFactorHistory, historyUrl, parseHistory, MarketConnectionError } from "../src/lib/stock/opportunity-factor-market";
+import { existingIndustryBenchmark, factorPointUrls, fetchFactorHistory, historyUrl, parseHistory, MarketConnectionError } from "../src/lib/stock/opportunity-factor-market";
 import { loadOpportunitySkill } from "../src/lib/stock/opportunity-skill";
 import { validateStockOpportunityBatch } from "../src/lib/stock/research";
 import { setIndustryIndexLink, industryIndexSchema } from "../src/lib/v2/industry-indices";
@@ -97,6 +97,18 @@ test("index beginning after association becomes the default start; an earlier ma
   const manual=priceComparison(stock,market,industry,"2022-11-15",365,benchmark,[],today,"2024-05-22");
   assert.equal(manual.baselineStart,"2024-05-21");
   assert.equal(manual.startDateMode,"manual");
+});
+test("opportunity stock and broad-index requests only cover the baseline and latest price windows",()=>{
+  assert.equal(factorBaselineDate("2022-11-15",365,["2024-05-21"]).startDate,"2024-05-21");
+  assert.equal(factorBaselineDate("2022-11-15",365,[]).startDate,"2021-11-15");
+  const urls=factorPointUrls("0.300776","2024-05-21","2026-10-28");
+  const baseline=new URL(urls.baselineUrl),latest=new URL(urls.latestUrl);
+  assert.equal(baseline.searchParams.get("beg"),"20240507");
+  assert.equal(baseline.searchParams.get("end"),"20240604");
+  assert.equal(latest.searchParams.get("beg"),"20261014");
+  assert.equal(latest.searchParams.get("end"),"20261028");
+  assert.equal(baseline.searchParams.get("lmt"),"40");
+  assert.ok(!urls.baselineUrl.includes("19900101"));
 });
 test("known index start rejects an earlier saved date before paid AI research",async()=>{
   const {db,technologyId}=fixture();
@@ -371,6 +383,27 @@ test("a cached stock series covering the saved quote date is reused without anot
     const history=await fetchFactorHistory(db,"1.603773",false,"2026-10-27");
     assert.equal(history.bars.at(-1)?.close,10);
   }finally{db.close();}
+});
+test("opportunity point history fetches only two bounded ranges and reuses the current cache",async()=>{
+  const {db}=fixture();
+  const originalFetch=globalThis.fetch;
+  const requests:string[]=[];
+  const asOf=new Date().toISOString().slice(0,10);
+  try {
+    globalThis.fetch=(async(input:RequestInfo|URL)=>{
+      const url=String(input);requests.push(url);
+      const latest=new URL(url).searchParams.get("end")===asOf.replaceAll("-","");
+      const bar=latest?`${asOf},1,20`:`2026-09-15,1,10`;
+      return new Response(JSON.stringify({rc:0,data:{code:"603773",name:"测试股份",klines:[bar]}}));
+    }) as typeof fetch;
+    const first=await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
+    assert.equal(requests.length,2);
+    assert.deepEqual(first.bars.map(bar=>bar.close),[10,20]);
+    assert.equal(first.latestUrl,requests[1]);
+    await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
+    assert.equal(requests.length,2);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM stock_opportunity_market_cache WHERE cache_key='qfq-price-v1:1.603773'").get()?.n,0);
+  }finally{globalThis.fetch=originalFetch;db.close();}
 });
 test("opportunity research continues on a confirmed company node with no sourced A-K stage",async()=>{
   const {db,technologyId,url}=fixture();

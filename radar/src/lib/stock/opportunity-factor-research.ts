@@ -12,7 +12,7 @@ import { factorSnapshot, getFactorSettings, getFactorStartDate, saveFactorRecord
 import { fetchFactorHistory, MarketConnectionError } from "./opportunity-factor-market";
 import { linkedIndustryIndices } from "../v2/industry-indices";
 import { chooseIndustryBenchmarks } from "./industry-benchmark-selection";
-import { assessFactor, FACTOR_VERSION, priceComparison, stageReference, StartDateBeforeIndustryError, type Association, type FactorRecord } from "./opportunity-factor";
+import { assessFactor, factorBaselineDate, FACTOR_VERSION, priceComparison, stageReference, StartDateBeforeIndustryError, type Association, type FactorRecord } from "./opportunity-factor";
 
 type Row=Record<string,any>;
 type Sources=Awaited<ReturnType<typeof collect>>;
@@ -109,8 +109,6 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
       const secid=new URL(stockDataUrls(String(row.ticker)).historyUrl).searchParams.get("secid")!;
       const savedQuote=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(String(row.ticker)) as {payload_json:string}|undefined;
       const quoteAsOf=savedQuote?(JSON.parse(savedQuote.payload_json) as {asOf?:string}).asOf:undefined;
-      const stock=await io.fetchFactorHistory(db,secid,false,quoteAsOf),market=await io.fetchFactorHistory(db,"1.000300",true,quoteAsOf);
-      if(market.cacheFallback)gaps.push(`沪深300 本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
       const indexHistories:Awaited<ReturnType<typeof fetchFactorHistory>>[]=[];
       if(benchmarkSelection)for(const index of benchmarkSelection.indices) {
         try {
@@ -121,9 +119,15 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
         } catch(error) {assertJobActive();if(error instanceof MarketConnectionError)throw error;gaps.push(`${index.name} 行情不可用：${text(error,160)}`);break;}
       }
       const allAvailable=!!benchmarkSelection&&indexHistories.length===benchmarkSelection.indices.length;
+      const baselineDate=factorBaselineDate(association.date,settings.windowDays,
+        allAvailable?indexHistories.map(item=>item.bars[0]?.date||""):[],startDateOverride).startDate;
+      const stock=await io.fetchFactorHistory(db,secid,false,quoteAsOf,baselineDate);
+      const market=await io.fetchFactorHistory(db,"1.000300",true,quoteAsOf,baselineDate);
+      if(stock.cacheFallback)gaps.push(`股票日线本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
+      if(market.cacheFallback)gaps.push(`沪深300 本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
       pricing=priceComparison(stock.bars,market.bars,allAvailable?indexHistories.map(item=>item.bars):[],association.date,settings.windowDays,
         allAvailable?benchmarkSelection!.indices.map(item=>({id:item.id,name:item.name})):null,
-        [stock.url,market.url,...indexHistories.map(item=>item.url)],new Date(),startDateOverride);
+        [stock.url,stock.latestUrl,market.url,market.latestUrl,...indexHistories.map(item=>item.url)].filter((url):url is string=>!!url),new Date(),startDateOverride);
     }catch(error){assertJobActive();if(error instanceof StartDateBeforeIndustryError||error instanceof MarketConnectionError)throw error;gaps.push(text(error,240));}
   }
   step();

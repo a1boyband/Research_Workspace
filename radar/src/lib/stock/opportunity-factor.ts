@@ -40,6 +40,20 @@ export class StartDateBeforeIndustryError extends Error {}
 const validPrices = (rows: DailyPrice[]) => [...new Map(rows.filter(r=> /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Number.isFinite(r.close) && r.close > 0)
   .map(r=>[r.date,r])).values()].sort((a,b)=>a.date.localeCompare(b.date));
 
+export function factorBaselineDate(associationDate: string, windowDays: number, indexFirstDates: string[], startDateOverride: string | null = null) {
+  validateOpportunitySettings(50,windowDays);
+  const start=new Date(`${associationDate}T00:00:00Z`);
+  if(Number.isNaN(start.getTime()))throw new Error("关联日期无效");
+  start.setUTCDate(start.getUTCDate()-windowDays);
+  const windowStart=start.toISOString().slice(0,10);
+  const indexFirst=indexFirstDates.reduce<string|null>((latest,value)=>value && (!latest||value>latest)?value:latest,null);
+  const manual=validateStartDate(startDateOverride);
+  if(manual && indexFirst && manual<indexFirst)
+    throw new StartDateBeforeIndustryError(`自定义起始日 ${manual} 早于产业指数首日 ${indexFirst}，请调整起始日`);
+  const mode: "manual" | "index-first" | "association-window"=manual?"manual":indexFirst && indexFirst>windowStart?"index-first":"association-window";
+  return {startDate:manual || (mode==="index-first"?indexFirst!:windowStart),indexFirst,mode};
+}
+
 /** Use each series' nearest available baseline and latest available close. */
 export function priceComparison(stock: DailyPrice[], market: DailyPrice[], industry: DailyPrice[] | DailyPrice[][], associationDate: string,
   windowDays: number, benchmark: { id: string; name: string } | { id: string; name: string }[] | null, sourceUrls: string[], today = new Date(), startDateOverride: string | null = null): FactorPricing {
@@ -48,17 +62,8 @@ export function priceComparison(stock: DailyPrice[], market: DailyPrice[], indus
   const marketBars=validPrices(market);
   const benchmarks=benchmark ? Array.isArray(benchmark)?benchmark:[benchmark] : [];
   const industrySeries=benchmarks.map((_,i)=>validPrices(Array.isArray(industry[0])?(industry as DailyPrice[][])[i]||[]:industry as DailyPrice[]));
-  const start=new Date(`${associationDate}T00:00:00Z`);
-  if(Number.isNaN(start.getTime()))throw new Error("关联日期无效");
-  start.setUTCDate(start.getUTCDate()-windowDays);
-  const indexFirst=benchmarks.length?industrySeries.reduce<string|null>((latest,rows)=>rows[0]?.date && (!latest||rows[0].date>latest)?rows[0].date:latest,null):null;
-  const manual=validateStartDate(startDateOverride);
-  if(manual && benchmark && !indexFirst)throw new Error("产业指数行情未取得，无法校验自定义起始日");
-  if(manual && indexFirst && manual<indexFirst)
-    throw new StartDateBeforeIndustryError(`自定义起始日 ${manual} 早于产业指数首日 ${indexFirst}，请调整起始日`);
-  const windowStart=start.toISOString().slice(0,10);
-  const mode=manual?"manual":indexFirst && indexFirst>windowStart?"index-first":"association-window";
-  const startDate=manual || (mode==="index-first"?indexFirst!:windowStart);
+  const {startDate,indexFirst,mode}=factorBaselineDate(associationDate,windowDays,industrySeries.map(rows=>rows[0]?.date||""),startDateOverride);
+  if(startDateOverride && benchmark && !indexFirst)throw new Error("产业指数行情未取得，无法校验自定义起始日");
   const nearest=(rows:DailyPrice[],label:string)=>{
     const chosen=rows.filter(r=>r.date<=today.toISOString().slice(0,10))
       .reduce<DailyPrice|null>((best,row)=>!best || Math.abs(Date.parse(row.date)-Date.parse(startDate))<

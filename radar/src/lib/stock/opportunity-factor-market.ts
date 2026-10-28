@@ -12,7 +12,7 @@ export class MarketConnectionError extends Error {
   }
 }
 import { factorSchema } from "./opportunity-factor-store";
-import { FACTOR_VERSION, type DailyPrice, type FactorRecord } from "./opportunity-factor";
+import { FACTOR_VERSION, validateStartDate, type DailyPrice, type FactorRecord } from "./opportunity-factor";
 
 export type IndustryBenchmark = { id: string; name: string; reason: string };
 /** Reuse the first index whose price series was verified for this exact industry. */
@@ -63,10 +63,11 @@ export function validateBenchmark(value: unknown): value is IndustryBenchmark {
   return typeof v.id==="string" && /^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(v.id) &&
     typeof v.name==="string" && v.name.length>0 && v.name.length<100 && typeof v.reason==="string" && v.reason.length>0;
 }
-export function historyUrl(secid: string, end=new Date().toISOString().slice(0,10)) {
+export function historyUrl(secid: string, end=new Date().toISOString().slice(0,10), begin="19900101", limit=15000) {
   if(!/^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(secid))throw new Error("行情标识无效");
+  if(!/^\d{8}$/.test(begin)||!Number.isInteger(limit)||limit<1||limit>15000)throw new Error("行情区间无效");
   const url=new URL("https://push2his.eastmoney.com/api/qt/stock/kline/get");
-  for(const [key,value] of Object.entries({secid,klt:"101",fqt:"1",beg:"19900101",end:end.replaceAll("-",""),lmt:"15000",
+  for(const [key,value] of Object.entries({secid,klt:"101",fqt:"1",beg:begin,end:end.replaceAll("-",""),lmt:String(limit),
     fields1:"f1,f2,f3,f4,f5,f6",fields2:"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"}))url.searchParams.set(key,value);
   return url.toString();
 }
@@ -81,26 +82,51 @@ export function parseHistory(raw: unknown, secid: string) {
   if(!bars.length)throw new Error("历史行情没有有效交易日");
   return {bars,name:String(result.data.name||"")};
 }
-export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceRefresh=false, currentAsOf?:string):Promise<ReturnType<typeof parseHistory>&{url:string;cacheFallback?:boolean}> {
+const shiftedDate=(value:string,days:number)=>{
+  const date=new Date(`${value}T00:00:00Z`);date.setUTCDate(date.getUTCDate()+days);
+  return date.toISOString().slice(0,10);
+};
+export function factorPointUrls(secid:string,startDate:string,end=new Date().toISOString().slice(0,10)) {
+  if(!validateStartDate(startDate))throw new Error("行情起始日无效");
+  return {baselineUrl:historyUrl(secid,shiftedDate(startDate,14),shiftedDate(startDate,-14).replaceAll("-",""),40),
+    latestUrl:historyUrl(secid,end,shiftedDate(end,-14).replaceAll("-",""),30)};
+}
+export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceRefresh=false, currentAsOf?:string,
+  startDate?:string):Promise<ReturnType<typeof parseHistory>&{url:string;latestUrl?:string;cacheFallback?:boolean}> {
   factorSchema(db);
-  const url=historyUrl(secid);
+  const pointUrls=startDate?factorPointUrls(secid,startDate):null;
+  const url=pointUrls?.baselineUrl||historyUrl(secid);
   // Cache one consistent adjusted series for six hours, never append bars across adjustment bases.
-  const cacheKey=`qfq-price-v1:${secid}`;
+  const cacheKey=startDate?`qfq-price-points-v1:${secid}:${startDate}`:`qfq-price-v1:${secid}`;
   const row=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
   let cached:ReturnType<typeof parseHistory>|null=null;
   if(row)try { cached=JSON.parse(row.payload_json) as ReturnType<typeof parseHistory>; } catch {/* Re-fetch a corrupt cache. */}
   const current=!!cached&&!!currentAsOf&&cached.bars.at(-1)?.date===currentAsOf;
-  if(!forceRefresh&&cached&&(current||Date.now()-Date.parse(row!.fetched_at)<6*3600000))return {...cached,url};
-  let response:Response;
-  try { response=await directFetch(url,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"}); }
-  catch(error) {
-    if(forceRefresh&&current)return {...cached!,url,cacheFallback:true};
-    throw new MarketConnectionError(`历史日线 ${secid}`,error);
+  if(!forceRefresh&&cached&&(current||(!currentAsOf&&Date.now()-Date.parse(row!.fetched_at)<6*3600000)))
+    return {...cached,url,latestUrl:pointUrls?.latestUrl};
+  const fetchParsed=async(requestUrl:string)=>{
+    let response:Response;
+    try {response=await directFetch(requestUrl,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"});}
+    catch(error){throw new MarketConnectionError(`历史日线 ${secid}`,error);}
+    if(!response.ok)throw new Error(`历史行情返回 HTTP ${response.status}`);
+    const body=await response.text();if(body.length>4_000_000)throw new Error("历史行情响应过大");
+    return parseHistory(JSON.parse(body),secid);
+  };
+  let parsed:ReturnType<typeof parseHistory>;
+  try {
+    if(pointUrls) {
+      const baseline=await fetchParsed(pointUrls.baselineUrl);
+      const latest=await fetchParsed(pointUrls.latestUrl);
+      if(baseline.name&&latest.name&&baseline.name!==latest.name)throw new Error("两段行情名称不一致");
+      parsed={name:latest.name||baseline.name,bars:[...new Map([...baseline.bars,...latest.bars].map(bar=>[bar.date,bar])).values()]
+        .sort((a,b)=>a.date.localeCompare(b.date))};
+    } else parsed=await fetchParsed(url);
   }
-  if(!response.ok)throw new Error(`历史行情返回 HTTP ${response.status}`);
-  const text=await response.text();if(text.length>4_000_000)throw new Error("历史行情响应过大");
-  const parsed=parseHistory(JSON.parse(text),secid);
+  catch(error) {
+    if(current)return {...cached!,url,latestUrl:pointUrls?.latestUrl,cacheFallback:true};
+    throw error;
+  }
   db.prepare("INSERT INTO stock_opportunity_market_cache VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at")
     .run(cacheKey,JSON.stringify(parsed),new Date().toISOString());
-  return {...parsed,url};
+  return {...parsed,url,latestUrl:pointUrls?.latestUrl};
 }

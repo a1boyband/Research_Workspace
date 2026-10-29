@@ -9,6 +9,7 @@ import {
   CircleDot,
   Database,
   LayoutDashboard,
+  NotebookPen,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryIndexPage } from "./industry-index-page";
+import { MarketJournalPage } from "./market-journal-page";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
 import { InformationLibrary, InformationSources, mergedMonitoringRows } from "./information-center";
@@ -90,6 +92,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
+  { label: "行情手记", icon: NotebookPen, children: ["行情手记"] },
   {
     label: "产业发现",
     icon: Search,
@@ -562,6 +565,7 @@ export default function V2Page() {
             </p>
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
+          {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "产业候选池" && (
             <>
               <Panel

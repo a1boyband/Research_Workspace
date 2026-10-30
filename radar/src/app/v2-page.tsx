@@ -22,6 +22,8 @@ import {
 import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryIndexPage } from "./industry-index-page";
 import { MarketJournalPage } from "./market-journal-page";
+import { MarketEmotionPage } from "./market-emotion-page";
+import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
 import { InformationLibrary, InformationSources, mergedMonitoringRows } from "./information-center";
@@ -92,7 +94,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
-  { label: "行情手记", icon: NotebookPen, children: ["行情手记"] },
+  { label: "行情手记", icon: NotebookPen, children: ["行情手记", "市场情绪"] },
   {
     label: "产业发现",
     icon: Search,
@@ -566,6 +568,7 @@ export default function V2Page() {
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
+          {view === "市场情绪" && <MarketEmotionPage />}
           {view === "产业候选池" && (
             <>
               <Panel
@@ -1137,23 +1140,7 @@ export default function V2Page() {
                   {!logs.items.length && <p className="empty">暂无配置错误日志</p>}
                 </div>
               )}
-              <div className="topic-pages">
-                <button
-                  disabled={logPage <= 1}
-                  onClick={() => setLogPage(logPage - 1)}
-                >
-                  上一页
-                </button>
-                <span>
-                  {logPage} / {Math.max(1, Math.ceil(logs.total / 10))}
-                </span>
-                <button
-                  disabled={logPage >= Math.ceil(logs.total / 10)}
-                  onClick={() => setLogPage(logPage + 1)}
-                >
-                  下一页
-                </button>
-              </div>
+              <AppPagination page={logPage} count={logs.total} pageSize={10} onPage={setLogPage} label={logTab === "ai" ? "AI 运行日志分页" : "配置错误日志分页"} />
             </div></Panel>
           )}
         </div>

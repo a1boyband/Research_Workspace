@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, RefreshCw, ExternalLink, Rss } from "lucide-react";
+import { AppPagination } from "./app-pagination";
 type Domain = { id: string; name: string };
 type Technology = { id: string; domain_id: string; name: string };
 type Route = { id: string; domain_id: string; path: string; enabled: number };
@@ -96,7 +97,6 @@ export function TopicPlazaPage({
   }, [pendingTopic]);
   const selectedDomain = domains.find((domain) => domain.id === domainId);
   const routeFor = (topic: Topic) => `/cls/subject/${topic.id}`;
-  const pages = Math.max(1, Math.ceil((result?.total || 0) / 20));
   return (
     <section className="panel topic-plaza-page">
       <div className="panel-title">
@@ -215,8 +215,7 @@ export function TopicPlazaPage({
         </form>
       </div>
       <p className="topic-count">
-        {search ? `“${search}”共` : "共"} {result?.total || 0} 个话题 · 第{" "}
-        {page}/{pages} 页 ·
+        {search ? `“${search}”共` : "共"} {result?.total || 0} 个话题 ·
         {sort === "attention"
           ? "按财联社关注数从高到低排序"
           : sort === "oldest"
@@ -297,27 +296,7 @@ export function TopicPlazaPage({
               : "尚未收录话题，点击“更新最新话题”建立历史库。"}
         </p>
       )}
-      <div className="topic-pages">
-        <button type="button" disabled={page <= 1} onClick={() => setPage(1)}>
-          首页
-        </button>
-        <button disabled={page <= 1} onClick={() => setPage(page - 1)}>
-          上一页
-        </button>
-        <span>
-          {page} / {pages}
-        </span>
-        <button disabled={page >= pages} onClick={() => setPage(page + 1)}>
-          下一页
-        </button>
-        <button
-          type="button"
-          disabled={page >= pages}
-          onClick={() => setPage(pages)}
-        >
-          尾页
-        </button>
-      </div>
+      <AppPagination page={page} count={result?.total || 0} pageSize={result?.pageSize || 20} onPage={setPage} label="话题广场分页" />
       <dialog
         ref={dialogRef}
         className="topic-add-dialog"

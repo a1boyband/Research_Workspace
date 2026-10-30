@@ -1855,6 +1855,17 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.saas-shell .app-market-emotion .app-source-table {
+  min-width: 760px;
+  table-layout: auto;
+}
+.saas-shell .app-market-emotion .app-source-table th {
+  width: auto;
+  white-space: nowrap;
+}
+.saas-shell .app-market-emotion .app-source-table td {
+  white-space: nowrap;
+}
 .saas-shell .app-source-error {
   color: #b94b4b;
 }
@@ -3689,6 +3700,10 @@
 .saas-shell .app-monitor-table button:disabled {
   opacity: 0.48;
   cursor: default;
+}
+.saas-shell .app-info-pagination button:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 .saas-shell .app-decision-page,
 .saas-shell .app-portfolio-page {

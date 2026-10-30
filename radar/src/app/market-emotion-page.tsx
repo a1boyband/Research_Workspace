@@ -1,0 +1,46 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { emotionTemperature, type EmotionDay, type EmotionTemperature } from "@/lib/v2/market-emotion";
+import { TableMultiSelectFilter } from "./table-multi-select-filter";
+import { AppPagination } from "./app-pagination";
+
+type SortKey = "date" | "limitUp" | "limitDown" | "failedLimit" | "chained" | "maxStreak";
+const pageSize = 30;
+const temperatureLabel: Record<EmotionTemperature, string> = { hot: "热点", ice: "冰点", neutral: "观察" };
+
+export function MarketEmotionPage() {
+  const [days, setDays] = useState<EmotionDay[]>([]);
+  const [sort, setSort] = useState<SortKey>("date");
+  const [descending, setDescending] = useState(true);
+  const [temperatures, setTemperatures] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    fetch("/api/v2/market-emotion", { cache: "no-store" }).then(async response => {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "数据读取失败");
+      setDays(result.days);
+    }).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
+  }, []);
+  const sorted = useMemo(() => days.filter(day => !temperatures.length || temperatures.includes(temperatureLabel[emotionTemperature(day)]))
+    .sort((a, b) => {
+      const left = a[sort], right = b[sort];
+      if (left == null || right == null) return left == null ? (right == null ? b.date.localeCompare(a.date) : 1) : -1;
+      const result = typeof left === "string" && typeof right === "string" ? left.localeCompare(right) : Number(left) - Number(right);
+      return (descending ? -result : result) || b.date.localeCompare(a.date);
+    }), [days, sort, descending, temperatures]);
+  const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const visible = sorted.slice((Math.min(page, pages) - 1) * pageSize, Math.min(page, pages) * pageSize);
+  const sortBy = (key: SortKey) => { setDescending(current => sort === key ? !current : true); setSort(key); setPage(1); };
+  const head = (label: string, key: SortKey) => <th aria-sort={sort === key ? (descending ? "descending" : "ascending") : "none"}><button type="button" className="app-sort-button" onClick={() => sortBy(key)}>{label} <span aria-hidden="true">{sort === key ? (descending ? "↓" : "↑") : "↕"}</span></button></th>;
+  return <section className="panel app-market-emotion">
+    <div className="panel-title"><div><h2>市场情绪</h2><p>按交易日记录 A 股涨跌停、炸板、连板与最高连板高度。</p></div></div>
+    <p className="app-source-note">来源：东方财富涨停板行情；排除 ST 和北交所。热/冰为本系统的观察标签：涨停≤30 或跌停≥涨停为冰点；涨停≥60、至少为跌停两倍、炸板不超过涨停一半且最高连板≥4 为热点；其余为观察。</p>
+    {error && <p role="alert" className="notice error-banner">{error}</p>}
+    <div className="emotion-toolbar">共 {sorted.length} 个交易日 · 每页 {pageSize} 条</div>
+    <div className="table-scroll"><table className="app-source-table"><thead><tr>{head("日期", "date")}{head("涨停", "limitUp")}{head("跌停", "limitDown")}{head("炸板", "failedLimit")}{head("连板", "chained")}{head("最高连板高度", "maxStreak")}<th><TableMultiSelectFilter label="热 / 冰" values={["热点", "冰点", "观察"]} selected={temperatures} onChange={value => {setTemperatures(value);setPage(1);}} /></th></tr></thead><tbody>{visible.map(day => <tr key={day.date}><td>{day.date}</td><td>{day.limitUp}</td><td>{day.limitDown}</td><td>{day.failedLimit}</td><td>{day.chained}</td><td>{day.maxStreak ?? "—"}</td><td><span className={`emotion-tag emotion-${emotionTemperature(day)}`}>{temperatureLabel[emotionTemperature(day)]}</span></td></tr>)}</tbody></table>{!visible.length && <p className="empty">{days.length ? "没有符合筛选条件的记录。" : "尚无采集记录。"}</p>}</div>
+    <AppPagination page={page} count={sorted.length} pageSize={pageSize} onPage={setPage} label="市场情绪分页" />
+    <style jsx>{`.emotion-toolbar{margin:16px 0;color:var(--app-muted)}.app-market-emotion .app-sort-button{font-size:inherit;cursor:pointer}.emotion-tag{display:inline-block;min-width:48px;text-align:center;padding:5px 10px;border:1px solid;border-radius:7px;font-weight:700}.emotion-hot{color:#783100;background:#ffd99b;border-color:#d78018}.emotion-ice{color:#083b77;background:#cde5ff;border-color:#4884c7}.emotion-neutral{color:#344b47;background:#e2ebe8;border-color:#8ba9a0}`}</style>
+  </section>;
+}

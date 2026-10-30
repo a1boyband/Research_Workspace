@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useRef } from "react";
 import { RefreshCw } from "lucide-react";
+import { AppPagination } from "./app-pagination";
 import "./industry-index-page.css";
 
 type Industry = {id:string;name:string;domain_id:string};
@@ -39,7 +40,6 @@ export function IndustryIndexPage({technologies,domains}:{technologies:Industry[
     if(!response.ok)throw new Error(payload.error||"操作失败");
     return payload;
   };
-  const pages=Math.max(1,Math.ceil((result?.total||0)/40));
   return <section className="panel topic-plaza-page industry-index-page">
     <div className="panel-title"><div><h2>产业指数</h2><p>收录行情源的概念与行业板块指数，过滤财报、宽基、地域及“其他”类标签；可关联到二级产业供投资机会分析使用。</p></div>
       <button className="app-action-button" type="button" disabled={Boolean(busy)} onClick={async()=>{
@@ -70,6 +70,6 @@ export function IndustryIndexPage({technologies,domains}:{technologies:Industry[
       </article>;
     })}</div>
     {!loading&&result?.items.length===0&&<p className="empty">{search?"没有匹配的产业指数":"暂无指数，请点击抓取全部指数"}</p>}
-    <div className="industry-index-pager"><span>第 {page}/{pages} 页</span><button type="button" disabled={loading||page<=1} onClick={()=>setPage(page-1)}>上一页</button><button type="button" disabled={loading||page>=pages} onClick={()=>setPage(page+1)}>下一页</button></div>
+    <AppPagination page={page} count={result?.total || 0} pageSize={result?.pageSize || 40} onPage={setPage} disabled={loading} label="产业指数分页" />
   </section>;
 }

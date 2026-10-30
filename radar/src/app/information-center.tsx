@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { RefreshCw, Rss } from "lucide-react";
 import { TableMultiSelectFilter } from "./table-multi-select-filter";
+import { AppPagination } from "./app-pagination";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "@/lib/v2/information-display";
 import { informationUrlKey } from "@/lib/v2/information-url";
 
@@ -140,38 +141,7 @@ function Paging({
   count: number;
   onPage: (page: number) => void;
 }) {
-  const totalPages = Math.max(1, Math.ceil(count / 20));
-  return (
-    <div className="app-info-pagination">
-      <span>
-        第 {page} / {totalPages} 页 · 共 {count} 条 · 每页 20 条
-      </span>
-      <button type="button" disabled={page <= 1} onClick={() => onPage(1)}>
-        首页
-      </button>
-      <button
-        type="button"
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        上一页
-      </button>
-      <button
-        type="button"
-        disabled={page >= totalPages}
-        onClick={() => onPage(page + 1)}
-      >
-        下一页
-      </button>
-      <button
-        type="button"
-        disabled={page >= totalPages}
-        onClick={() => onPage(totalPages)}
-      >
-        尾页
-      </button>
-    </div>
-  );
+  return <AppPagination page={page} count={count} pageSize={20} onPage={onPage} label="重要论证信息分页" />;
 }
 
 export function InformationLibrary({

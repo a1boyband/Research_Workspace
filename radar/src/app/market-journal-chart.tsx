@@ -10,7 +10,7 @@ const chartDate=(value:Time)=>{
   return `${value.year}/${String(value.month).padStart(2,"0")}/${String(value.day).padStart(2,"0")}`;
 };
 const dateAt=(value:Time)=>chartDate(value).replaceAll("/","-");
-type NoteCard={date:string;left:number;top:number;x:number;y:number;lineEnd:number;title:string;content:string;count:number};
+type NoteCard={date:string;left:number;top:number;x:number;y:number;lineEnd:number;lineEndX:number;title:string;content:string;count:number};
 const noteCardHeight=70;
 
 export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selected,onSelect}:{bars:IndexBar[];notes:MarketNote[];showNotes:boolean;mode:"line"|"candle";showIndex:boolean;ma:number[];selected:string;onSelect:(date:string,point:{x:number;y:number})=>void}){
@@ -85,8 +85,27 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
       const width=host.current?.clientWidth||0,leftScale=instance.priceScale("left").width(),paneHeight=instance.panes()[0]?.getHeight()||0;
       const groups=new Map<string,MarketNote[]>();for(const note of notes)groups.set(note.date,[...(groups.get(note.date)||[]),note]);
       const positioned=[...groups].flatMap(([date,items])=>{const bar=[...bars].reverse().find(item=>item.date<=date)||bars[0];const coordinate=instance.timeScale().timeToCoordinate(bar.date);if(coordinate===null)return [];const x=leftScale+coordinate;if(x<leftScale||x>width)return [];return [{date,x,items,bar}];}).sort((a,b)=>a.x-b.x);
-      const result:NoteCard[]=[];const occupied=[-Infinity,-Infinity];
-      for(const item of positioned){const left=Math.max(8,Math.min(width-164,item.x-78));const lane=occupied.findIndex(right=>left>=right+6);if(lane<0)continue;occupied[lane]=left+156;const first=item.items[0];const y=priceToY.current?.(item.bar.close)??paneHeight/2;const above=lane===0?y>=paneHeight/2:y<paneHeight/2;const top=above?8:Math.max(8,paneHeight-noteCardHeight-8);result.push({date:item.date,left,top,x:item.x,y,lineEnd:above?top+noteCardHeight:top,title:first.title||first.kind,content:first.content,count:item.items.length});}
+      const result:NoteCard[]=[];const occupied:[{left:number;right:number}[],{left:number;right:number}[]]=[[],[]];
+      for(const item of positioned){
+        const preferred=Math.max(8,Math.min(width-164,item.x-78));
+        const y=priceToY.current?.(item.bar.close)??paneHeight/2;
+        const preferredLane=y>=paneHeight/2?0:1;
+        let placement:{left:number;lane:0|1;distance:number}|null=null;
+        for(const lane of [preferredLane,1-preferredLane] as (0|1)[]){
+          const maxLeft=Math.max(8,width-164);
+          for(let offset=0;offset<=maxLeft+156;offset+=12){
+            const candidates=offset===0?[preferred]:[preferred-offset,preferred+offset];
+            for(const raw of candidates){const left=Math.max(8,Math.min(maxLeft,raw));if(occupied[lane].some(box=>left<box.right+6&&left+156>box.left-6))continue;const distance=Math.abs(left-preferred);if(!placement||distance<placement.distance)placement={left,lane,distance};}
+            if(placement?.distance===0)break;
+          }
+        }
+        const chosen=placement as {left:number;lane:0|1;distance:number}|null;
+        if(!chosen)continue;
+        occupied[chosen.lane].push({left:chosen.left,right:chosen.left+156});
+        const first=item.items[0],above=chosen.lane===0;
+        const top=above?8:Math.max(8,paneHeight-noteCardHeight-8);
+        result.push({date:item.date,left:chosen.left,top,x:item.x,y,lineEnd:above?top+noteCardHeight:top,lineEndX:chosen.left+78,title:first.title||first.kind,content:first.content,count:item.items.length});
+      }
       setCards(result);
     });};
     instance.timeScale().subscribeVisibleLogicalRangeChange(update);window.addEventListener("resize",update);update();
@@ -94,5 +113,7 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
   },[bars,notes,showNotes,mode,ma]);
   useEffect(()=>{if(!chart.current||!bars.length)return;const idx=bars.findIndex(b=>b.date>=selected);const center=idx<0?bars.length-1:idx;chart.current.timeScale().setVisibleLogicalRange({from:Math.max(0,center-60),to:center+60});},[selected,bars]);
   const volumeBar=bars.find(bar=>bar.date===hoverDate&&bar.volume!==null)||bars.findLast(bar=>bar.volume!==null);
-  return <div className="journal-chart-frame"><div className="journal-chart-host" ref={host} aria-label="指数日K及成交量图，双击图表日期所在的竖线可记录或查看手记"/>{showNotes&&<svg className="journal-chart-connectors" aria-hidden="true">{cards.map(card=><line key={card.date} x1={card.x} y1={card.y} x2={card.x} y2={card.lineEnd}/>)}</svg>}{showNotes&&cards.map(card=><button type="button" key={card.date} className="journal-chart-note" style={{left:card.left,top:card.top}} onClick={()=>onSelect(card.date,{x:card.left,y:card.top})}><small>{card.date.slice(5)}{card.count>1?` · ${card.count}条`:""}</small><strong>{card.title}</strong><span>{card.content}</span></button>)}{volumeBar&&<div className="journal-volume-label">成交量 {volumeBar.date} · {(volumeBar.volume!/10000).toLocaleString("zh-CN",{maximumFractionDigits:2})} 万手</div>}</div>;
+  const hoverIndex=bars.findIndex(bar=>bar.date===hoverDate);
+  const hoverChange=hoverIndex>0&&bars[hoverIndex-1].close>0?(bars[hoverIndex].close/bars[hoverIndex-1].close-1)*100:null;
+  return <div className="journal-chart-frame"><div className="journal-chart-host" ref={host} aria-label="指数日K及成交量图，双击图表日期所在的竖线可记录或查看手记"/>{showNotes&&<svg className="journal-chart-connectors" aria-hidden="true">{cards.map(card=><line key={card.date} x1={card.x} y1={card.y} x2={card.lineEndX} y2={card.lineEnd}/>)}</svg>}{showNotes&&cards.map(card=><button type="button" key={card.date} className="journal-chart-note" style={{left:card.left,top:card.top}} onClick={()=>onSelect(card.date,{x:card.left,y:card.top})}><small>{card.date.slice(5)}{card.count>1?` · ${card.count}条`:""}</small><strong>{card.title}</strong><span>{card.content}</span></button>)}{hoverChange!==null&&<div className="journal-change-label" role="status">{hoverDate} 涨跌幅 {hoverChange>=0?"+":""}{hoverChange.toFixed(2)}%</div>}{volumeBar&&<div className="journal-volume-label">成交量 {volumeBar.date} · {(volumeBar.volume!/10000).toLocaleString("zh-CN",{maximumFractionDigits:2})} 万手</div>}</div>;
 }

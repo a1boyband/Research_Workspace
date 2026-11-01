@@ -247,6 +247,13 @@
 .v2-shell .v2-data-entry {
   border-bottom: 1px solid var(--app-line);
 }
+.v2-shell .v2-candidate-progress {
+  margin: 0 8px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--app-line);
+  border-radius: 10px;
+  background: var(--app-raised);
+}
 .v2-shell .v2-data-row {
   padding: 16px 8px;
   font-size: 13px;

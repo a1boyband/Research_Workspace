@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { ReactFlow, Background, Controls, MarkerType, type Edge, type Node } from "@xyflow/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactFlow, Background, Controls, MarkerType, type Edge, type Node, type ReactFlowInstance } from "@xyflow/react";
 import { ExternalLink } from "lucide-react";
 import type { ChainItem, ChainScene, ChainStage } from "@/lib/v2/industry-chain";
 import { chainCompanyLabelKey, parseMapEdit, type ChainLayout, type MapEditRow } from "@/lib/v2/industry-map-edits";
+import { layoutChainColumns } from "@/lib/v2/chain-flow-layout";
 
 const columns: { key: ChainStage; title: string }[] = [
   { key: "material", title: "上游 · 材料" },
@@ -27,6 +28,8 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
   const [selectedId, setSelectedId] = useState("");
   const [stockName, setStockName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
+  const flowRef = useRef<ReactFlowInstance<Node<FlowData>, Edge> | null>(null);
   const confirmed = edit?.confirmed === 1;
   useEffect(() => { setLayout(confirmed ? { scenes } : parseMapEdit<ChainLayout>(edit) || { scenes }); setSelectedId(""); }, [edit?.updated_at, portraitVersion]);
   const scene = layout.scenes.find((item) => item.id === sceneId) || layout.scenes[0];
@@ -78,17 +81,17 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
     finally { setSaving(false); }
   };
   const graph = useMemo(() => {
-    if (!scene) return { nodes: [] as Node<FlowData>[], edges: [] as Edge[], items: [] as ChainItem[] };
+    if (!scene) return { nodes: [] as Node<FlowData>[], edges: [] as Edge[], items: [] as ChainItem[], height: 490 };
     const grouped = columns.map(({ key }) => {
       const entries = scene.items.filter((item) => item.stage === key);
       return entries.length ? entries : [placeholder(key, scene.id)];
     });
-    const maxRows = Math.max(...grouped.map((group) => group.length));
+    const arrangement = layoutChainColumns(grouped, nodeHeights);
     const items = grouped.flat();
     const nodes: Node<FlowData>[] = grouped.flatMap((group, column) => group.map((item, row) => ({
       id: item.id,
       type: "default",
-      position: { x: column * 270, y: row * 132 + (maxRows - group.length) * 66 },
+      position: arrangement.positions.get(item.id) || { x: column * 270, y: row * 132 },
       data: { item, label: <div className="research-flow-node-label"><strong>{item.title}</strong>
         <small>{visibleCompanies(item.companies).length ? `${visibleCompanies(item.companies).slice(0, 8).map((name) => companyLabel(item, name)).join(" / ")}${visibleCompanies(item.companies).length > 8 ? ` 等 ${visibleCompanies(item.companies).length} 家` : ""}` : item.status === "manual" ? "人工定义" : item.status === "sourced" ? `${item.sourceUrls.length} 条来源` : "待核验"}</small></div> },
       className: `research-flow-node stage-${item.stage}${item.status === "to_verify" ? " pending" : ""}`,
@@ -118,8 +121,12 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
         }
       }
     }
-    return { nodes, edges, items };
-  }, [scene]);
+    return { nodes, edges, items, height: arrangement.height };
+  }, [scene, nodeHeights]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { void flowRef.current?.fitView({ padding: 0.08, maxZoom: 1, duration: 0 }); });
+    return () => cancelAnimationFrame(frame);
+  }, [scene?.id, graph.height]);
   if (!scene) return <section className="research-card research-flow-panel" aria-label="基于落地场景的产业链画像">
     <div className="research-card-head"><div><h4>基于落地场景的产业链画像</h4><small>材料 → 设备 → 核心工艺 → 产品形态 → 下游应用</small></div></div>
     <div className="research-chain-empty"><p>尚无落地场景。可以从空白画像开始，先创建场景，再添加各环节的节点和企业。</p>
@@ -148,8 +155,23 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
     </div>
     <div className="research-flow-headings">{columns.map(({ key, title }) => <strong key={key} className={`stage-${key}`}>{scene.columns?.[key] || title}</strong>)}</div>
     {!confirmed && <div className="research-chain-columns">{columns.map(({ key, title }) => <div key={key}><input aria-label={`${title}列名`} value={scene.columns?.[key] || title} maxLength={60} onChange={(event) => updateScene({ columns: { ...scene.columns, [key]: event.target.value } })} /><button type="button" onClick={() => addItem(key)}>＋ 添加环节</button></div>)}</div>}
-    <div className="research-flow-canvas" role="group" aria-label={`${scene.title}的产业链图，点击节点查看详情`} style={{ height: Math.max(490, Math.max(...columns.map(({ key }) => scene.items.filter((item) => item.stage === key).length)) * 132 + 90) }}>
+    <div className="research-flow-canvas" role="group" aria-label={`${scene.title}的产业链图，点击节点查看详情`} style={{ height: Math.max(490, graph.height) }}>
       <ReactFlow key={scene.id} nodes={graph.nodes} edges={graph.edges} fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
+        onInit={(instance) => { flowRef.current = instance; }}
+        onNodesChange={(changes) => {
+          const measured = changes.filter((change) => change.type === "dimensions" && change.dimensions?.height);
+          if (!measured.length) return;
+          setNodeHeights((current) => {
+            const next = { ...current };
+            let changed = false;
+            for (const change of measured) {
+              if (change.type !== "dimensions" || !change.dimensions?.height) continue;
+              const height = Math.ceil(change.dimensions.height);
+              if (next[change.id] !== height) { next[change.id] = height; changed = true; }
+            }
+            return changed ? next : current;
+          });
+        }}
         nodesDraggable={false} nodesConnectable={false} edgesReconnectable={false}
         onNodeClick={(_, node) => setSelectedId(node.id)} onPaneClick={() => setSelectedId("")}
         minZoom={0.5} maxZoom={1.6} proOptions={{ hideAttribution: true }}>

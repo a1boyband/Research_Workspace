@@ -285,7 +285,13 @@ export function startTechnologyResearch(
     if (!technology) throw new Error("技术不存在");
     const profile = loadProfile(db);
     const name = String(technology.name);
+    const contextBeforeRefresh = researchContext(db, technologyId);
+    const historicalLeads = (() => { try { return JSON.parse(String(technology.leaders_json || "[]")) as string[]; } catch { return []; } })();
+    const leaderBatches = Math.max(1, Math.ceil(new Set([...contextBeforeRefresh.coreCompanies, ...historicalLeads]).size / 4));
+    // RSSHub, local sources, web search, profile, each L1 batch, three institutions, outlook.
+    planJobSteps(db, jobId, 8 + leaderBatches);
     const context = await refreshResearchRsshub(db, technologyId);
+    completeJobStep(db, jobId);
     const tags = context.mediaTags;
     const queries = [
       `${name} 技术瓶颈 商业化 龙头企业 原文`,
@@ -296,7 +302,9 @@ export function startTechnologyResearch(
         `${name} ${tags.slice(index * 4, index * 4 + 4).join(" ")} 产业分析`),
     ].map((query) => query.slice(0, 128));
     const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
+    completeJobStep(db, jobId);
     const searched = await collect(db, profile, queries, jobId);
+    completeJobStep(db, jobId);
     const items = [...new Map([...localSources, ...searched].map((item) => [item.url, item])).values()].slice(0, 8);
     if (!items.length) throw new Error("未找到可追溯原文，保留原画像");
     addCitedEvidence(db, technologyId, items, profile);
@@ -335,9 +343,10 @@ export function startTechnologyResearch(
       stageReason, stageSourceUrls: stageUrls,
       leaderHints,
     });
+    completeJobStep(db, jobId);
     // Keep the historical discovery leads; L1 is assessed in a focused request.
-    const { coreLeaders, coreCount } = await assessCoreLeaders(db, technology, profile, jobId);
-    const institutionResults = await assessForecastInstitutions(db, technology, profile, jobId);
+    const { coreLeaders, coreCount } = await assessCoreLeaders(db, technology, profile, jobId, () => completeJobStep(db, jobId));
+    const institutionResults = await assessForecastInstitutions(db, technology, profile, jobId, () => completeJobStep(db, jobId));
     progress(db, jobId, "研判关键催化与下一验证节点");
     const outlookItems = await collect(db, profile, [
       `${name} 客户认证 订单 量产 下一节点 时间 原文`,
@@ -345,6 +354,7 @@ export function startTechnologyResearch(
     addCitedEvidence(db, technologyId, outlookItems, profile);
     const outlook = await askModel(db, profile, "technology-candidate-outlook", `只依据资料为「${name}」提取最多3项关键催化和下一验证门禁；市场预估由三家预测机构分别分析，不在这里推断。催化是尚待发生或近期可检验的事件；门禁写可观察的客户验证、订单或量产判据，不得填推测日期。每项 sourceUrls 只能取给定 URL。返回 JSON：{"catalysts":[{"title":"","sourceUrls":[]}],"nextGate":{"criterion":"","sourceUrls":[]}}。\n${evidenceBlock(outlookItems)}`, jobId);
     applyCandidateOutlook(db, technologyId, outlook);
+    completeJobStep(db, jobId);
     audit(db, "technology", technologyId, "ai_research", {
       leaderHints: leaderHints.map((hint: {name:string}) => hint.name),
       coreLeaders: coreLeaders.map((hint: Row) => hint.name), coreCount,
@@ -361,7 +371,7 @@ export function candidateL1SourceUrls(value: Row, items: ResearchItem[]) {
     .filter((url: string) => available.has(url)))].slice(0, 5);
 }
 
-async function assessCoreLeaders(db: DatabaseSync, technology: Row, profile: Profile, jobId: string) {
+async function assessCoreLeaders(db: DatabaseSync, technology: Row, profile: Profile, jobId: string, onBatchComplete?: () => void) {
   const technologyId = String(technology.id);
   const name = String(technology.name);
   progress(db, jobId, "按需求与架构影响力筛选核心企业");
@@ -379,13 +389,14 @@ async function assessCoreLeaders(db: DatabaseSync, technology: Row, profile: Pro
       ...(index === 0 ? [`${name} 下游客户 产品架构 规格 技术路线 采购 采用`] : []),
     ].map((query) => query.slice(0, 128));
     const items = await collect(db, profile, queries, jobId, 1, 6);
-    if (!items.length) continue;
+    if (!items.length) { onBatchComplete?.(); continue; }
     items.forEach((item) => searchedUrls.add(item.url));
     addCitedEvidence(db, technologyId, items, profile);
     const result = await askModel(db, profile, "technology-l1-screen", `只筛选「${name}」具体技术路线或应用的 L1 需求与架构牵头企业，不做 L2-L4 分级。本批检索企业：${companies.join("、") || "无"}；也可发现本批来源明确支持的名单外企业。企业名称只是检索线索，不是参与证据。根据有来源 URL 的本批搜索结果做初步 L1 判断，并在 basis 中写明不确定性。L1 应能影响下游是否采用目标技术，或对产品架构、规格、采购、路线选择有重大影响。研发投资、试验线、材料/设备供应、一般关联、媒体提及和市值大小不足以单独成为 L1。身份须绑定具体路线/应用；AI 算力需求不等于已决定采用玻璃基板；竞争路线不能冒充目标路线已采用方。只引用本批给定 URL。adoptionConfirmed 只有搜索结果明确称已采用目标路线才填 true；企业别名归并为一家。返回 JSON：{"coreLeaders":[{"name":"","influence":"demand|architecture|specification|procurement|route_choice","scope":"具体路线与应用","basis":"搜索结果支持的影响力和仍未证实的事项","adoptionConfirmed":false,"sourceUrls":[""]}]}。最多 4 家。\n${evidenceBlock(items, 6)}`, jobId);
     findings.push(...(Array.isArray(result.coreLeaders) ? result.coreLeaders : []).slice(0, 4)
       .map((hint: Row) => ({ ...hint, sourceUrls: candidateL1SourceUrls(hint, items) }))
       .filter((hint: Row) => hint.sourceUrls.length));
+    onBatchComplete?.();
   }
   const coreLeaders = [...new Map(findings.map((hint) => [String(hint.name).normalize("NFKC").trim().toLocaleLowerCase(), hint])).values()].slice(0, 20);
   const coreCount = applyCandidateL1Assessment(db, technologyId, coreLeaders);
@@ -422,7 +433,7 @@ function forecastSourceUrls(institution: string, urls: unknown, items: ResearchI
   return [...new Set((Array.isArray(urls) ? urls : []).map(String).filter((url) => available.has(url)))].slice(0, 3);
 }
 
-async function assessForecastInstitutions(db: DatabaseSync, technology: Row, profile: Profile, jobId: string) {
+async function assessForecastInstitutions(db: DatabaseSync, technology: Row, profile: Profile, jobId: string, onInstitutionComplete?: () => void) {
   const rules = db.prepare("SELECT * FROM forecast_institution_rules ORDER BY created_at").all() as Row[];
   const name = String(technology.name);
   let institutions = matchingForecastInstitutions(name, rules);
@@ -442,7 +453,7 @@ async function assessForecastInstitutions(db: DatabaseSync, technology: Row, pro
     try {
       const sources = (await collect(db, profile, [`${name} ${institution} 市场规模 预测 增长 研究报告`.slice(0, 128)], jobId, 3, 3))
         .filter((item) => forecastSourceUrls(institution, [item.url], [item]).length);
-      if (!sources.length) { results.push({ institution, status: "no_result", sourceUrls: [] }); continue; }
+      if (!sources.length) { results.push({ institution, status: "no_result", sourceUrls: [] }); onInstitutionComplete?.(); continue; }
       addCitedEvidence(db, String(technology.id), sources, profile);
       const analysis = await askModel(db, profile, "technology-forecast-institution", `只分析「${institution}」关于「${name}」的本轮检索结果。不得把其他机构的预测混入本机构结果，也不得把整个上游市场当作该技术的市场。用不超过 180 字写该机构的主要预测或判断，说明资料只涉及相邻市场时的口径差异。没有明确数字时 estimate、scope、period 均留空，不编造。sourceUrls 只能取给定 URL；若无该机构相关结果则返回空值。返回 JSON：{"summary":"","estimate":"数字与单位或空","scope":"统计口径或空","period":"预测期间或空","caveat":"","sourceUrls":[]}。\n${evidenceBlock(sources, 3)}`, jobId);
       const sourceUrls = forecastSourceUrls(institution, analysis.sourceUrls, sources);
@@ -452,6 +463,7 @@ async function assessForecastInstitutions(db: DatabaseSync, technology: Row, pro
       audit(db, "technology", String(technology.id), "forecast_institution_error", { institution, error: error instanceof Error ? error.message : String(error) });
       results.push({ institution, status: "error", sourceUrls: [] });
     }
+    onInstitutionComplete?.();
   }
   const stored = applyForecastInstitutionResults(db, String(technology.id), results);
   const market = stored.find((result) => result.status === "found" && forecastEstimateUsable(result));

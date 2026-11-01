@@ -23,6 +23,7 @@ import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryIndexPage } from "./industry-index-page";
 import { MarketJournalPage } from "./market-journal-page";
 import { MarketEmotionPage } from "./market-emotion-page";
+import { CapitalFlowPage } from "./capital-flow-page";
 import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
@@ -94,7 +95,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
-  { label: "行情手记", icon: NotebookPen, children: ["行情手记", "市场情绪"] },
+  { label: "宏观视角", icon: NotebookPen, children: ["资本流向", "行情手记", "市场情绪"] },
   {
     label: "产业发现",
     icon: Search,
@@ -379,18 +380,21 @@ export default function V2Page() {
           const context = soundContext.current;
           if (context?.state === "running") {
             const start = context.currentTime + 0.02;
-            for (const [index, frequency] of [660, 880].entries()) {
+            // Four notes span about 2.7 seconds for every completed AI job.
+            for (const [index, frequency] of [523.25, 659.25, 783.99, 1046.5].entries()) {
               const oscillator = context.createOscillator();
               const gain = context.createGain();
-              const at = start + index * 0.13;
+              const at = start + index * 0.52;
+              const duration = index === 3 ? 1.1 : 0.8;
               oscillator.type = "sine";
               oscillator.frequency.value = frequency;
               gain.gain.setValueAtTime(0, at);
-              gain.gain.linearRampToValueAtTime(0.09, at + 0.015);
-              gain.gain.exponentialRampToValueAtTime(0.001, at + 0.2);
+              gain.gain.linearRampToValueAtTime(0.2, at + 0.035);
+              gain.gain.setValueAtTime(0.2, at + 0.16);
+              gain.gain.exponentialRampToValueAtTime(0.001, at + duration);
               oscillator.connect(gain).connect(context.destination);
               oscillator.start(at);
-              oscillator.stop(at + 0.21);
+              oscillator.stop(at + duration);
             }
           }
           await load();
@@ -567,6 +571,7 @@ export default function V2Page() {
             </p>
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
+          {view === "资本流向" && <CapitalFlowPage industries={data.technologies.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "市场情绪" && <MarketEmotionPage />}
           {view === "产业候选池" && (
@@ -761,6 +766,16 @@ export default function V2Page() {
                         </button>
                       </div>
                     </div>
+                    {activeJob("technology", item.id) && (() => {
+                      const job = activeJob("technology", item.id)!;
+                      const total = Number(job.steps_total || 0);
+                      const completed = Math.min(total, Math.max(0, Number(job.steps_completed || 0)));
+                      return <div className="v2-candidate-progress research-job-progress" role="status" aria-live="polite">
+                        <div className="research-job-progress-head"><strong>{job.status === "running" ? `${item.name} · AI 分析进度` : `${item.name} · 分析排队中`}</strong><span>{total > 0 ? `已完成 ${completed}/${total} · 剩余 ${total - completed} 项` : "开始后显示任务数"}</span></div>
+                        <progress value={total > 0 ? completed : undefined} max={total || undefined} aria-label={`${item.name}产业方向分析进度`} />
+                        <small>按研究步骤统计；每步可能包含多次联网请求。</small>
+                      </div>;
+                    })()}
                     {(coreLeaders.length > 0 || forecasts.length > 0 || market.estimate || outlook.nextGate?.criterion || outlook.catalysts?.length) && (
                       <details className="v2-candidate-detail">
                         <summary>查看核心企业依据、预测机构结果与下一验证节点</summary>

@@ -1,4 +1,5 @@
 import type { DemandMapView } from "./demand-map";
+import { distinctCompanyNames } from "./company-identity";
 
 type Row = Record<string, any>;
 export type ChainStage = "material" | "equipment" | "process" | "product" | "application";
@@ -42,13 +43,16 @@ export function coalesceChainScenes(scenes: ChainScene[]): ChainScene[] {
       const key = `${item.stage}:${chainKey(item.title)}`;
       const existingId = canonical.get(key);
       ids.set(item.id, existingId || item.id);
-      if (!existingId) { canonical.set(key, item.id); items.push({ ...item }); continue; }
+      if (!existingId) { canonical.set(key, item.id); items.push({ ...item,
+        companies: distinctCompanyNames(item.companies),
+        historicalCompanies: distinctCompanyNames(item.historicalCompanies || []),
+      }); continue; }
       const index = items.findIndex((entry) => entry.id === existingId);
       const old = items[index];
       items[index] = { ...old,
         detail: old.detail || item.detail,
-        companies: unique([...old.companies, ...item.companies]),
-        historicalCompanies: unique([...(old.historicalCompanies || []), ...(item.historicalCompanies || [])]),
+        companies: distinctCompanyNames([...old.companies, ...item.companies]),
+        historicalCompanies: distinctCompanyNames([...(old.historicalCompanies || []), ...(item.historicalCompanies || [])]),
         sourceUrls: unique([...old.sourceUrls, ...item.sourceUrls]),
         routeIds: unique([...old.routeIds, ...item.routeIds]),
         status: old.status === "manual" ? "manual" : old.status === "sourced" || item.status === "sourced" ? "sourced" : "to_verify",
@@ -66,6 +70,14 @@ export function coalesceChainScenes(scenes: ChainScene[]): ChainScene[] {
     }, []);
     return { ...scene, items, ...(links ? { links } : {}) };
   });
+}
+
+/** Normalize old manually edited company lists without changing any scene or node. */
+export function dedupeChainCompanies(scenes: ChainScene[]): ChainScene[] {
+  return scenes.map((scene) => ({ ...scene, items: scene.items.map((item) => ({ ...item,
+    companies: distinctCompanyNames(item.companies),
+    historicalCompanies: distinctCompanyNames(item.historicalCompanies || []),
+  })) }));
 }
 const routeStage = (route: Row): ChainStage | null => {
   const category = clean(route.category);

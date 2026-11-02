@@ -19,7 +19,7 @@ export function listCapitalEvents(db:DatabaseSync):CapitalEvent[] {
   capitalFlowSchema(db);
   return db.prepare(`SELECT id,fund,fund_type AS fundType,country,region,asset_class AS assetClass,industry,target,status,amount,currency,event_date AS eventDate,report_date AS reportDate,disclosed_date AS disclosedDate,collected_date AS collectedDate,source_url AS sourceUrl,source_title AS sourceTitle,note,technology_id AS technologyId FROM capital_events ORDER BY disclosed_date DESC,id DESC`).all() as CapitalEvent[];
 }
-export function saveCapitalEvent(db:DatabaseSync, input:Record<string,unknown>) {
+export function saveCapitalEvent(db:DatabaseSync, input:Record<string,unknown>, officialExtracted=false) {
   capitalFlowSchema(db);
   const fund=value(input.fund), status=value(input.status) as CapitalStatus, sourceUrl=value(input.sourceUrl,2000), disclosedDate=value(input.disclosedDate,10);
   if (!fund || !capitalStatuses.includes(status) || !/^https?:\/\/[^\s]+$/i.test(sourceUrl) || !/^\d{4}-\d{2}-\d{2}$/.test(disclosedDate)) throw new Error("请填写基金、有效状态、披露日期和来源链接");
@@ -27,7 +27,9 @@ export function saveCapitalEvent(db:DatabaseSync, input:Record<string,unknown>) 
   const amount=rawAmount===null || rawAmount==="" || rawAmount===undefined ? null : Number(rawAmount);
   const currency=value(input.currency,12).toUpperCase();
   if (amount!==null && (!Number.isFinite(amount) || amount<0 || !currency)) throw new Error("金额必须为非负数，且须注明原币种");
-  const id=value(input.id,80) || randomUUID();
+  const requestedId=value(input.id,80);
+  if (!officialExtracted && requestedId.startsWith("official:")) throw new Error("官方采集记录不能通过人工接口修改");
+  const id=requestedId || randomUUID();
   const technologyId=value(input.technologyId,80) || null;
   if (technologyId && !db.prepare("SELECT 1 FROM technologies WHERE id=?").get(technologyId)) throw new Error("关联产业不存在");
   const data=[id,fund,value(input.fundType),value(input.country),value(input.region),value(input.assetClass),value(input.industry),value(input.target),status,amount,currency,value(input.eventDate,10)||null,value(input.reportDate,10)||null,disclosedDate,new Date().toISOString(),sourceUrl,value(input.sourceTitle,300),value(input.note,2000),technologyId];

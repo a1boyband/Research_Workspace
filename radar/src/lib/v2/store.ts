@@ -302,6 +302,7 @@ export function snapshot(db = getStore()) {
     events: all("SELECT ev.*,e.url AS evidence_url FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC"),
     routes: all("SELECT * FROM rsshub_routes ORDER BY created_at DESC"),
     rsshubArticles: all("SELECT id,route_id,technology_id,technology_name,title,url,published_at,status,last_checked_at,last_error,created_at FROM rsshub_articles WHERE route_id IS NOT NULL ORDER BY created_at DESC LIMIT 500"),
+    rsshubPublicationDates: all("SELECT technology_id,url,published_at FROM rsshub_articles WHERE technology_id IS NOT NULL AND published_at IS NOT NULL"),
     rsshubArticleCounts: all("SELECT route_id,count(*) AS total FROM rsshub_articles WHERE route_id IS NOT NULL GROUP BY route_id"),
     profiles: all(
       "SELECT id,name,base_url,model,task_model,api_key_cipher <> '' AS has_key,created_at,updated_at FROM ai_profiles ORDER BY created_at",
@@ -871,7 +872,7 @@ export function addEvidence(db: DatabaseSync, input: Row) {
   const stance = evidenceStance(input);
   const sourceHash = hash(`${url}\n${excerpt}`);
   const urlKey = informationUrlKey(url);
-  const existing = (db.prepare(`SELECT id,url,review_state,stance,content_excerpt,claim,disclosed_at
+  const existing = (db.prepare(`SELECT id,url,review_state,stance,content_excerpt,claim,disclosed_at,source_kind
     FROM evidence WHERE technology_id=? ORDER BY collected_at,id`).all(technologyId) as Row[])
     .find(row => informationUrlKey(row.url) === urlKey);
   if (existing) {
@@ -884,8 +885,11 @@ export function addEvidence(db: DatabaseSync, input: Row) {
     const combinedClaim = claim && !previousClaim.includes(claim)
       ? [previousClaim, claim].filter(Boolean).join("\n\n").slice(0, 3000)
       : previousClaim;
-    db.prepare(`UPDATE evidence SET content_excerpt=?,claim=?,disclosed_at=COALESCE(disclosed_at,?) WHERE id=?`)
-      .run(combinedExcerpt, combinedClaim, input.disclosedAt || null, existing.id);
+    const rssDate = String(input.sourceKind || "").startsWith("rsshub_") && input.disclosedAt;
+    const replaceSearchDate = rssDate && ["ai_search", "ai_event", "responses_web_search"].includes(String(existing.source_kind));
+    db.prepare(`UPDATE evidence SET content_excerpt=?,claim=?,disclosed_at=? WHERE id=?`)
+      .run(combinedExcerpt, combinedClaim,
+        replaceSearchDate ? input.disclosedAt : existing.disclosed_at || input.disclosedAt || null, existing.id);
     if (existing.review_state === "verified" && (combinedExcerpt !== previousExcerpt || combinedClaim !== previousClaim))
       db.prepare("UPDATE evidence SET review_state='auto_accepted',review_note='同一原文新增摘录，需重新人工核验' WHERE id=?").run(existing.id);
     if (stance === "contradicts" && existing.review_state !== "rejected" &&

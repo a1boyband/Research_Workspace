@@ -1,4 +1,5 @@
 import type { CandidateLeader } from "./candidate-summary";
+import { companyIdentityKey } from "./company-identity";
 
 type Row = Record<string, any>;
 export type Participant = {
@@ -11,16 +12,7 @@ export type Participant = {
 };
 export type ParticipantTier = { level: "L1" | "L2" | "L3" | "L4" | "L5" | "L6" | "L7" | "L8" | "L9" | "L10"; title: string; focus: string; companies: Participant[] };
 
-const normalize = (name: string) => name.normalize("NFKC").toLocaleLowerCase().trim()
-  .replace(/samsung e-m|samsung electro-mechanics/g, "samsung electro-mechanics")
-  .replace(/^(nvidia|英伟达)$/, "nvidia")
-  .replace(/^(figure|figure ai)$/, "figure")
-  .replace(/^(boston dynamics|波士顿动力)$/, "boston dynamics")
-  .replace(/^(智元|智元机器人)$/, "智元")
-  .replace(/^(nsg|日本电气硝子)$/, "nsg")
-  .replace(/^(kuka|库卡)$/, "kuka")
-  .replace(/^(abb robotics|abb)$/, "abb")
-  .replace(/^(neura robotics|neura)$/, "neura");
+const normalize = companyIdentityKey;
 const urls = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && /^https:\/\//i.test(item)) : [];
 export const actorLevels = (row: Row): Array<ParticipantTier["level"]> => {
   const explicit = Array.isArray(row.participantLevels) ? row.participantLevels : [row.participantLevel];

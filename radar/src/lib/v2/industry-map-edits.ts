@@ -1,6 +1,7 @@
 import type { DemandMapNode, DemandMapView } from "./demand-map";
 import type { Participant, ParticipantTier } from "./industry-participants";
 import { coalesceChainScenes, type ChainScene } from "./industry-chain";
+import { companyIdentityKey, distinctCompanyNames } from "./company-identity";
 
 export type DemandLayer = { id: string; title: string; nodes: DemandMapNode[] };
 export type DemandLayout = { layers: DemandLayer[] };
@@ -47,11 +48,7 @@ export function hydrateParticipantLayout(layout: ParticipantLayout): Participant
 
 type PortraitActor = Record<string, unknown>;
 export type ParticipantAddition = { company: Participant; tierIndex: number | null };
-const companyKey = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase()
-  .replace(/^figure(?: ai)?$/, "figure").replace(/^(?:英伟达|nvidia)$/, "nvidia")
-  .replace(/^(?:波士顿动力|boston dynamics)$/, "boston dynamics")
-  .replace(/^(?:智元|智元机器人)$/, "智元")
-  .replace(/^(?:nsg|日本电气硝子)$/, "nsg");
+const companyKey = companyIdentityKey;
 export const chainCompanyLabelKey = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase();
 export const participantAdditionKey = (name: string, tierIndex: number | null) => `${companyKey(name)}:${tierIndex ?? "unplaced"}`;
 
@@ -154,9 +151,9 @@ export function mergeConfirmedChain(layout: ChainLayout, generated: ChainScene[]
         const generatedCompanies = (fresh?.companies || []).filter((company) =>
           !dismissed.has(chainCompanyLabelKey(company)) && (!explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company))));
         return { ...item,
-          companies: unique([...item.companies, ...generatedCompanies, ...explicitActors.map((actor) => String(actor.company))]
+          companies: distinctCompanyNames([...item.companies, ...generatedCompanies, ...explicitActors.map((actor) => String(actor.company))]
             .filter(company=>!dismissed.has(chainCompanyLabelKey(company)))),
-          historicalCompanies: unique([...(item.historicalCompanies || []), ...(fresh?.historicalCompanies || []).filter((company) =>
+          historicalCompanies: distinctCompanyNames([...(item.historicalCompanies || []), ...(fresh?.historicalCompanies || []).filter((company) =>
             !dismissed.has(chainCompanyLabelKey(company)) && (!explicitlyMapped.has(companyKey(company)) || explicitNames.has(companyKey(company)))),
             ...explicitActors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => String(actor.company))]
             .filter(company=>!dismissed.has(chainCompanyLabelKey(company)))),
@@ -185,8 +182,8 @@ export function validateChainLayout(value: unknown): ChainLayout {
       if (!itemId || !itemTitle || itemIds.has(itemId) || !["material", "equipment", "process", "product", "application"].includes(item.stage)) throw new Error("产业链环节无效");
       itemIds.add(itemId);
       return { id: itemId, title: itemTitle, stage: item.stage, detail: trimmed(item.detail, 1000),
-        companies: unique((Array.isArray(item.companies) ? item.companies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 60),
-        historicalCompanies: unique((Array.isArray(item.historicalCompanies) ? item.historicalCompanies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 60),
+        companies: distinctCompanyNames((Array.isArray(item.companies) ? item.companies : []).map((name) => trimmed(name, 120))).slice(0, 60),
+        historicalCompanies: distinctCompanyNames((Array.isArray(item.historicalCompanies) ? item.historicalCompanies : []).map((name) => trimmed(name, 120))).slice(0, 60),
         dismissedCompanies: unique((Array.isArray(item.dismissedCompanies) ? item.dismissedCompanies : []).map((name) => trimmed(name, 120)).filter(Boolean)).slice(0, 120),
         sourceUrls: unique((Array.isArray(item.sourceUrls) ? item.sourceUrls : []).filter((url): url is string => typeof url === "string" && /^https:\/\//i.test(url))).slice(0, 12),
         routeIds: unique((Array.isArray(item.routeIds) ? item.routeIds : []).map((id) => trimmed(id, 100))).slice(0, 30),

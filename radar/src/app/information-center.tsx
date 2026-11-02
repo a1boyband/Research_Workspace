@@ -6,6 +6,7 @@ import { TableMultiSelectFilter } from "./table-multi-select-filter";
 import { AppPagination } from "./app-pagination";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "@/lib/v2/information-display";
 import { informationUrlKey } from "@/lib/v2/information-url";
+import { informationDate, informationDateLabel, type InformationDate } from "@/lib/v2/information-date";
 
 type Row = Record<string, any>;
 type Data = {
@@ -17,6 +18,7 @@ type Data = {
   legacyDecisionAlerts: Row[];
   routes: Row[];
   rsshubArticles: Row[];
+  rsshubPublicationDates?: Row[];
   rsshubArticleCounts: Row[];
   activeJobs: Row[];
   jobs: Row[];
@@ -33,6 +35,7 @@ type InformationRow = {
   stageImpact: string;
   relevance: number | null;
   date: string;
+  dateOrigin: InformationDate["origin"];
   evidence?: Row;
 };
 const shortDate = (value: unknown) =>
@@ -40,7 +43,17 @@ const shortDate = (value: unknown) =>
 const key = (technology: string, url: string, id: string) =>
   `${technology.normalize("NFKC").trim().toLocaleLowerCase()}|${informationUrlKey(url) || `missing:${id}`}`;
 
-export function mergedMonitoringRows(data: Pick<Data, "events" | "legacyDecisionAlerts">): Row[] {
+function publishedDates(data: Partial<Pick<Data, "rsshubArticles" | "rsshubPublicationDates">>): Map<string, string> {
+  const dates = new Map<string, string>();
+  for (const item of [...(data.rsshubArticles || []), ...(data.rsshubPublicationDates || [])]) {
+    const url = informationUrlKey(item.url);
+    if (item.technology_id && url && item.published_at)
+      dates.set(`${item.technology_id}|${url}`, String(item.published_at));
+  }
+  return dates;
+}
+
+export function mergedMonitoringRows(data: Pick<Data, "events" | "legacyDecisionAlerts"> & Partial<Pick<Data, "evidence" | "rsshubArticles" | "rsshubPublicationDates" | "legacyInformation">>): Row[] {
   const unique = new Map<string, Row>();
   const all: Row[] = [
     ...data.events.map((row) => ({ ...row, origin: "v2" })),
@@ -55,11 +68,26 @@ export function mergedMonitoringRows(data: Pick<Data, "events" | "legacyDecision
     const previous = unique.get(identity);
     if (!previous || (previous.read_at && !item.read_at)) unique.set(identity, item);
   }
-  return [...unique.values()];
+  const evidence = new Map((data.evidence || []).map((item) => [String(item.id), item]));
+  const articleDates = publishedDates(data);
+  const legacyDates = new Map((data.legacyInformation || []).map((item) =>
+    [`${item.technology_id}|${informationUrlKey(item.url)}`, item.published_at]));
+  return [...unique.values()].map((item) => {
+    const source = evidence.get(String(item.evidence_id));
+    const url = informationUrlKey(item.source_url || item.evidence_url || source?.url);
+    const lookup = `${item.technology_id}|${url}`;
+    return { ...item, information_date: informationDate({
+      eventAt: source?.event_at,
+      rssPublishedAt: articleDates.get(lookup),
+      legacyPublishedAt: item.source_date || legacyDates.get(lookup),
+      disclosedAt: source?.disclosed_at,
+      ingestedAt: source?.collected_at || item.created_at,
+    }) };
+  });
 }
 
 export function mergedInformation(
-  data: Pick<Data, "technologies" | "evidence" | "legacyInformation"> & Partial<Pick<Data, "rsshubArticles">>,
+  data: Pick<Data, "technologies" | "evidence" | "legacyInformation"> & Partial<Pick<Data, "rsshubArticles" | "rsshubPublicationDates">>,
 ): InformationRow[] {
   const technologyName = new Map(
     data.technologies.map((item) => [String(item.id), String(item.name)]),
@@ -81,11 +109,7 @@ export function mergedInformation(
     const lookup = key(currentName(item)!, String(item.url), String(item.id));
     if (!legacy.has(lookup)) legacy.set(lookup, item);
   }
-  const articleDates = new Map<string, string>();
-  for (const item of data.rsshubArticles || []) {
-    if (item.technology_id && item.published_at)
-      articleDates.set(`${item.technology_id}|${informationUrlKey(item.url)}`, String(item.published_at));
-  }
+  const articleDates = publishedDates(data);
   const matched = new Set<string>();
   const rows: InformationRow[] = [];
   const shown = new Set<string>();
@@ -96,6 +120,13 @@ export function mergedInformation(
     if (old) matched.add(lookup);
     if (shown.has(lookup)) continue;
     shown.add(lookup);
+    const resolvedDate = informationDate({
+      eventAt: item.event_at,
+      rssPublishedAt: articleDates.get(`${item.technology_id}|${informationUrlKey(item.url)}`),
+      legacyPublishedAt: old?.published_at,
+      disclosedAt: item.disclosed_at,
+      ingestedAt: item.collected_at || item.created_at,
+    });
     rows.push({
       id: `evidence:${item.id}`,
       title: String(item.title || old?.title || "未命名资料"),
@@ -106,7 +137,8 @@ export function mergedInformation(
       summary: String(item.claim || item.content_excerpt || old?.summary || ""),
       stageImpact: String(old?.stage_impact || ""),
       relevance: old?.relevance == null ? null : Number(old.relevance),
-      date: String(articleDates.get(`${item.technology_id}|${informationUrlKey(item.url)}`) || old?.published_at || item.disclosed_at || item.collected_at || item.created_at || ""),
+      date: resolvedDate.value,
+      dateOrigin: resolvedDate.origin,
       evidence: item,
     });
   }
@@ -116,6 +148,7 @@ export function mergedInformation(
     if (matched.has(lookup) || shown.has(lookup))
       continue;
     shown.add(lookup);
+    const resolvedDate = informationDate({ legacyPublishedAt: item.published_at, ingestedAt: item.created_at });
     rows.push({
       id: `legacy:${item.id}`,
       title: String(item.title),
@@ -126,7 +159,8 @@ export function mergedInformation(
       summary: String(item.summary || ""),
       stageImpact: String(item.stage_impact || ""),
       relevance: item.relevance == null ? null : Number(item.relevance),
-      date: String(item.published_at || item.created_at || ""),
+      date: resolvedDate.value,
+      dateOrigin: resolvedDate.origin,
     });
   }
   return rows;
@@ -328,7 +362,7 @@ export function InformationLibrary({
                       <td>
                         {item.relevance == null ? "—" : `${item.relevance}%`}
                       </td>
-                      <td>{shortDate(item.date)}</td>
+                      <td>{informationDateLabel({ value: item.date, origin: item.dateOrigin })}</td>
                     </tr>
                   ))}
               </tbody>
@@ -385,7 +419,7 @@ function EventTable({
       (!industryFilter.length || industryFilter.includes(industry)) &&
       (!actionFilter || String(item.action || item.suggested_action || "").toLocaleLowerCase().includes(actionFilter.trim().toLocaleLowerCase())) &&
       (!statusFilter.length || statusFilter.includes(item.read_at ? "已读" : "未读"));
-  }).sort((a, b) => (descending ? -1 : 1) * String(a.source_date || a.created_at).localeCompare(String(b.source_date || b.created_at)));
+  }).sort((a, b) => (descending ? -1 : 1) * String(a.information_date.value).localeCompare(String(b.information_date.value)));
   const currentPage = Math.min(
     page,
     Math.max(1, Math.ceil(ordered.length / 20)),
@@ -442,7 +476,7 @@ function EventTable({
                   <td>
                     {data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"}
                   </td>
-                  <td>{shortDate(item.source_date || item.created_at)}</td>
+                  <td>{informationDateLabel(item.information_date)}</td>
                   <td>{item.action || item.suggested_action || "—"}</td>
                   <td>{item.read_at ? "已读" : "未读"}</td>
                   <td>

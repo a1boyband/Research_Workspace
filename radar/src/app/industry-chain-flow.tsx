@@ -6,6 +6,8 @@ import { ExternalLink } from "lucide-react";
 import type { ChainItem, ChainScene, ChainStage } from "@/lib/v2/industry-chain";
 import { chainCompanyLabelKey, parseMapEdit, type ChainLayout, type MapEditRow } from "@/lib/v2/industry-map-edits";
 import { layoutChainColumns } from "@/lib/v2/chain-flow-layout";
+import { companyIdentityKey, distinctCompanyNames } from "@/lib/v2/company-identity";
+import { dedupeChainCompanies } from "@/lib/v2/industry-chain";
 
 const columns: { key: ChainStage; title: string }[] = [
   { key: "material", title: "上游 · 材料" },
@@ -15,15 +17,18 @@ const columns: { key: ChainStage; title: string }[] = [
   { key: "application", title: "下游 · 应用场景" },
 ];
 type FlowData = { label: React.ReactNode; item: ChainItem };
-const companyLabel = (item: ChainItem, name: string) => item.historicalCompanies?.includes(name) ? `${name}（历史）` : name;
-const visibleCompanies = (companies: string[]) => companies.map(name => name.trim()).filter(Boolean);
+const companyLabel = (item: ChainItem, name: string) => item.historicalCompanies?.some((old) => companyIdentityKey(old) === companyIdentityKey(name)) ? `${name}（历史）` : name;
+const visibleCompanies = distinctCompanyNames;
 const placeholder = (stage: ChainStage, sceneId: string): ChainItem => ({
   id: `${sceneId}:${stage}:empty`, stage, title: "环节待核验", detail: "尚无可追溯的参与者或产品关系",
   companies: [], sourceUrls: [], routeIds: [], status: "to_verify",
 });
 
 export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave }: { scenes: ChainScene[]; portraitVersion: number; edit?: MapEditRow; busy: boolean; onSave: (panel: "chain", layout: ChainLayout, confirmed: boolean) => Promise<unknown> }) {
-  const [layout, setLayout] = useState<ChainLayout>(() => parseMapEdit<ChainLayout>(edit) || { scenes });
+  const [layout, setLayout] = useState<ChainLayout>(() => {
+    const saved = parseMapEdit<ChainLayout>(edit) || { scenes };
+    return { ...saved, scenes: dedupeChainCompanies(saved.scenes) };
+  });
   const [sceneId, setSceneId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [stockName, setStockName] = useState("");
@@ -31,7 +36,7 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   const flowRef = useRef<ReactFlowInstance<Node<FlowData>, Edge> | null>(null);
   const confirmed = edit?.confirmed === 1;
-  useEffect(() => { setLayout(confirmed ? { scenes } : parseMapEdit<ChainLayout>(edit) || { scenes }); setSelectedId(""); }, [edit?.updated_at, portraitVersion]);
+  useEffect(() => { const saved = confirmed ? { scenes } : parseMapEdit<ChainLayout>(edit) || { scenes }; setLayout({ ...saved, scenes: dedupeChainCompanies(saved.scenes) }); setSelectedId(""); }, [edit?.updated_at, portraitVersion]);
   const scene = layout.scenes.find((item) => item.id === sceneId) || layout.scenes[0];
   const addScene = () => {
     const id = `manual-${crypto.randomUUID()}`;
@@ -74,7 +79,7 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
     if (!scene || !selectedId || !name || saving || busy || selectedId.endsWith(":empty")) return;
     const next = { ...layout, scenes: layout.scenes.map(current => ({ ...current,
       items: current.items.map(item => item.id === selectedId && current.id === scene.id
-        ? { ...item, companies: [...new Set([...item.companies, name])] } : item),
+        ? { ...item, companies: distinctCompanyNames([...item.companies, name]) } : item),
     })) };
     setSaving(true);
     try { const saved = await onSave("chain", next, true); if (saved !== null) { setLayout(next); setStockName(""); } }
@@ -183,7 +188,7 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
       {visibleCompanies(selected.companies).length > 0 && <small>关联企业：{visibleCompanies(selected.companies).map((name) => companyLabel(selected, name)).join("、")}</small>}
       <small>{selected.status === "manual" ? "人工定义的环节" : selected.status === "sourced" ? "该节点有本地画像来源；具体上下游关系仍须逐条核验。" : "研究占位，尚无直接证据。"}</small>
       <div className="research-cites">{selected.sourceUrls.slice(0, 3).map((url, index) => <a key={url} href={url} target="_blank" rel="noopener noreferrer">原文 {index + 1}<ExternalLink size={12} aria-hidden="true" /></a>)}</div>
-      {confirmed && scene.items.some(item => item.id === selected.id) && <div className="research-confirmed-stock-form"><label>添加股票对应企业<input aria-label={`添加到${selected.title}的企业`} value={stockName} maxLength={120} onChange={event => setStockName(event.target.value)} placeholder="输入 A 股公司名称" /></label><button type="button" className="research-primary" disabled={busy || saving || !stockName.trim() || selected.companies.includes(stockName.trim())} onClick={() => void addConfirmedStock()}>{saving ? "保存中" : "添加到当前节点"}</button></div>}
+      {confirmed && scene.items.some(item => item.id === selected.id) && <div className="research-confirmed-stock-form"><label>添加股票对应企业<input aria-label={`添加到${selected.title}的企业`} value={stockName} maxLength={120} onChange={event => setStockName(event.target.value)} placeholder="输入 A 股公司名称" /></label><button type="button" className="research-primary" disabled={busy || saving || !stockName.trim() || selected.companies.some((name) => companyIdentityKey(name) === companyIdentityKey(stockName))} onClick={() => void addConfirmedStock()}>{saving ? "保存中" : "添加到当前节点"}</button></div>}
     </div>}
     {!confirmed && selected && scene.items.some((item) => item.id === selected.id) && <div className="research-chain-item-editor"><label>所属环节<select aria-label="节点所属环节" value={selected.stage} onChange={(event) => updateItem(selected.id, { stage: event.target.value as ChainStage })}>{columns.map(({ key, title }) => <option key={key} value={key}>{scene.columns?.[key] || title}</option>)}</select></label><label>节点名称<input aria-label="节点名称" value={selected.title} maxLength={120} onChange={(event) => updateItem(selected.id, { title: event.target.value })} /></label><label>说明<textarea aria-label="节点说明" value={selected.detail} maxLength={1000} onChange={(event) => updateItem(selected.id, { detail: event.target.value })} /></label><label>关联企业（每行一家）<textarea aria-label="关联企业" value={selected.companies.join("\n")} onChange={(event) => updateItem(selected.id, { companies: event.target.value.replace(/\r\n?/g, "\n").split("\n") })} /></label></div>}
     {!confirmed && <div className="research-map-save research-chain-actions">

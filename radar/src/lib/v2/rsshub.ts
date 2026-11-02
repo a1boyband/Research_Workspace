@@ -159,10 +159,11 @@ export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; t
         const summaryText = value(
           item.description || item.summary || item.content,
         ).slice(0, 5000);
-        const published = value(item.pubDate || item.published || item.updated);
+        // `updated` may be a feed edit time; it is not proof of article publication.
+        const published = value(item.pubDate || item.published);
         const syncDays = Number(route.sync_range);
-        if ([30, 60, 90].includes(syncDays) && (!Number.isFinite(Date.parse(published)) ||
-          Date.parse(published) < Date.now() - syncDays * 86_400_000)) continue;
+        if ([30, 60, 90].includes(syncDays) && Number.isFinite(Date.parse(published)) &&
+          Date.parse(published) < Date.now() - syncDays * 86_400_000) continue;
         let matchedTechnology = false;
         for (const technology of technologies) {
           if (!articleMatchesIndustry(String(technology.name), title, summaryText)) continue;

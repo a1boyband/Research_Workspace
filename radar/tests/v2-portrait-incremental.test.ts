@@ -45,6 +45,15 @@ test("new company evidence replaces the matching historical position", () => {
   assert.deepEqual(mergePortraitActors(fresh, history, []), fresh);
 });
 
+test("company aliases share one research slot and a new alias does not revive the old position", () => {
+  const history = historicalParticipants([{ version: 1, created_at: "2026-10-19T08:00:00Z", portrait_json: JSON.stringify({
+    routes: [], actors: [{ company: "梅卡曼德机器人", segment: "机器人视觉", application: "工业任务", sourceUrls: ["https://example.com/old"] }],
+  }) }]);
+  assert.deepEqual(selectPortraitCompanies(["Mech-Mind Robotics"], [], history, []), ["Mech-Mind Robotics"]);
+  const fresh = [{ company: "Mech-Mind Robotics", segment: "机器人视觉", application: "工业任务", sourceUrls: ["https://example.com/new"] }];
+  assert.deepEqual(mergePortraitActors(fresh, history, []), fresh);
+});
+
 test("a sourced move replaces only the named old position while other company roles remain", () => {
   const history = historicalParticipants([{ version: 1, created_at: "2026-10-19T08:00:00Z", portrait_json: JSON.stringify({
     routes: [{ id: "old-route", name: "玻璃芯板" }], actors: [

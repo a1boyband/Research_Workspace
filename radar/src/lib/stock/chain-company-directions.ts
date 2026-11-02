@@ -1,6 +1,7 @@
 import type { ChainItem, ChainScene } from "../v2/industry-chain";
 import type { ProductActor } from "./product-timeline";
 import { directionStage } from "./product-timeline";
+import { companyIdentityKey } from "../v2/company-identity";
 
 export type CompanyChainDirection = {
   id: string;
@@ -12,9 +13,9 @@ export type CompanyChainDirection = {
   actors: ProductActor[];
 };
 
-export const chainCompanyKey = (value: unknown) => String(value || "").normalize("NFKC")
-  .toLocaleLowerCase().replace(/股份有限公司|有限责任公司|有限公司|集团|\s/g, "")
-  .replace(/(?<=\p{Script=Han})a$/u, "");
+export const chainCompanyKey = (value: unknown) => companyIdentityKey(String(value || "")
+  .replace(/股份有限公司|有限责任公司|有限公司|集团/g, "")
+  .replace(/(?<=\p{Script=Han})[Aa]$/u, "")).replace(/\s/g, "");
 const textKey = (value: unknown) => String(value || "").normalize("NFKC")
   .toLocaleLowerCase().replace(/[\s·・_／/（）()【】\[\]：:，,。;；.-]+/g, "");
 

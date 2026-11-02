@@ -32,6 +32,7 @@ import { researchExcerpt } from "./research-excerpt";
 import { TaskQueue } from "./task-queue";
 import { assertJobActive, withJobBudget, withJobBudgetSegment, metric } from "./ai-runtime";
 import { confirmedMapPrompt, parseMapEdit, validatedChainPlacements, type ChainLayout, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
+import { companyIdentityKey } from "./company-identity";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -613,7 +614,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const tierDefinitions = confirmedParticipants?.tiers.map((tier, index) => `第${index + 1}层=${tier.title}（${tier.focus || "无补充解释"}）`)
       || ["第1层=需求与应用方", "第2层=整机与集成商或产业化方", "第3层=关键零部件与生态参与方"];
     const manualTierGuidance = `产业参与者位置层：${tierDefinitions.join("；")}。AI 应独立判断 displayTier（1–${tierDefinitions.length}），表示企业所在的展示层；无法判断填 null。企业可在多个位置分别记录。displayTier 与重要性 participantLevel 独立判断；人工已确认的位置与重要性在界面保留，AI 新发现只作增量补充。`;
-    const confirmedCompanyNames = [...new Set((confirmedParticipants?.tiers || []).flatMap((tier) => tier.companies.map((company) => company.name)))];
+    const confirmedCompanyNames = [...new Map((confirmedParticipants?.tiers || []).flatMap((tier) => tier.companies.map((company) => [companyIdentityKey(company.name), company.name] as const))).values()];
     const physicalAi = /^物理\s*AI$/i.test(name);
     const humanoid = /^人形机器人$/.test(name);
     const physicalAiRouteGuidance = physicalAi ? "物理AI请分别研究模型/软件、机器人硬件、仿真/数据基础设施三条相互支撑的链；机器人基础模型、VLA、世界模型属于不同技术维度，不得写成互斥落地方案。下游应用必须是真实任务，机器人整机是产品，仿真训练和机器人开发是支撑流程。明确区分演示、试点、付费部署。" : "";
@@ -626,8 +627,8 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
         (result) => validPortraitAnalysis(result, sources));
     };
     const manualCompanyContext = (company: string) => (confirmedParticipants?.tiers || [])
-      .filter((tier) => tier.companies.some((item) => item.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()))
-      .map((tier) => { const item = tier.companies.find((entry) => entry.name.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase()); return `${tier.title}（人工层级，不代表重要性），重要性${item?.importance || "L3"}，角色${item?.role || "人工定位"}`; })
+      .filter((tier) => tier.companies.some((item) => companyIdentityKey(item.name) === companyIdentityKey(company)))
+      .map((tier) => { const item = tier.companies.find((entry) => companyIdentityKey(entry.name) === companyIdentityKey(company)); return `${tier.title}（人工层级，不代表重要性），重要性${item?.importance || "L3"}，角色${item?.role || "人工定位"}`; })
       .join("；").slice(0, 350);
     const priorRows = db.prepare(
       "SELECT version,created_at,portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC",
@@ -710,8 +711,8 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
         .run(id, technologyId, Number(latest.version) + 1, JSON.stringify({
           driver, bottlenecks, counterEvidence, routes, actors,
           commercialNecessity: priorPortrait.commercialNecessity || {},
-          coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
-            companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
+          coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => companyIdentityKey(String(actor.company)))).size,
+            companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => companyIdentityKey(String(actor.company)))).size,
             companyLimitReached: candidates.length === 20, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
           sourceStatus: "分批研究中；已核验结果已保存",
         }), now());
@@ -727,7 +728,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           const pending: {company: string; sources: ResearchItem[]; previousIds: Set<string>; cacheKey: string; fingerprint: string; context: string}[] = [];
           for (const company of group) {
             try {
-              const previous = history.find((item) => item.company.normalize("NFKC").toLocaleLowerCase() === company.normalize("NFKC").toLocaleLowerCase());
+              const previous = history.find((item) => companyIdentityKey(item.company) === companyIdentityKey(company));
               const previousPositions = (previous?.actors || []).slice(0, 8).map((actor) => ({
                 id: actor.id, segment: actor.segment, role: actor.role, product: actor.product,
                 application: actor.application, participantLevel: actor.participantLevel,
@@ -766,7 +767,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
             const raw = await askModel(db, profile, "industry-company-batch", prompt, jobId);
             for (const item of pending) {
               const response = (Array.isArray(raw.companies) ? raw.companies : []).find((row: Row) =>
-                String(row?.name || "").normalize("NFKC").trim().toLocaleLowerCase() === item.company.normalize("NFKC").trim().toLocaleLowerCase());
+                companyIdentityKey(String(row?.name || "")) === companyIdentityKey(item.company));
               const companyActors: Row[] = [];
               for (const position of (Array.isArray(response?.positions) ? response.positions : []).slice(0, 6)) {
                 const urls = portraitCitations(position, item.sources).filter((url) => {
@@ -848,8 +849,8 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     }
     completeJobStep(db, jobId);
     const portrait = { driver, bottlenecks, counterEvidence, routes, actors, commercialNecessity,
-      coverage: {companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => actor.company)).size,
-        companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => actor.company)).size,
+      coverage: {companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => companyIdentityKey(String(actor.company)))).size,
+        companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => companyIdentityKey(String(actor.company)))).size,
         companyLimitReached: candidates.length === 20},
       sourceStatus: "正向资料自动入库；反向线索待人工核验" };
     const citedUrls = new Set<string>([driver, ...bottlenecks, ...counterEvidence, ...routes, ...actors, commercialNecessity.comparison, commercialNecessity.economics]

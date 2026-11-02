@@ -16,6 +16,43 @@ import { articleMatchesIndustry, recordRsshubCandidate, saveRoute, deleteRoute }
 import { classifyInformation, intakeInformation } from "../src/lib/v2/information-intake";
 import { researchContext } from "../src/lib/v2/research-context";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "../src/lib/v2/information-display";
+import { informationDateLabel } from "../src/lib/v2/information-date";
+
+test("the three information pages show source dates and label ingestion-only fallbacks", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "芯片半导体");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const publishedId = addEvidence(db, {
+    technologyId, title: "客户认证", url: "https://example.com/certification",
+    disclosedAt: "2026-05-21", sourceKind: "ai_search",
+  });
+  const undatedId = addEvidence(db, {
+    technologyId, title: "项目延期", url: "https://example.com/delay", sourceKind: "ai_search",
+  });
+  db.prepare("INSERT INTO events(id,technology_id,evidence_id,kind,title,created_at) VALUES(?,?,?,?,?,?)")
+    .run("event-catalyst", technologyId, publishedId, "catalyst", "客户认证", "2026-11-01");
+  const data = snapshot(db);
+  const library = mergedInformation(data);
+  const alerts = mergedMonitoringRows(data);
+  assert.ok(undatedId);
+  assert.equal(library.find((item) => item.title === "客户认证")?.date, "2026-05-21");
+  assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.value, "2026-05-21");
+  assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.origin, "published");
+  assert.match(informationDateLabel(alerts.find((item) => item.kind === "reverse-evidence")?.information_date), / · 入库$/);
+  assert.equal(library.find((item) => item.title === "项目延期")?.dateOrigin, "ingested");
+  db.close();
+});
+
+test("an RSS publication date corrects an earlier AI search date for the same URL", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "芯片半导体");
+  const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
+  const url = "https://example.com/news";
+  const id = addEvidence(db, { technologyId, title: "新进展", url, disclosedAt: "2026-11-01", sourceKind: "ai_search" });
+  addEvidence(db, { technologyId, title: "新进展", url, disclosedAt: "2026-10-23", sourceKind: "rsshub_article" });
+  assert.equal((db.prepare("SELECT disclosed_at FROM evidence WHERE id=?").get(id) as { disclosed_at: string }).disclosed_at, "2026-10-23");
+  db.close();
+});
 
 test("information types have exactly three display filters and event prefixes are presentation-only", () => {
   assert.deepEqual(INFORMATION_SOURCE_TYPES, ["AI搜索", "RSS", "用户录入URL"]);

@@ -1,3 +1,5 @@
+import { companyIdentityKey } from "./company-identity";
+
 type Row = Record<string, any>;
 
 export type HistoricalPortrait = { version: number; created_at: string; portrait_json: string };
@@ -24,8 +26,8 @@ export function historicalParticipants(rows: HistoricalPortrait[]) {
     const routes: Row[] = Array.isArray(portrait.routes) ? portrait.routes : [];
     const groups = new Map<string, HistoricalActor[]>();
     for (const actor of Array.isArray(portrait.actors) ? portrait.actors : []) {
-      if (!normalize(actor?.company) || !urls(actor?.sourceUrls).length) continue;
-      const key = normalize(actor.company);
+      if (!companyIdentityKey(String(actor?.company || "")) || !urls(actor?.sourceUrls).length) continue;
+      const key = companyIdentityKey(String(actor.company));
       groups.set(key, [...(groups.get(key) || []), actor]);
     }
     for (const [key, actors] of groups) if (!byCompany.has(key))
@@ -38,13 +40,13 @@ export function selectPortraitCompanies(manual: unknown, leaders: unknown, histo
   const selected: string[] = [];
   const seen = new Set<string>();
   const append = (company: string, capacity = limit) => {
-    const key = normalize(company);
+    const key = companyIdentityKey(company);
     if (key && !seen.has(key) && selected.length < capacity) { seen.add(key); selected.push(company); }
   };
-  const known = new Set([...names(manual), ...names(leaders), ...history.map((item) => item.company)].map(normalize));
-  const newDiscoveries = names(discovered).filter((company) => !known.has(normalize(company)));
-  const reserved = known.size + new Set(newDiscoveries.map(normalize)).size > limit
-    ? Math.min(5, new Set(newDiscoveries.map(normalize)).size, limit) : 0;
+  const known = new Set([...names(manual), ...names(leaders), ...history.map((item) => item.company)].map(companyIdentityKey));
+  const newDiscoveries = names(discovered).filter((company) => !known.has(companyIdentityKey(company)));
+  const reserved = known.size + new Set(newDiscoveries.map(companyIdentityKey)).size > limit
+    ? Math.min(5, new Set(newDiscoveries.map(companyIdentityKey)).size, limit) : 0;
   names(manual).forEach((company) => append(company, limit - reserved));
   names(leaders).forEach((company) => append(company, limit - reserved));
   newDiscoveries.slice(0, reserved).forEach((company) => append(company));
@@ -88,13 +90,13 @@ export function mergePortraitRoutes(current: Row[], rows: HistoricalPortrait[]) 
 export function mergePortraitActors(current: HistoricalActor[], history: ReturnType<typeof historicalParticipants>, routes: Row[]) {
   const currentByCompany = new Map<string, HistoricalActor[]>();
   for (const actor of current) {
-    const key = normalize(actor.company);
+    const key = companyIdentityKey(String(actor.company || ""));
     currentByCompany.set(key, [...(currentByCompany.get(key) || []), actor]);
   }
   const result = [...current];
   const superseded = new Set(current.flatMap((actor) => Array.isArray(actor.supersedesIds) ? actor.supersedesIds.map(String) : []));
   for (const item of history) {
-    const newPositions = currentByCompany.get(normalize(item.company)) || [];
+    const newPositions = currentByCompany.get(companyIdentityKey(item.company)) || [];
     for (const old of item.actors) {
       if (superseded.has(String(old.id))) continue;
       if (newPositions.some((fresh) => normalize(fresh.segment) === normalize(old.segment) &&

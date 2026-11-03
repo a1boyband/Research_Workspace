@@ -23,9 +23,11 @@ export function listTactics(db:DatabaseSync):Tactic[] {
 export function saveTactic(db:DatabaseSync,input:Partial<Tactic>):Tactic {
   playbookSchema(db);
   const name=String(input.name||"").trim().slice(0,100), original=String(input.original||"").trim();
-  if(!name || !original || original.length>20000) throw new Error("请填写战术名称及 1–20000 字原始描述");
   const category=String(input.category||"买入"), status=String(input.status||"草稿");
   if(!categories.has(category)||!statuses.has(status)) throw new Error("分类或状态无效");
+  if(!name) throw new Error("请填写战术名称");
+  if(original.length>20000) throw new Error("原始描述不能超过 20000 字");
+  if(status!=="草稿" && !original) throw new Error("启用或停用战术前，请填写原始描述");
   const id=input.id?String(input.id):randomUUID();
   const old=db.prepare("SELECT version,created_at FROM tactics WHERE id=?").get(id) as {version:number;created_at:string}|undefined;
   if(input.id&&!old) throw new Error("战术不存在");
@@ -38,6 +40,18 @@ export function saveTactic(db:DatabaseSync,input:Partial<Tactic>):Tactic {
     db.exec("COMMIT");
   } catch(error) {db.exec("ROLLBACK");throw error;}
   return {id,name,category,status,version,createdAt:old?.created_at||now,updatedAt:now,...payload};
+}
+export function deleteTactic(db:DatabaseSync,id:string) {
+  playbookSchema(db);
+  if(!id || !db.prepare("SELECT id FROM tactics WHERE id=?").get(id)) throw new Error("战术不存在");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM tactic_trade_links WHERE tactic_id=?").run(id);
+    db.prepare("DELETE FROM tactic_evaluations WHERE tactic_id=?").run(id);
+    db.prepare("DELETE FROM tactic_versions WHERE tactic_id=?").run(id);
+    db.prepare("DELETE FROM tactics WHERE id=?").run(id);
+    db.exec("COMMIT");
+  } catch(error) {db.exec("ROLLBACK");throw error;}
 }
 export type Result = {conditionId:string; state:"met"|"unmet"|"unknown"; evidence:string};
 export function evaluateTactic(db:DatabaseSync,input:{tacticId:string;target:string;asOf:string;results:Result[]}) {

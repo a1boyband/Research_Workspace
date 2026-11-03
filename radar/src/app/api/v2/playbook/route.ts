@@ -1,7 +1,7 @@
 import { checkAccess } from "@/lib/server/access";
 import { getStore } from "@/lib/v2/store";
 import { listMarketNotes } from "@/lib/v2/market-journal";
-import { evaluateTactic, linkTrade, listEvaluations, listTactics, listTradeLinks, saveTactic } from "@/lib/v2/playbook";
+import { deleteTactic, evaluateTactic, linkTrade, listEvaluations, listTactics, listTradeLinks, saveTactic } from "@/lib/v2/playbook";
 
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -17,4 +17,8 @@ export async function POST(request:Request) {
     else throw new Error("操作无效");
     return Response.json({item});
   } catch(e){return fail(e);}
+}
+export async function DELETE(request:Request) {
+  try {checkAccess(request,true);const {id}=await request.json();deleteTactic(getStore(),String(id||""));return Response.json({ok:true});}
+  catch(e){return fail(e);}
 }

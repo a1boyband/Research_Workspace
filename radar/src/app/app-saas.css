@@ -123,8 +123,31 @@
   font-size: 12px;
 }
 .saas-shell .sidebar nav .app-nav-parent {
+  display: flex;
+  align-items: stretch;
   color: var(--app-text);
   font-weight: 700;
+}
+.saas-shell .sidebar nav .app-nav-icon-button {
+  flex: 0 0 38px;
+  justify-content: center;
+  padding: 8px;
+  color: var(--app-muted);
+}
+.saas-shell .sidebar nav .app-nav-label-button {
+  flex: 1;
+  min-width: 0;
+  padding-left: 2px;
+  color: var(--app-text);
+  font-weight: 700;
+}
+.saas-shell .sidebar nav .app-nav-icon-button:focus-visible,
+.saas-shell .sidebar nav .app-nav-label-button:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: -2px;
+}
+.saas-shell .app-subnav[hidden] {
+  display: none;
 }
 .saas-shell .sidebar nav button {
   display: flex;
@@ -217,6 +240,12 @@
 }
 .saas-shell[data-collapsed="true"] .app-subnav {
   display: none;
+}
+.saas-shell[data-collapsed="true"] .app-nav-label-button {
+  display: none;
+}
+.saas-shell[data-collapsed="true"] .sidebar nav .app-nav-icon-button {
+  flex-basis: 100%;
 }
 .saas-shell[data-collapsed="true"] .sidebar-collapse {
   margin: auto auto 0;
@@ -2427,6 +2456,12 @@
   }
   .saas-shell[data-collapsed="true"] .app-subnav {
     display: grid;
+  }
+  .saas-shell[data-collapsed="true"] .app-subnav[hidden] {
+    display: none;
+  }
+  .saas-shell[data-collapsed="true"] .app-nav-label-button {
+    display: flex;
   }
   .saas-shell .sidebar nav {
     display: grid;

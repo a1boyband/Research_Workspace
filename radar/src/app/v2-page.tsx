@@ -10,6 +10,7 @@ import {
   Database,
   LayoutDashboard,
   NotebookPen,
+  BookOpen,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,6 +23,7 @@ import {
 import { TopicPlazaPage } from "./topic-plaza-page";
 import { IndustryIndexPage } from "./industry-index-page";
 import { MarketJournalPage } from "./market-journal-page";
+import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
 import { CapitalFlowPage } from "./capital-flow-page";
 import { AppPagination } from "./app-pagination";
@@ -96,6 +98,7 @@ const empty: Data = {
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
   { label: "宏观视角", icon: NotebookPen, children: ["资本流向", "行情手记", "市场情绪"] },
+  { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
     label: "产业发现",
     icon: Search,
@@ -273,6 +276,11 @@ export default function V2Page() {
   const setView = (next:string) => { const url=new URL(window.location.href);url.searchParams.set("view",next);window.history.pushState(null,"",url);updateView(next); };
   const [viewRestored, setViewRestored] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [closedNavGroups, setClosedNavGroups] = useState<string[]>([]);
+  const toggleNavGroup = (label: string) =>
+    setClosedNavGroups((current) =>
+      current.includes(label) ? current.filter((item) => item !== label) : [...current, label],
+    );
   const [selectedId, updateSelectedId] = useState("");
   const setSelectedId=useCallback((id:string)=>{const url=new URL(window.location.href);if(id)url.searchParams.set("industry",id);else url.searchParams.delete("industry");window.history.replaceState(null,"",url);updateSelectedId(id);},[]);
   const [editingTechnologyId, setEditingTechnologyId] = useState("");
@@ -491,23 +499,42 @@ export default function V2Page() {
         <nav aria-label="主导航">
           {sections.map((group) => {
             const Icon = group.icon;
+            const hasSubnav = group.children.length > 1;
+            const subnavOpen = !closedNavGroups.includes(group.label);
+            const subnavId = `app-subnav-${group.label}`;
             return (
               <div
                 className="app-nav-group app-nav-info-group"
                 key={group.label}
               >
-                <button
-                  className="app-nav-parent"
-                  onClick={() => setView(group.children[0])}
-                >
-                  <span className="nav-icon">
-                    <Icon size={18} />
-                  </span>
-                  <span className="nav-text">{group.label}</span>
-                  {group.label === "信息中心" && <em>{unread}</em>}
-                </button>
-                {group.children.length > 1 && (
-                  <div className="app-subnav">
+                <div className="app-nav-parent">
+                  <button
+                    type="button"
+                    className="app-nav-icon-button"
+                    aria-label={hasSubnav ? `${subnavOpen ? "收起" : "展开"}${group.label}二级菜单` : `打开${group.label}`}
+                    aria-expanded={hasSubnav ? subnavOpen : undefined}
+                    aria-controls={hasSubnav ? subnavId : undefined}
+                    onClick={() => {
+                      if (!hasSubnav) { setView(group.children[0]); return; }
+                      if (collapsed) {
+                        setCollapsed(false);
+                        setClosedNavGroups((current) => current.filter((item) => item !== group.label));
+                      } else toggleNavGroup(group.label);
+                    }}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="app-nav-label-button"
+                    onClick={() => setView(group.children[0])}
+                  >
+                    <span className="nav-text">{group.label}</span>
+                    {group.label === "信息中心" && <em>{unread}</em>}
+                  </button>
+                </div>
+                {hasSubnav && (
+                  <div className="app-subnav" id={subnavId} hidden={!subnavOpen}>
                     {group.children.map((child) => (
                       <button
                         key={child}
@@ -573,6 +600,7 @@ export default function V2Page() {
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
           {view === "资本流向" && <CapitalFlowPage industries={data.technologies.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
+          {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}
           {view === "产业候选池" && (
             <>

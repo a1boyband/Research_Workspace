@@ -25,7 +25,7 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
   onCreateRef.current=onCreate;
   useEffect(()=>{
     if(!host.current)return;
-    const chartHeight=()=>compact?Math.max(280,Math.min(390,host.current!.clientWidth*.55)):Math.min(760,Math.max(280,window.innerHeight-host.current!.getBoundingClientRect().top-48));
+    const chartHeight=()=>{const pageTop=host.current!.getBoundingClientRect().top+window.scrollY;return compact?Math.max(320,Math.min(980,window.innerHeight-pageTop-58)):Math.min(760,Math.max(280,window.innerHeight-pageTop-48));};
     const instance=createChart(host.current,{height:chartHeight(),width:host.current.clientWidth,
       layout:{background:{type:ColorType.Solid,color:"#fff"},textColor:"#687481"},
       grid:{vertLines:{color:"#edf1f4"},horzLines:{color:"#edf1f4"}},

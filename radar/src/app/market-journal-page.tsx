@@ -5,6 +5,7 @@ import type { MarketNote } from "@/lib/v2/market-journal";
 import { normalizeIndexBars, parseIndexCsv, type IndexBar } from "@/lib/v2/market-index";
 import "./market-journal-page.css";
 import { MarketJournalChart } from "./market-journal-chart";
+import { TableMultiSelectFilter } from "./table-multi-select-filter";
 
 const kinds = ["随笔", "领涨观察", "行情异动", "重要消息", "买入", "卖出"];
 const isTradeKind=(value:string)=>value==="买入"||value==="卖出";
@@ -28,9 +29,15 @@ const request = async (method:string,body?:unknown) => {
 export function MarketJournalPage({watchedIndustries}:{watchedIndustries:{id:string;name:string}[]}) {
   const [notes,setNotes]=useState<MarketNote[]>([]);
   const [activeNoteId,setActiveNoteId]=useState("");
-  const [kindFilter,setKindFilter]=useState("全部");
-  const [focusReading,setFocusReading]=useState(false);
-  const [readerVisible,setReaderVisible]=useState(true);
+  const [kindFilters,setKindFilters]=useState<string[]>([]);
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const [searchText,setSearchText]=useState("");
+  const [timelineRows,setTimelineRows]=useState(3);
+  const [timelineColumns,setTimelineColumns]=useState(1);
+  const timelineTrackRef=useRef<HTMLDivElement>(null);
+  const lastTimelineLoad=useRef(0);
+  const [readerVisible,setReaderVisible]=useState(false);
   const [showMa,setShowMa]=useState(true);
   const [selected,setSelected]=useState(today);
   const [anchor,setAnchor]=useState(today);
@@ -58,6 +65,8 @@ export function MarketJournalPage({watchedIndustries}:{watchedIndustries:{id:str
   const [ma,setMa]=useState<number[]>([5,10,20,30,60]);
   const [indexBusy,setIndexBusy]=useState(false);
   const [indexMessage,setIndexMessage]=useState("");
+  useEffect(()=>{const track=timelineTrackRef.current;if(!track)return;const update=()=>setTimelineColumns(Math.max(1,Math.floor((track.clientWidth+9)/161)));const observer=new ResizeObserver(update);observer.observe(track);update();return()=>observer.disconnect();},[]);
+  useEffect(()=>{setTimelineRows(3);if(timelineTrackRef.current)timelineTrackRef.current.scrollTop=0;},[kindFilters,startDate,endDate,searchText]);
   useEffect(()=>{const restored:Partial<Record<IndexCode,IndexData>>={};for(const code of ["000001.SH","399006.SZ"] as const){try{const key=`radar-market-index-v2:${code}`;const saved=JSON.parse(localStorage.getItem(key)|| (code==="000001.SH"?localStorage.getItem("radar-market-index-v1"):null)||"null");if(saved?.source&&Array.isArray(saved.bars)){const next=normalizeIndexBars(saved.bars);if(next.length)restored[code]={bars:next,source:saved.source};}}catch{}}setIndexData(restored);void fetchIndices(["000001.SH","399006.SZ"]);},[]);
   const setIndex=(next:IndexBar[],source:string,code:IndexCode)=>{setIndexData(current=>({...current,[code]:{bars:next,source}}));try{localStorage.setItem(`radar-market-index-v2:${code}`,JSON.stringify({bars:next,source}));}catch{setIndexMessage("行情已载入，但浏览器存储空间不足，刷新后需重新载入。");}};
   const fetchIndices=async(codes:IndexCode[])=>{setIndexBusy(true);setIndexMessage("");const start="2021-01-01",end=today();const results=await Promise.allSettled(codes.map(async code=>{const response=await fetch(`/api/v2/market-index?code=${code}&start=${start}&end=${end}`,{cache:"no-store"});const data=await response.json();if(!response.ok)throw new Error(data.error||"获取失败");if(!Array.isArray(data.bars)||!data.bars.length)throw new Error("所选区间没有行情数据");return {code,bars:data.bars as IndexBar[],source:String(data.source)};}));const errors:string[]=[];results.forEach((result,i)=>{if(result.status==="fulfilled")setIndex(result.value.bars,`${result.value.source} · ${result.value.code}`,result.value.code);else errors.push(`${indexNames[codes[i]]}：${result.reason instanceof Error?result.reason.message:String(result.reason)}`);});setIndexMessage(errors.join("；"));setIndexBusy(false);};
@@ -72,29 +81,46 @@ export function MarketJournalPage({watchedIndustries}:{watchedIndustries:{id:str
   const moveDrag=(event:React.PointerEvent<HTMLHeadingElement>)=>{const start=dragStart.current;if(!start||start.pointerId!==event.pointerId||!popupRef.current)return;const popup=popupRef.current.getBoundingClientRect();const left=start.left+event.clientX-start.clientX;const top=start.top+event.clientY-start.clientY;setPopupPosition({left:Math.max(12,Math.min(left,window.innerWidth-popup.width-12)),top:Math.max(12,Math.min(top,window.innerHeight-popup.height-12))});};
   const stopDrag=(event:React.PointerEvent<HTMLHeadingElement>)=>{if(dragStart.current?.pointerId===event.pointerId)dragStart.current=null;if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);};
   const dayNotes=notes.filter(n=>n.date===selected);
-  const timelineNotes=notes.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt.localeCompare(b.createdAt));
-  const filteredTimeline=kindFilter==="全部"?timelineNotes:timelineNotes.filter(note=>note.kind===kindFilter);
-  const activeNote=timelineNotes.find(note=>note.id===activeNoteId)||timelineNotes.at(-1);
+  const timelineNotes=notes.slice().sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
+  const query=searchText.trim().toLocaleLowerCase();
+  const filteredTimeline=timelineNotes.filter(note=>(!startDate||note.date>=startDate)&&(!endDate||note.date<=endDate)&&(!kindFilters.length||kindFilters.includes(note.kind))&&(!query||[note.date,note.kind,note.title,note.cycle,note.content,note.price,note.shares].some(value=>String(value??"").toLocaleLowerCase().includes(query))));
+  const visibleTimeline=filteredTimeline.slice(0,timelineRows*timelineColumns);
+  const loadTimelineRows=()=>{if(visibleTimeline.length>=filteredTimeline.length||Date.now()-lastTimelineLoad.current<300)return;lastTimelineLoad.current=Date.now();setTimelineRows(value=>value+3);};
+  const activeNote=timelineNotes.find(note=>note.id===activeNoteId)||timelineNotes[0];
   const activePosition=activeNote?timelineNotes.findIndex(note=>note.id===activeNote.id):-1;
-  const readNote=(note:MarketNote)=>{setActiveNoteId(note.id);setSelected(note.date);setAnchor(note.date);};
-  const chooseChartDate=(date:string)=>{const found=timelineNotes.findLast(note=>note.date===date&&!isTradeKind(note.kind));if(found)readNote(found);else select(date);};
+  const chartNotes=useMemo(()=>notes.filter(note=>!isTradeKind(note.kind)),[notes]);
+  const visibleChartNotes=useMemo(()=>readerVisible?(activeNote&&!isTradeKind(activeNote.kind)?[activeNote]:[]):chartNotes,[readerVisible,activeNote,chartNotes]);
+  const readNote=(note:MarketNote)=>{setActiveNoteId(note.id);setSelected(note.date);setAnchor(note.date);setReaderVisible(true);};
+  const chooseChartDate=(date:string)=>{const found=timelineNotes.find(note=>note.date===date&&!isTradeKind(note.kind));if(found)readNote(found);else select(date);};
   const createAt=(date:string)=>{if(popupOpen&&composing&&(title||cycle||content||price||shares)){setMessage("请先保存或关闭当前手记，再切换日期。");return;}setSelected(date);setAnchor(date);clear();setComposing(true);setMessage("");setPopupOpen(true);};
   const previousIndustry=notes.find(note=>note.id===editing&&!isTradeKind(note.kind))?.cycle;
   const unavailableIndustry=previousIndustry&&cycle===previousIndustry&&!watchedIndustries.some(industry=>industry.name===cycle);
   const save=async(event:React.FormEvent)=>{event.preventDefault();setBusy(true);setMessage("");try{const result=await request("POST",{id:editing||undefined,date:selected,kind,cycle,title:isTradeKind(kind)&&autoTitle?tradeTitle(kind,cycle,shares):title,content,price:isTradeKind(kind)?Number(price):null,shares:isTradeKind(kind)?Number(shares):null});setActiveNoteId(result.item.id);await refresh();clear();setComposing(false);setMessage("记录已保存");}catch(error){setMessage(error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
   const remove=async()=>{if(!editing||!window.confirm("确认删除这条记录？"))return;setBusy(true);try{await request("DELETE",{id:editing});await refresh();clear();setMessage("记录已删除");}catch(error){setMessage(error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
   return <section className="panel market-journal">
-    <div className="journal-workspace-toolbar"><div><strong>行情手记</strong><span>研究工作台</span></div></div>
-    <div className="journal-workspace-controls"><div className="journal-controls-index"><strong>{indexNames[indexCode]}</strong><span>{indexCode} · 日K</span></div><div className="journal-index-tools"><div className="journal-index-switch" role="group" aria-label="选择指数">{(["000001.SH","399006.SZ"] as const).map(code=><button type="button" key={code} className={indexCode===code?"active":""} aria-pressed={indexCode===code} onClick={()=>switchIndex(code)}>{indexNames[code]}</button>)}</div><button type="button" className={showMa?"active":""} aria-pressed={showMa} onClick={()=>setShowMa(value=>!value)}>均线</button><button type="button" className={showNotes?"active":""} aria-pressed={showNotes} onClick={()=>setShowNotes(value=>!value)}>手记</button><button type="button" onClick={()=>void fetchIndices(["000001.SH","399006.SZ"])} disabled={indexBusy}>{indexBusy?"获取中…":"获取真实日线"}</button><label className="journal-file">导入日线 CSV<input type="file" accept=".csv,text/csv" onChange={e=>{void importCsv(e.target.files?.[0]);e.target.value="";}}/></label><button type="button" onClick={()=>setFocusLatest(value=>value+1)}>今天</button></div><div className="journal-controls-actions"><button type="button" aria-pressed={focusReading} onClick={()=>setFocusReading(value=>!value)}>{focusReading?"退出专注":"专注阅读"}</button><button type="button" aria-pressed={!readerVisible} onClick={()=>setReaderVisible(value=>!value)}>{readerVisible?"隐藏手记面板":"显示手记面板"}</button><button type="button" onClick={()=>createAt(today())}>新增手记</button></div></div>
-    <div className={`journal-workspace-body${focusReading?" is-focused":""}${readerVisible?"":" is-collapsed"}`}>
+    <div className="journal-workspace-controls"><div className="journal-controls-index"><strong>{indexNames[indexCode]}</strong><span>{indexCode} · 日K</span></div><div className="journal-index-tools"><div className="journal-index-switch" role="group" aria-label="选择指数">{(["000001.SH","399006.SZ"] as const).map(code=><button type="button" key={code} className={indexCode===code?"active":""} aria-pressed={indexCode===code} onClick={()=>switchIndex(code)}>{indexNames[code]}</button>)}</div><button type="button" className={showMa?"active":""} aria-pressed={showMa} onClick={()=>setShowMa(value=>!value)}>均线</button><button type="button" className={showNotes?"active":""} aria-pressed={showNotes} onClick={()=>setShowNotes(value=>!value)} disabled={readerVisible} title={readerVisible?"手记面板中仅显示当前手记":undefined}>手记</button><button type="button" onClick={()=>void fetchIndices(["000001.SH","399006.SZ"])} disabled={indexBusy}>{indexBusy?"获取中…":"获取真实日线"}</button><label className="journal-file">导入日线 CSV<input type="file" accept=".csv,text/csv" onChange={e=>{void importCsv(e.target.files?.[0]);e.target.value="";}}/></label><button type="button" onClick={()=>setFocusLatest(value=>value+1)}>今天</button></div><div className="journal-controls-actions"><button type="button" aria-pressed={readerVisible} onClick={()=>setReaderVisible(value=>!value)}>{readerVisible?"隐藏手记面板":"显示手记面板"}</button></div></div>
+    <div className={`journal-workspace-body${readerVisible?"":" is-collapsed"}`}>
       <section className="journal-workspace-chart">
         {indexMessage&&<p className="journal-index-message" role="status">{indexMessage}</p>}
-        <MarketJournalChart bars={bars} notes={notes.filter(note=>!isTradeKind(note.kind))} showNotes={showNotes} mode="candle" showIndex={true} ma={showMa?ma:[]} selected={activeNote?.date||selected} focusLatest={focusLatest} compact onSelect={chooseChartDate} onCreate={createAt}/>
+        <MarketJournalChart bars={bars} notes={visibleChartNotes} showNotes={readerVisible||showNotes} mode="candle" showIndex={true} ma={showMa?ma:[]} selected={activeNote?.date||selected} focusLatest={focusLatest} compact onSelect={chooseChartDate} onCreate={createAt}/>
         <div className="journal-chart-footer"><span>双击图表新增手记；点击手记卡片阅读完整内容</span><span>{notes.filter(note=>!isTradeKind(note.kind)).length} 条行情手记</span></div>
       </section>
-      {readerVisible&&<aside className="journal-workspace-reader"><div className="journal-reader-head"><strong>手记详情 / NOTES</strong><span>{activePosition>=0?`${String(activePosition+1).padStart(2,"0")} / ${String(timelineNotes.length).padStart(2,"0")}`:"00 / 00"}</span></div>{activeNote?<><div className="journal-reader-date">{activeNote.date} · {activeNote.kind}</div><h3>{activeNote.title||"随手记"}</h3><div className="journal-reader-tags"><span className={`journal-kind-tag journal-kind-${activeNote.kind}`}>{activeNote.kind}</span>{activeNote.cycle&&<span>{activeNote.cycle}</span>}{isTradeKind(activeNote.kind)&&activeNote.price!==null&&activeNote.shares!==null&&<span>{activeNote.price} 元 · {activeNote.shares} 股</span>}</div><div className="journal-reader-content-label">完整研究记录</div><div className="journal-reader-content">{activeNote.content||"暂无碎碎念"}</div><div className="journal-reader-anchor">已关联 K 线日期<br/><small>{activeNote.date} · {indexNames[indexCode]} / 日K</small></div><div className="journal-reader-actions"><button type="button" disabled={activePosition<=0} onClick={()=>readNote(timelineNotes[activePosition-1])}>← 上一篇</button><button type="button" disabled={activePosition<0||activePosition>=timelineNotes.length-1} onClick={()=>readNote(timelineNotes[activePosition+1])}>下一篇 →</button><button type="button" onClick={()=>edit(activeNote)}>编辑手记</button></div></>:<p className="journal-reader-empty">还没有手记，点击“新增手记”开始记录。</p>}</aside>}
+      {readerVisible&&<aside className="journal-workspace-reader"><div className="journal-reader-head"><strong>手记详情 / NOTES</strong><span>{activePosition>=0?`${String(activePosition+1).padStart(2,"0")} / ${String(timelineNotes.length).padStart(2,"0")}`:"00 / 00"}</span></div>{activeNote?<><div className="journal-reader-date">{activeNote.date} · {activeNote.kind}</div><h3>{activeNote.title||"随手记"}</h3><div className="journal-reader-tags"><span className={`journal-kind-tag journal-kind-${activeNote.kind}`}>{activeNote.kind}</span>{activeNote.cycle&&<span>{activeNote.cycle}</span>}{isTradeKind(activeNote.kind)&&activeNote.price!==null&&activeNote.shares!==null&&<span>{activeNote.price} 元 · {activeNote.shares} 股</span>}</div><div className="journal-reader-content-label">完整研究记录</div><div className="journal-reader-content">{activeNote.content||"暂无碎碎念"}</div><div className="journal-reader-anchor">已关联 K 线日期<br/><small>{activeNote.date} · {indexNames[indexCode]} / 日K</small></div><div className="journal-reader-actions"><button type="button" disabled={activePosition<=0} onClick={()=>readNote(timelineNotes[activePosition-1])}>← 上一篇</button><button type="button" disabled={activePosition<0||activePosition>=timelineNotes.length-1} onClick={()=>readNote(timelineNotes[activePosition+1])}>下一篇 →</button><button type="button" onClick={()=>edit(activeNote)}>编辑手记</button></div></>:<p className="journal-reader-empty">还没有手记，可双击 K 线日期新增。</p>}</aside>}
     </div>
-    <section className="journal-timeline"><div className="journal-timeline-head"><div><strong>手记时间轴</strong><span>沿行情顺序回看当时的判断</span></div><div role="group" aria-label="筛选手记类型">{["全部",...kinds].map(item=><button type="button" key={item} className={kindFilter===item?"active":""} aria-pressed={kindFilter===item} onClick={()=>setKindFilter(item)}>{item}</button>)}</div></div><div className="journal-timeline-track">{filteredTimeline.length?filteredTimeline.map(note=><button type="button" key={note.id} className={`journal-timeline-card journal-kind-${note.kind}${activeNote?.id===note.id?" selected":""}`} aria-pressed={activeNote?.id===note.id} onClick={()=>readNote(note)}><time dateTime={note.date}>{note.date.slice(5)}</time><strong>{note.title||"随手记"}</strong><span>{note.kind}{note.cycle?` · ${note.cycle}`:""}</span></button>):<p>没有这一类型的手记。</p>}</div><p>按时间顺序排列；点击手记后，右侧内容与 K 线日期同步更新。</p></section>
+    <section className="journal-timeline">
+      <div className="journal-timeline-head"><div><strong>手记时间轴</strong><span>按日期从近到远</span></div></div>
+      <div className="journal-timeline-filters">
+        <label>开始日期<input type="date" value={startDate} max={endDate||undefined} onChange={event=>setStartDate(event.target.value)}/></label>
+        <label>结束日期<input type="date" value={endDate} min={startDate||undefined} onChange={event=>setEndDate(event.target.value)}/></label>
+        <TableMultiSelectFilter label="手记类型" values={kinds} selected={kindFilters} onChange={setKindFilters}/>
+        <label className="journal-timeline-search">全文检索<input type="search" value={searchText} onChange={event=>setSearchText(event.target.value)} placeholder="搜索标题、产业、碎碎念…"/></label>
+        <button type="button" className="journal-timeline-clear" disabled={!startDate&&!endDate&&!kindFilters.length&&!searchText} onClick={()=>{setStartDate("");setEndDate("");setKindFilters([]);setSearchText("");}}>清空筛选</button>
+      </div>
+      <div ref={timelineTrackRef} className="journal-timeline-track" role="region" aria-label="手记时间轴，向下滚动加载更多" style={{gridTemplateColumns:`repeat(${timelineColumns}, minmax(0, 1fr))`}} onWheel={event=>{if(event.deltaY>0){const track=event.currentTarget;if(track.scrollTop+track.clientHeight>=track.scrollHeight-24)loadTimelineRows();}}} onScroll={event=>{const track=event.currentTarget;if(track.scrollTop+track.clientHeight>=track.scrollHeight-24)loadTimelineRows();}}>
+        {filteredTimeline.length?visibleTimeline.map(note=><button type="button" key={note.id} className={`journal-timeline-card journal-kind-${note.kind}${activeNote?.id===note.id?" selected":""}`} aria-pressed={activeNote?.id===note.id} onClick={()=>readNote(note)}><time dateTime={note.date}>{note.date}</time><strong>{note.title||"随手记"}</strong><span>{note.kind}{note.cycle?` · ${note.cycle}`:""}</span></button>):<p className="journal-timeline-empty">{notes.length?"没有符合筛选条件的手记。":"还没有手记。"}</p>}
+      </div>
+      <p>{visibleTimeline.length<filteredTimeline.length?`已显示 ${visibleTimeline.length} / ${filteredTimeline.length} 条，向下滚动加载更多。`:`共 ${filteredTimeline.length} 条；点击卡片可查看完整手记。`}</p>
+    </section>
     <div className="journal-layout journal-chart-wrap">
     {popupOpen&&<aside ref={popupRef} className="journal-editor journal-popup" style={popupPosition?{left:popupPosition.left,top:popupPosition.top,right:"auto"}:undefined} onClick={e=>e.stopPropagation()}>
       <button type="button" className="journal-popup-close" onClick={()=>setPopupOpen(false)} aria-label="关闭手记窗口">×</button>
@@ -102,7 +128,7 @@ export function MarketJournalPage({watchedIndustries}:{watchedIndustries:{id:str
       <div className="journal-selected-index"><strong>{indexNames[indexCode]} · {selected}</strong><span>{bars.find(b=>b.date===selected)?.close.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2})||"当日无行情数据"}</span></div>
       {message&&<p role="status">{message}</p>}
       {loading?<p>加载中…</p>:dayNotes.length?<div className="journal-day-notes">{dayNotes.map(n=><button className="journal-list-item" key={n.id} onClick={()=>edit(n)}><strong>{n.title||"随手记"}</strong><small>{n.kind}{n.cycle?` · ${n.cycle}`:""}{isTradeKind(n.kind)&&n.price!==null&&n.shares!==null?` · ${n.price}元 × ${n.shares}股`:""}</small><span>{n.content}</span></button>)}</div>:<p>当天还没有记录。</p>}
-      {!composing?<button type="button" className="journal-compose-button" onClick={()=>{clear();setComposing(true);}}>新增手记</button>:<>
+      {composing&&<>
         <div className="journal-compose-heading"><h4>{editing?"编辑记录":"写一条记录"}</h4>{dayNotes.length>0&&<button type="button" onClick={()=>{clear();setComposing(false);}}>收起</button>}</div>
         <form className="journal-note-form" onSubmit={save}>
           <label className="journal-form-full">标题（选填）<input value={isTradeKind(kind)&&autoTitle?tradeTitle(kind,cycle,shares):title} onChange={e=>{setAutoTitle(false);setTitle(e.target.value);}} maxLength={80}/></label>

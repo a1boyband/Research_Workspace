@@ -51,3 +51,16 @@ test("BOE legal and fullwidth A-share names resolve to its existing chain node",
   assert.equal(companyChainDirections(scenes, "京东方科技集团股份有限公司", actors)[0]?.actors.length, 1);
   assert.equal(companyChainDirections(scenes, "京东方科技集团股份有限公司", actors, ["京东方Ａ"])[0]?.actors.length, 1);
 });
+
+
+test("Keli Sensor legal name resolves to the confirmed sensor module node", () => {
+  const scenes: ChainScene[] = [{ id: "scene", title: "具身智能通用场景", note: "", items: [{
+    id: "sensor", stage: "product", title: "传感器与感知模组", detail: "", companies: ["柯力传感"],
+    sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  const actors = [{ company: "柯力传感", product: "传感器与感知模组",
+    chainPlacements: [{ sceneId: "scene", nodeId: "sensor" }], sourceUrls: [] }];
+  const directions = companyChainDirections(scenes, "宁波柯力传感科技股份有限公司", actors);
+  assert.equal(directions.length, 1);
+  assert.equal(directions[0].item.title, "传感器与感知模组");
+});

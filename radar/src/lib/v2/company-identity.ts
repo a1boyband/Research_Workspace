@@ -13,6 +13,7 @@ const aliases: Record<string, string> = {
   "abb robotics": "abb",
   "梅卡曼德机器人": "mech-mind robotics",
   "梅卡曼德": "mech-mind robotics",
+  "宁波柯力传感科技股份有限公司": "柯力传感",
 };
 
 export function companyIdentityKey(name: string): string {

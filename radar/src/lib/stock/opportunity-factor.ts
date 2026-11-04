@@ -10,7 +10,7 @@ export type FactorPricing = { baselineStart: string; baselineEnd: string; asOf: 
   benchmarkIds?: string[]; benchmarkMode?: "single" | "average";
   benchmarkAsOfDates?: string[];
   baselineDates?: {stock:string;market:string;industry:string[]};
-  requestedStartDate?: string; benchmarkFirstDate?: string | null; startDateMode?: "manual" | "index-first" | "association-window" };
+  requestedStartDate?: string; benchmarkFirstDate?: string | null; startDateMode?: "manual" | "index-first" | "stock-first" | "association-window" };
 export type StageReference = { factor: number; count: number; calibrated: boolean; sampleIds: string[] };
 export type FactorRecord = { version: typeof FACTOR_VERSION; profileId: string; technologyId: string; ticker: string;
   companyName: string; product: string; stage: string | null; stageAssumption?: "A" | null; importance: "L1" | "L2" | "L3" | null;
@@ -62,7 +62,13 @@ export function priceComparison(stock: DailyPrice[], market: DailyPrice[], indus
   const marketBars=validPrices(market);
   const benchmarks=benchmark ? Array.isArray(benchmark)?benchmark:[benchmark] : [];
   const industrySeries=benchmarks.map((_,i)=>validPrices(Array.isArray(industry[0])?(industry as DailyPrice[][])[i]||[]:industry as DailyPrice[]));
-  const {startDate,indexFirst,mode}=factorBaselineDate(associationDate,windowDays,industrySeries.map(rows=>rows[0]?.date||""),startDateOverride);
+  const planned=factorBaselineDate(associationDate,windowDays,industrySeries.map(rows=>rows[0]?.date||""),startDateOverride);
+  const indexFirst=planned.indexFirst;
+  const stockFirst=bars[0]?.date;
+  if(startDateOverride && stockFirst && planned.startDate<stockFirst)
+    throw new Error(`自定义起始日 ${planned.startDate} 早于股票首个交易日 ${stockFirst}，请调整起始日`);
+  const startDate=!startDateOverride && stockFirst && stockFirst>planned.startDate?stockFirst:planned.startDate;
+  const mode=startDate===stockFirst && startDate!==planned.startDate?"stock-first":planned.mode;
   if(startDateOverride && benchmark && !indexFirst)throw new Error("产业指数行情未取得，无法校验自定义起始日");
   const nearest=(rows:DailyPrice[],label:string)=>{
     const chosen=rows.filter(r=>r.date<=today.toISOString().slice(0,10))

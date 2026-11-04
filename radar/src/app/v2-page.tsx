@@ -276,7 +276,9 @@ export default function V2Page() {
   const setView = (next:string) => { const url=new URL(window.location.href);url.searchParams.set("view",next);window.history.pushState(null,"",url);updateView(next); };
   const [viewRestored, setViewRestored] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [closedNavGroups, setClosedNavGroups] = useState<string[]>([]);
+  const [closedNavGroups, setClosedNavGroups] = useState<string[]>(() =>
+    sections.filter((group) => group.children.length > 1).map((group) => group.label),
+  );
   const toggleNavGroup = (label: string) =>
     setClosedNavGroups((current) =>
       current.includes(label) ? current.filter((item) => item !== label) : [...current, label],
@@ -527,7 +529,12 @@ export default function V2Page() {
                   <button
                     type="button"
                     className="app-nav-label-button"
-                    onClick={() => setView(group.children[0])}
+                    aria-expanded={hasSubnav ? subnavOpen : undefined}
+                    aria-controls={hasSubnav ? subnavId : undefined}
+                    onClick={() => {
+                      if (hasSubnav) toggleNavGroup(group.label);
+                      else setView(group.children[0]);
+                    }}
                   >
                     <span className="nav-text">{group.label}</span>
                     {group.label === "信息中心" && <em>{unread}</em>}
@@ -598,7 +605,7 @@ export default function V2Page() {
             </p>
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
-          {view === "资本流向" && <CapitalFlowPage industries={data.technologies.map(item=>({id:String(item.id),name:String(item.name)}))} />}
+          {view === "资本流向" && <CapitalFlowPage />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}

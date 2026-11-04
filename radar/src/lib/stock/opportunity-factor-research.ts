@@ -22,10 +22,16 @@ const date=(value:unknown)=>/^\d{4}-\d{2}-\d{2}$/.test(String(value))&&Number.is
 
 export function verifiedAssociation(value: Row, sources: Sources, today=new Date().toISOString().slice(0,10)): Association|null {
   const eventDate=date(value?.date);const urls=portraitCitations(value||{},sources);
-  const proof=(Array.isArray(value?.sourceQuotes)?value.sourceQuotes:[]).find((p:Row)=>urls.includes(p.url));
+  const proofs=(Array.isArray(value?.sourceQuotes)?value.sourceQuotes:[]).filter((p:Row)=>{
+    const source=sources.find(s=>s.url===p.url);
+    return urls.includes(p.url)&&Boolean(source?.content)&&String(source?.content||"").replace(/\s+/g,"").includes(String(p.quote||"").replace(/\s+/g,""));
+  });
+  const proof=proofs[0];
   if(!eventDate||eventDate>today||!proof||!text(value.description))return null;
   const source=sources.find(s=>s.url===proof.url)!;
-  const dateInQuote=String(proof.quote).includes(eventDate)||String(proof.quote).includes(`${Number(eventDate.slice(0,4))}年${Number(eventDate.slice(5,7))}月${Number(eventDate.slice(8,10))}日`);
+  const chineseDate=`${Number(eventDate.slice(0,4))}年${Number(eventDate.slice(5,7))}月${Number(eventDate.slice(8,10))}日`;
+  const dateInQuote=proofs.some((p:Row)=>p.url===proof.url&&
+    (String(p.quote).includes(eventDate)||String(p.quote).replace(/\s+/g,"").includes(chineseDate)));
   if(source.date.slice(0,10)!==eventDate&&!dateInQuote)return null;
   return {date:eventDate,description:text(value.description),sourceUrl:proof.url,quote:text(proof.quote)};
 }
@@ -122,7 +128,8 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
       const baselineDate=factorBaselineDate(association.date,settings.windowDays,
         allAvailable?indexHistories.map(item=>item.bars[0]?.date||""):[],startDateOverride).startDate;
       const stock=await io.fetchFactorHistory(db,secid,false,quoteAsOf,baselineDate);
-      const market=await io.fetchFactorHistory(db,"1.000300",true,quoteAsOf,baselineDate);
+      const marketStart=!startDateOverride && stock.bars[0]?.date>baselineDate ? stock.bars[0].date : baselineDate;
+      const market=await io.fetchFactorHistory(db,"1.000300",true,quoteAsOf,marketStart);
       if(stock.cacheFallback)gaps.push(`股票日线本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
       if(market.cacheFallback)gaps.push(`沪深300 本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
       pricing=priceComparison(stock.bars,market.bars,allAvailable?indexHistories.map(item=>item.bars):[],association.date,settings.windowDays,

@@ -115,7 +115,11 @@ export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceR
   let parsed:ReturnType<typeof parseHistory>;
   try {
     if(pointUrls) {
-      const baseline=await fetchParsed(pointUrls.baselineUrl);
+      const baseline=await fetchParsed(pointUrls.baselineUrl).catch((error: unknown) => {
+        if(error instanceof Error && error.message==="历史行情没有有效交易日")
+          return fetchParsed(historyUrl(secid));
+        throw error;
+      });
       const latest=await fetchParsed(pointUrls.latestUrl);
       if(baseline.name&&latest.name&&baseline.name!==latest.name)throw new Error("两段行情名称不一致");
       parsed={name:latest.name||baseline.name,bars:[...new Map([...baseline.bars,...latest.bars].map(bar=>[bar.date,bar])).values()]

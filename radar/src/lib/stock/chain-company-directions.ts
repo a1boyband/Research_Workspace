@@ -13,9 +13,9 @@ export type CompanyChainDirection = {
   actors: ProductActor[];
 };
 
-export const chainCompanyKey = (value: unknown) => companyIdentityKey(String(value || "")
+export const chainCompanyKey = (value: unknown) => companyIdentityKey(String(value || ""))
   .replace(/股份有限公司|有限责任公司|有限公司|集团/g, "")
-  .replace(/(?<=\p{Script=Han})[Aa]$/u, "")).replace(/\s/g, "");
+  .replace(/(?<=\p{Script=Han})[Aa]$/u, "").replace(/\s/g, "");
 const textKey = (value: unknown) => String(value || "").normalize("NFKC")
   .toLocaleLowerCase().replace(/[\s·・_／/（）()【】\[\]：:，,。;；.-]+/g, "");
 

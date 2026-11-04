@@ -13,17 +13,19 @@ const dateAt=(value:Time)=>chartDate(value).replaceAll("/","-");
 type NoteCard={date:string;left:number;top:number;x:number;y:number;lineEnd:number;lineEndX:number;title:string;content:string;count:number};
 const noteCardHeight=70;
 
-export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selected,onSelect}:{bars:IndexBar[];notes:MarketNote[];showNotes:boolean;mode:"line"|"candle";showIndex:boolean;ma:number[];selected:string;onSelect:(date:string,point:{x:number;y:number})=>void}){
+export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selected,focusLatest,compact=false,onSelect,onCreate}:{bars:IndexBar[];notes:MarketNote[];showNotes:boolean;mode:"line"|"candle";showIndex:boolean;ma:number[];selected:string;focusLatest:number;compact?:boolean;onSelect:(date:string,point:{x:number;y:number})=>void;onCreate:(date:string)=>void}){
   const host=useRef<HTMLDivElement>(null);
   const chart=useRef<IChartApi|null>(null);
   const onSelectRef=useRef(onSelect);
+  const onCreateRef=useRef(onCreate);
   const priceToY=useRef<((price:number)=>number|null)|null>(null);
   const [hoverDate,setHoverDate]=useState<string|null>(null);
   const [cards,setCards]=useState<NoteCard[]>([]);
   onSelectRef.current=onSelect;
+  onCreateRef.current=onCreate;
   useEffect(()=>{
     if(!host.current)return;
-    const chartHeight=()=>Math.min(620,Math.max(280,window.innerHeight-host.current!.getBoundingClientRect().top-56));
+    const chartHeight=()=>compact?Math.max(280,Math.min(390,host.current!.clientWidth*.55)):Math.min(760,Math.max(280,window.innerHeight-host.current!.getBoundingClientRect().top-48));
     const instance=createChart(host.current,{height:chartHeight(),width:host.current.clientWidth,
       layout:{background:{type:ColorType.Solid,color:"#fff"},textColor:"#687481"},
       grid:{vertLines:{color:"#edf1f4"},horzLines:{color:"#edf1f4"}},
@@ -52,7 +54,7 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
       const value=instance.timeScale().coordinateToTime(plotX);
       if(!value)return;
       event.preventDefault();event.stopPropagation();
-      onSelectRef.current(dateAt(value),{x,y});
+      onCreateRef.current(dateAt(value));
     };
     host.current.addEventListener("click",handleClick,true);
     host.current.addEventListener("dblclick",handleDblClick,true);
@@ -110,10 +112,11 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
     });};
     instance.timeScale().subscribeVisibleLogicalRangeChange(update);window.addEventListener("resize",update);update();
     return()=>{cancelAnimationFrame(frame);instance.timeScale().unsubscribeVisibleLogicalRangeChange(update);window.removeEventListener("resize",update);};
-  },[bars,notes,showNotes,mode,ma]);
+  },[bars,notes,showNotes,mode,ma,compact]);
   useEffect(()=>{if(!chart.current||!bars.length)return;const idx=bars.findIndex(b=>b.date>=selected);const center=idx<0?bars.length-1:idx;chart.current.timeScale().setVisibleLogicalRange({from:Math.max(0,center-60),to:center+60});},[selected,bars]);
+  useEffect(()=>{if(!focusLatest||!chart.current||!bars.length)return;chart.current.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-110),to:bars.length+8});},[focusLatest,bars]);
   const volumeBar=bars.find(bar=>bar.date===hoverDate&&bar.volume!==null)||bars.findLast(bar=>bar.volume!==null);
   const hoverIndex=bars.findIndex(bar=>bar.date===hoverDate);
   const hoverChange=hoverIndex>0&&bars[hoverIndex-1].close>0?(bars[hoverIndex].close/bars[hoverIndex-1].close-1)*100:null;
-  return <div className="journal-chart-frame"><div className="journal-chart-host" ref={host} aria-label="指数日K及成交量图，双击图表日期所在的竖线可记录或查看手记"/>{showNotes&&<svg className="journal-chart-connectors" aria-hidden="true">{cards.map(card=><line key={card.date} x1={card.x} y1={card.y} x2={card.lineEndX} y2={card.lineEnd}/>)}</svg>}{showNotes&&cards.map(card=><button type="button" key={card.date} className="journal-chart-note" style={{left:card.left,top:card.top}} onClick={()=>onSelect(card.date,{x:card.left,y:card.top})}><small>{card.date.slice(5)}{card.count>1?` · ${card.count}条`:""}</small><strong>{card.title}</strong><span>{card.content}</span></button>)}{hoverChange!==null&&<div className="journal-change-label" role="status">{hoverDate} 涨跌幅 {hoverChange>=0?"+":""}{hoverChange.toFixed(2)}%</div>}{volumeBar&&<div className="journal-volume-label">成交量 {volumeBar.date} · {(volumeBar.volume!/10000).toLocaleString("zh-CN",{maximumFractionDigits:2})} 万手</div>}</div>;
+  return <div className="journal-chart-frame"><div className="journal-chart-host" ref={host} aria-label="指数日K及成交量图，双击图表日期所在的竖线可记录或查看手记"/>{showNotes&&<svg className="journal-chart-connectors" aria-hidden="true">{cards.map(card=><line key={card.date} x1={card.x} y1={card.y} x2={card.lineEndX} y2={card.lineEnd}/>)}</svg>}{showNotes&&cards.map(card=><button type="button" key={card.date} className="journal-chart-note" style={{left:card.left,top:card.top}} title={`${card.date} ${card.title}`} aria-label={`${card.date} ${card.title}`} onClick={()=>onSelect(card.date,{x:card.left,y:card.top})}><small>{card.date.slice(5)}{card.count>1?` · ${card.count}条`:""}</small><strong>{card.title}</strong><span>{card.content}</span></button>)}{hoverChange!==null&&<div className="journal-change-label" role="status">{hoverDate} 涨跌幅 {hoverChange>=0?"+":""}{hoverChange.toFixed(2)}%</div>}{volumeBar&&<div className="journal-volume-label">成交量 {volumeBar.date} · {(volumeBar.volume!/10000).toLocaleString("zh-CN",{maximumFractionDigits:2})} 万手</div>}</div>;
 }

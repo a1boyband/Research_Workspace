@@ -238,7 +238,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
           <progress value={portraitStepTotal > 0 ? portraitStepCompleted : undefined} max={portraitStepTotal || undefined} aria-label="赢家画像分析进度" />
           <small>按 A 股身份核实、逐家公司画像和估值核查统计；确定入选公司后，总数会更新。</small>
         </div>}
-        {activeJobs.filter((job) => job.kind !== "stock-quotes" && job.kind !== "stock-portrait").map((job) => <p key={job.id} className="app-winner-job-status" role="status">{job.status === "queued" ? "排队中" : job.progress || "分析中"}</p>)}
+        {activeJobs.filter((job) => job.kind !== "stock-quotes" && job.kind !== "stock-portrait" && job.status !== "queued").map((job) => <p key={job.id} className="app-winner-job-status" role="status">{job.progress || "分析中"}</p>)}
         {!portraitJob && ["error", "partial", "interrupted"].includes(String(latestJob?.status)) && visibleJobError &&
           <p className="app-winner-job-status error" role="alert">{latestJob?.status === "partial" ? "上次生成部分完成" : "上次生成未完成"}：{visibleJobError}</p>}
       </section>
@@ -285,7 +285,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       <button type="button" className="app-action-button" disabled={Boolean(busy) || quoteRunning || !data.watches.length} aria-busy={quoteRunning}
         onClick={() => void run("quotes.refresh", {}, "行情更新已排队") }><RefreshCw size={15} />{busy === "quotes.refresh" ? "提交中…" : quoteRunning ? "拉取中…" : "更新股票行情"}</button></div>
       <p className="app-source-note"><CircleAlert size={15} aria-hidden="true" /> 请在网络直连情况下更新。PE/PB 为当前值，不能当作历史估值分位。</p>
-      {activeJobs.filter((job) => job.kind === "stock-quotes").map((job) => <p key={job.id} role="status">{job.status === "queued" ? "排队中" : job.progress || "拉取中"}</p>)}
+      {activeJobs.filter((job) => job.kind === "stock-quotes" && job.status !== "queued").map((job) => <p key={job.id} role="status">{job.progress || "拉取中"}</p>)}
       <div className="table-scroll"><table className="app-source-table"><thead><tr><th>股票</th><th>一级领域 / 产业方向</th><th>板块</th>{quoteSortHeader("股价", "priceCny")}{quoteSortHeader("涨跌幅", "changePercent")}{quoteSortHeader("总市值", "marketCapCny100m")}<th aria-sort={quoteSortKey === "peTtm" || quoteSortKey === "pb" ? (quoteSortDescending ? "descending" : "ascending") : "none"}><span className="app-stock-sort-pair">{quoteSortButton("PE", "peTtm")}<span aria-hidden="true">/</span>{quoteSortButton("PB", "pb")}</span></th>{quoteSortHeader("近六月", "return6mPct")}<th>一年价格位置</th><th>交易日 / 状态</th></tr></thead>
         <tbody>{historicalQuotes.map((quote) => {
           const linked = data.profiles.filter((profile) => profile.ticker === quote.ticker);

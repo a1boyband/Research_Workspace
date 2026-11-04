@@ -9,6 +9,8 @@ import { defaultOpportunitySettings, factorPriceScenario, opportunityPointX, opp
 import { layoutRadarLabels } from "@/lib/stock/radar-label-layout";
 import { QUADRANT_WIDTH as W, QUADRANT_HEIGHT as H, QUADRANT_PLOT as P, QUADRANT_CENTER as C, QUADRANT_POINT_RADIUS, quadrantStockName } from "@/lib/stock/quadrant-chart";
 import { technicalBuyPoints, type OpportunityTechnical } from "@/lib/stock/opportunity-technical";
+import { xueqiuStockUrl } from "@/lib/stock/a-share";
+import { ExternalLink } from "lucide-react";
 
 export type FactorData = { opportunityActivatedAt: string; opportunityResults: FactorRecord[]; opportunitySettings: OpportunitySettings[];
   opportunityStartDates: {profileId:string;startDate:string}[]; technicals?:Record<string,OpportunityTechnical> };
@@ -107,11 +109,13 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
       "周/月/季买入参考点缺少至少 60 个交易日收盘价或有效计算参数；请重新运行投资机会分析更新行情。":"",
   ];
   const gaps=[...new Set([...(result?.gaps||[]),...extraGaps,...quoteGaps].filter(Boolean))];
+  const stockName=quote?.name?.trim() || quadrantStockName(profile, []);
+  const stockUrl=xueqiuStockUrl(profile.ticker);
   const currentMarketCap=quote?.marketCapCny100m??null;
   const simulatedMarketCap=parsedPrice!=null&&!invalidPrice&&quote?.priceCny&&currentMarketCap!=null
     ?currentMarketCap*parsedPrice/quote.priceCny:null;
   return <div className="opportunity-factor-detail">
-    <div className="panel-title"><div><h3>{profile.companyName}</h3><small>{profile.ticker}</small></div><button type="button" className="app-action-button" disabled={busy} onClick={onWatch}>{watched?"取消观察":"加入观察"}</button></div>
+    <div className="panel-title"><div><h3>{stockUrl?<a className="app-stock-name-link" href={stockUrl} target="_blank" rel="noopener noreferrer" aria-label={`在雪球查看${stockName}行情`}>{stockName}<ExternalLink size={15} aria-hidden="true" /></a>:stockName}</h3><small>{profile.ticker}</small></div><button type="button" className="app-action-button" disabled={busy} onClick={onWatch}>{watched?"取消观察":"加入观察"}</button></div>
     <AccessibleTabBar className="app-investment-tabs app-winner-tabs" label="投资机会详情模块" panelId="opportunity-detail-panel">
       {([ ["overview","总览"],["space","空间分析"],["pricing","股价分析"] ] as const).map(([id,label])=><button key={id} type="button" className={tab===id?"active":""} aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}>{label}</button>)}
     </AccessibleTabBar><div id="opportunity-detail-panel" role="tabpanel" aria-label="投资机会详情模块" tabIndex={0}>

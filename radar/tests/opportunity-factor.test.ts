@@ -183,6 +183,17 @@ test("evidence verification rejects snippets, invented dates and unsupported CAG
   assert.equal(verifiedAssociation({...item,date:"2026-01-01"},[source],"2026-10-24"),null);
   assert.equal(verifiedAssociation(item,[{...source,content:""}],"2026-10-24"),null);
 });
+test("association accepts substantive and spaced-date quotes from the same verified source",()=>{
+  const url="https://example.com/report.pdf";
+  const content="开发人形机器人关节力矩传感器和多维力传感器。宁波柯力传感科技股份有限公司 2024 年 5 月 22 日";
+  const source={url,title:"会议资料",date:"2024-05-14",publisher:"公司",content,summary:""};
+  const association={date:"2024-05-22",description:"开发人形机器人传感器",sourceUrls:[url],sourceQuotes:[
+    {url,quote:"开发人形机器人关节力矩传感器和多维力传感器"},
+    {url,quote:"宁波柯力传感科技股份有限公司 2024 年 5 月 22 日"},
+  ]};
+  assert.equal(verifiedAssociation(association,[source],"2026-11-04")?.date,"2024-05-22");
+  assert.equal(verifiedAssociation({...association,sourceQuotes:[association.sourceQuotes[0]]},[source],"2026-11-04"),null);
+});
 test("market requests reject arbitrary URLs and validate returned security identity",()=>{
   assert.throws(()=>historyUrl("https://localhost"));
   assert.throws(()=>parseHistory({rc:0,data:{code:"600001",klines:["2026-01-01,1,1"]}},"1.600000"));
@@ -491,4 +502,16 @@ test("a company absent from all chain nodes gets no placeholder product or stale
     assert.equal(stockSnapshot(db).opportunityResults.length,0);
     assert.equal(factorHistory(db).length,1);
   }finally{db.close();}
+});
+
+
+test("newly listed stock shifts the default comparison baseline to its first trading day", () => {
+  const stock=[{date:"2026-08-19",close:845},{date:"2026-10-23",close:900}];
+  const market=[{date:"2024-05-21",close:100},{date:"2026-08-19",close:120},{date:"2026-10-23",close:125}];
+  const industry=[{date:"2024-05-21",close:100},{date:"2026-08-19",close:150},{date:"2026-10-23",close:160}];
+  const result=priceComparison(stock,market,industry,"2023-07-12",365,{id:"90.BK1175",name:"具身智能"},[],today);
+  assert.equal(result.requestedStartDate,"2026-08-19");
+  assert.equal(result.startDateMode,"stock-first");
+  assert.deepEqual(result.baselineDates,{stock:"2026-08-19",market:"2026-08-19",industry:["2026-08-19"]});
+  assert.throws(()=>priceComparison(stock,market,industry,"2023-07-12",365,{id:"90.BK1175",name:"具身智能"},[],today,"2026-08-18"),/早于股票首个交易日/);
 });

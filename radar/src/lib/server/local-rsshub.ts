@@ -127,14 +127,14 @@ function readLocal(path: string, timeout: number, limit: number) {
   });
 }
 
-export async function readLocalRssHubFeed(input: string) {
+export async function readLocalRssHubFeed(input: string, timeout = 20000, limit = 2_000_000) {
   if (!isLocalRssHubUrl(input))
     throw new Error("仅允许固定本机 RSSHub 服务地址");
   const url = new URL(input);
   return readLocal(
     localRssHubRoute(url.pathname + url.search),
-    20000,
-    2_000_000,
+    timeout,
+    limit,
   );
 }
 

@@ -1,8 +1,9 @@
 import { checkAccess } from "@/lib/server/access";
 import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
 import { startCompanyStageResearch } from "@/lib/v2/company-stage-research";
-import { metricsSchema } from "@/lib/v2/ai-runtime";
+import { aiLogDayStart } from "@/lib/v2/ai-log-retention";
 import { followClsTopic } from "@/lib/server/cls-topics";
+import { addTelegraphTopics } from "@/lib/v2/telegraph-topic";
 import {
   activateProfile,
   deleteProfile,
@@ -59,17 +60,9 @@ export async function GET(request: Request) {
     recoverInterruptedJobs(db);
     const url = new URL(request.url);
     if (url.searchParams.get("view") === "jobs") {
-      metricsSchema(db);
       return Response.json(
         { jobs: db.prepare("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id ORDER BY j.created_at DESC LIMIT 100").all(),
-          activeJobs: db.prepare("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id WHERE j.status IN ('queued','running')").all(),
-          metrics: { ...db.prepare(`SELECT count(CASE WHEN cache_hit=0 AND attempt IS NOT NULL THEN 1 END) AS requests,coalesce(sum(cache_hit),0) AS cacheHits,
-            count(CASE WHEN attempt>1 THEN 1 END) AS retries,sum(input_tokens) AS inputTokens,sum(output_tokens) AS outputTokens,
-            sum(cached_tokens) AS cachedTokens FROM ai_request_metrics WHERE julianday(created_at)>=julianday('now','-1 day')`).get(),
-            recent: db.prepare(`SELECT m.job_id,j.kind,j.status,count(CASE WHEN m.attempt IS NOT NULL THEN 1 END) AS requests,
-              sum(m.cache_hit) AS cacheHits,count(CASE WHEN m.attempt>1 THEN 1 END) AS retries,
-              sum(m.input_tokens) AS inputTokens,sum(m.output_tokens) AS outputTokens,sum(m.duration_ms) AS requestMs
-              FROM ai_request_metrics m LEFT JOIN ai_jobs j ON j.id=m.job_id GROUP BY m.job_id ORDER BY max(m.created_at) DESC LIMIT 10`).all() } },
+          activeJobs: db.prepare("SELECT j.*,s.completed AS steps_completed,s.total AS steps_total FROM ai_jobs j LEFT JOIN ai_job_steps s ON s.job_id=j.id WHERE j.status IN ('queued','running')").all() },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -101,6 +94,7 @@ export async function GET(request: Request) {
       );
     }
     if (url.searchParams.get("view") === "logs") {
+      const dayStart = aiLogDayStart();
       const kind =
         url.searchParams.get("kind") === "configuration"
           ? "configuration_errors"
@@ -110,7 +104,9 @@ export async function GET(request: Request) {
         Math.max(1, Number(url.searchParams.get("page") || 1) || 1),
       );
       const total = (
-        db.prepare(`SELECT count(*) AS n FROM ${kind}`).get() as { n: number }
+        kind === "ai_runs"
+          ? db.prepare("SELECT count(*) AS n FROM ai_runs WHERE julianday(created_at) >= julianday(?)").get(dayStart) as { n: number }
+          : db.prepare("SELECT count(*) AS n FROM configuration_errors").get() as { n: number }
       ).n;
       const query = kind === "ai_runs"
         ? `SELECT r.id,r.job_id,r.kind,r.model,
@@ -124,9 +120,11 @@ export async function GET(request: Request) {
            LEFT JOIN ai_jobs j ON j.id=r.job_id
            LEFT JOIN leader_watch l ON j.kind='leader-discovery' AND l.id=j.subject_id
            LEFT JOIN technologies t ON j.kind IN ('technology','discovery-profile','commercial-score','industry-portrait','stock-portrait') AND t.id=j.subject_id
+           WHERE julianday(r.created_at) >= julianday(?)
            ORDER BY r.created_at DESC,r.rowid DESC LIMIT 10 OFFSET ?`
         : "SELECT * FROM configuration_errors ORDER BY created_at DESC,rowid DESC LIMIT 10 OFFSET ?";
-      const items = db.prepare(query).all((page - 1) * 10);
+      const items = kind === "ai_runs" ? db.prepare(query).all(dayStart, (page - 1) * 10)
+        : db.prepare(query).all((page - 1) * 10);
       return Response.json(
         { items, total, page, pageSize: 10 },
         { headers: { "Cache-Control": "no-store" } },
@@ -189,6 +187,9 @@ export async function POST(request: Request) {
         break;
       case "technology.create":
         result = createTechnology(db, payload);
+        break;
+      case "telegraph.topicAdd":
+        result = addTelegraphTopics(db, payload as { domainId: string; topics: { id: number; name: string }[]; mode: "candidate" | "merge"; technologyId?: string; name?: string });
         break;
       case "technology.save":
         saveTechnology(db, payload);

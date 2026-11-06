@@ -3,7 +3,7 @@ import { useUrlTab } from "./use-url-tab";
 import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useEffect, useState } from "react";
-import { Activity, ChevronDown, ExternalLink, Eye, EyeOff, Link2 } from "lucide-react";
+import { Activity, ChevronDown, ExternalLink, Link2 } from "lucide-react";
 import type { StockProfile as AiCompanyProfile } from "@/lib/stock/store";
 import type { StockQuote } from "@/lib/stock/stock-market";
 import { winnerFactorKeys, winnerFactorLabels, type WinnerFactorKey } from "@/lib/stock/winner-scoring";
@@ -22,16 +22,12 @@ export function WinnerProfilePanel({
   actors,
   scenes,
   sourceDates,
-  watched,
-  onWatch,
 }: {
   profile: AiCompanyProfile;
   quote: StockQuote | undefined;
   actors: Actor[];
   scenes: ChainScene[];
   sourceDates: Map<string, string>;
-  watched: boolean;
-  onWatch: () => void;
 }) {
   const [tab,setTab]=useUrlTab('winnerTab','overview',["overview","timeline","evidence"] as const);
   const [route, setRoute] = useState("");
@@ -72,7 +68,7 @@ export function WinnerProfilePanel({
             {profile.ticker || "代码待核对"} · {profile.quadrant}
           </p>
         </div>
-        <div className="app-stock-watch-controls"><button type="button" aria-pressed={watched} className={watched ? "watched" : ""} onClick={onWatch}>{watched ? <EyeOff size={16}/> : <Eye size={16}/>} {watched ? "取消观察" : "观察"}</button><span className="app-investment-zone">{profile.quadrant}</span></div>
+        <div className="app-stock-quadrant-badge"><span className="app-investment-zone" data-quadrant={profile.quadrant}>{profile.quadrant}</span></div>
       </div>
       <AccessibleTabBar className="app-investment-tabs app-winner-tabs" label="技术赢家详情模块" panelId="winner-detail-panel">
         <button

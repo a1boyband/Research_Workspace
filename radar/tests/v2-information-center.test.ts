@@ -54,8 +54,8 @@ test("an RSS publication date corrects an earlier AI search date for the same UR
   db.close();
 });
 
-test("information types have exactly three display filters and event prefixes are presentation-only", () => {
-  assert.deepEqual(INFORMATION_SOURCE_TYPES, ["AI搜索", "RSS", "用户录入URL"]);
+test("information types have exactly two display filters and event prefixes are presentation-only", () => {
+  assert.deepEqual(INFORMATION_SOURCE_TYPES, ["AI搜索", "RSS"]);
   assert.equal(informationSourceType("responses_web_search"), "AI搜索");
   assert.equal(informationSourceType("legacy_article"), "RSS");
   assert.equal(informationSourceType("legacy_manual_url"), "用户录入URL");

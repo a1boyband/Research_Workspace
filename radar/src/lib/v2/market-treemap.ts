@@ -1,5 +1,27 @@
 export type HeatPeriod = "day" | "week" | "month" | "quarter" | "year";
-export type HeatMetric = "change" | "inflow" | "outflow";
+export type HeatMetric = "change" | "flow";
+/** Collapse level-II/III labels only when EastMoney returns identical market data. */
+export function dedupeEquivalentSectors<T extends {name:string;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null}>(items:T[]):T[]{
+  const groups=new Map<string,T[]>();
+  for(const item of items){const base=item.name.replace(/[ⅠⅡⅢ]$/u,"");groups.set(base,[...(groups.get(base)||[]),item]);}
+  const fields=["change","netFlow","turnover","marketCap","floatCap"] as const;
+  const keep=new Set<T>();
+  for(const group of groups.values()){
+    const ordered=[...group].sort((a,b)=>a.name.localeCompare(b.name,"zh-CN"));
+    for(const item of ordered){
+      const duplicate=[...keep].some(other=>other.name.replace(/[ⅠⅡⅢ]$/u,"")===item.name.replace(/[ⅠⅡⅢ]$/u,"") &&
+        fields.every(field=>other[field]===item[field]));
+      if(!duplicate)keep.add(item);
+    }
+  }
+  return items.filter(item=>keep.has(item));
+}
+export function rankHeatmapSides<T>(items: T[], value: (item: T) => number | null, count: number): T[] {
+  const usable = items.filter((item) => value(item) !== null);
+  const gain = usable.filter((item) => value(item)! > 0).sort((a,b) => value(b)! - value(a)!).slice(0,count);
+  const loss = usable.filter((item) => value(item)! < 0).sort((a,b) => value(a)! - value(b)!).slice(0,count);
+  return [...gain,...loss];
+}
 export function periodStart(period: HeatPeriod, date: string) {
   const year = date.slice(0,4), month = Number(date.slice(5,7));
   if (period === "day") return date;

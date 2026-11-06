@@ -1699,25 +1699,19 @@
   white-space: normal;
 }
 .saas-shell .info-table th:first-child {
-  width: 32%;
+  width: 36%;
 }
 .saas-shell .info-table th:nth-child(2) {
-  width: 10%;
+  width: 18%;
 }
 .saas-shell .info-table th:nth-child(3) {
-  width: 12%;
+  width: 14%;
 }
 .saas-shell .info-table th:nth-child(4) {
-  width: 12%;
+  width: 14%;
 }
 .saas-shell .info-table th:nth-child(5) {
-  width: 10%;
-}
-.saas-shell .info-table th:nth-child(6) {
-  width: 12%;
-}
-.saas-shell .info-table th:nth-child(7) {
-  width: 12%;
+  width: 18%;
 }
 .saas-shell .info-table td:first-child {
   overflow-wrap: anywhere;
@@ -3266,6 +3260,14 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.saas-shell .app-investment-zone[data-quadrant="核心赢家"] { background: #fcebec; border-color: #eeb6ba; color: #a72e35; }
+.saas-shell .app-investment-zone[data-quadrant="能力储备"] { background: #fff8d6; border-color: #e9cf69; color: #745900; }
+.saas-shell .app-investment-zone[data-quadrant="题材映射"] { background: #e8f5ee; border-color: #acd8c1; color: #176d4a; }
+.saas-shell .app-investment-zone[data-quadrant="低相关"] { background: #eef1ef; border-color: #c7d0ca; color: #46564d; }
+.saas-shell .opportunity-verdict[data-zone="黄金机会区"] { background: #fcebec; color: #a72e35; }
+.saas-shell .opportunity-verdict[data-zone="赢家/等待区"] { background: #fff8d6; color: #745900; }
+.saas-shell .opportunity-verdict[data-zone="潜伏观察区"] { background: #eef1ef; color: #46564d; }
+.saas-shell .opportunity-verdict[data-zone="预期透支区"] { background: #e8f5ee; color: #176d4a; }
 .saas-shell .app-investment-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -3584,8 +3586,12 @@
   letter-spacing: 0.04em;
 }
 .saas-shell .winner-map-quadrant-label.winner {
-  fill: var(--app-accent);
+  fill: #a72e35;
 }
+.saas-shell .winner-map-quadrant-label.theme { fill: #176d4a; }
+.saas-shell .winner-map-quadrant-label.reserve { fill: #745900; }
+.saas-shell .winner-map-quadrant-label.low { fill: #46564d; }
+.saas-shell .sidebar nav .app-subnav button em { margin-left: auto; font-style: normal; color: var(--app-accent); font-weight: 700; }
 .saas-shell .winner-map-axis-label {
   fill: var(--app-muted);
   font-size: 12px;
@@ -3687,29 +3693,11 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.saas-shell .app-stock-watch-controls {
+.saas-shell .app-stock-quadrant-badge {
   display: flex;
   align-items: center;
   gap: 9px;
   flex: none;
-}
-.saas-shell .app-stock-watch-controls button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 11px;
-  border: 1px solid var(--app-line-strong);
-  border-radius: 8px;
-  background: #fff;
-  color: var(--app-text);
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.saas-shell .app-stock-watch-controls button.watched {
-  border-color: #a3d6c3;
-  background: var(--app-accent-soft);
-  color: var(--app-accent);
 }
 .saas-shell .app-info-pagination {
   display: flex;
@@ -3931,7 +3919,7 @@
 }
 .saas-shell .app-monitor-table {
   width: 100%;
-  min-width: 1200px;
+  min-width: 1050px;
   border-collapse: collapse;
   table-layout: fixed;
   text-align: left;
@@ -3954,22 +3942,19 @@
   overflow-wrap: anywhere;
 }
 .saas-shell .app-monitor-table th:first-child {
-  width: 36%;
+  width: 42%;
 }
 .saas-shell .app-monitor-table th:nth-child(2) {
-  width: 16%;
-}
-.saas-shell .app-monitor-table th:nth-child(3) {
-  width: 12%;
-}
-.saas-shell .app-monitor-table th:nth-child(4) {
   width: 18%;
 }
-.saas-shell .app-monitor-table th:nth-child(5) {
-  width: 8%;
+.saas-shell .app-monitor-table th:nth-child(3) {
+  width: 14%;
 }
-.saas-shell .app-monitor-table th:nth-child(6) {
+.saas-shell .app-monitor-table th:nth-child(4) {
   width: 10%;
+}
+.saas-shell .app-monitor-table th:nth-child(5) {
+  width: 16%;
 }
 .saas-shell .app-monitor-table td:first-child strong {
   display: block;

@@ -7,6 +7,7 @@ import { companyStageNodes, companyStageRows, stageReviewScope, stageScopeNodes,
 import { type Stage } from "./domain";
 import { validateChainLayout, validateConfirmedChainAdditions, validateDemandLayout, validateParticipantLayout, type ChainLayout, type MapPanel } from "./industry-map-edits";
 import { industryIndexLinks, industryIndexSchema, pruneExcludedIndustryIndices } from "./industry-indices";
+import { pruneAiRunLogs } from "./ai-log-retention";
 
 type Row = Record<string, any>;
 const stamp = () => new Date().toISOString();
@@ -43,7 +44,6 @@ export function openStore(file: string) {
     CREATE TABLE IF NOT EXISTS industry_map_edits(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,panel TEXT NOT NULL CHECK(panel IN ('demand','participants')),data_json TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,panel));
     CREATE TABLE IF NOT EXISTS industry_chain_edits(technology_id TEXT PRIMARY KEY REFERENCES technologies(id) ON DELETE CASCADE,panel TEXT NOT NULL DEFAULT 'chain' CHECK(panel='chain'),data_json TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stock_profiles(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,company_name TEXT NOT NULL,quadrant TEXT NOT NULL,x REAL NOT NULL,y REAL NOT NULL,summary TEXT NOT NULL DEFAULT '',rationale TEXT NOT NULL DEFAULT '',factors_json TEXT NOT NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,UNIQUE(technology_id,ticker));
-    CREATE TABLE IF NOT EXISTS stock_watch_history(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,watched INTEGER NOT NULL DEFAULT 1,first_watched_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,ticker));
     CREATE TABLE IF NOT EXISTS stock_quotes(ticker TEXT PRIMARY KEY,payload_json TEXT NOT NULL,fetched_at TEXT NOT NULL,last_error TEXT);
     CREATE TABLE IF NOT EXISTS stock_profile_revisions(id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES stock_profiles(id) ON DELETE CASCADE,proposed_json TEXT NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,company TEXT NOT NULL,route TEXT NOT NULL DEFAULT '',product TEXT NOT NULL DEFAULT '',application TEXT NOT NULL DEFAULT '',customer TEXT NOT NULL DEFAULT '',role TEXT NOT NULL DEFAULT 'potential',stage TEXT,stage_state TEXT NOT NULL DEFAULT 'unverified',next_gate TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(technology_id,company,route,product,application,customer));
@@ -249,6 +249,7 @@ export function getStore() {
       process.env.RADAR_V2_DB_PATH ||
         join(process.cwd(), "data", "radar-v2.db"),
     );
+  pruneAiRunLogs(singleton);
   return singleton;
 }
 

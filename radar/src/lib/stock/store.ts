@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { normalizeAShareTicker } from "./a-share";
 import { winnerQuadrant, type WinnerFactors } from "./winner-scoring";
 import type { StockQuote } from "./stock-market";
 import { factorSnapshot } from "./opportunity-factor-store";
@@ -23,7 +22,6 @@ export type StockProfile = { id: string; technologyId: string; ticker: string; c
   x: number; y: number; summary: string; rationale: string; factors: WinnerFactors; sourceUrls: string[]; model: string; updatedAt: string };
 
 export function stockSnapshot(db: DatabaseSync) {
-  const watches = db.prepare("SELECT * FROM stock_watch_history ORDER BY first_watched_at DESC").all() as Row[];
   const profiles = (db.prepare("SELECT * FROM stock_profiles ORDER BY updated_at DESC").all() as Row[]).map((row): StockProfile => ({
     id: String(row.id), technologyId: String(row.technology_id), ticker: String(row.ticker), companyName: String(row.company_name),
     quadrant: winnerQuadrant(Number(row.x), Number(row.y)), x: Number(row.x), y: Number(row.y), summary: String(row.summary),
@@ -72,25 +70,7 @@ export function stockSnapshot(db: DatabaseSync) {
       (record.startDateOverride||null)!==(startDates.get(record.profileId)||null) ||
       Boolean(record.pricing && !record.pricing.requestedStartDate);
   }
-  return { ...factors, profiles, quotes, revisions, technicals,
-    watches: watches.map((row) => ({ technologyId: String(row.technology_id), ticker: String(row.ticker), watched: Boolean(row.watched), firstWatchedAt: String(row.first_watched_at) })) };
-}
-
-export function setStockWatch(db: DatabaseSync, technologyId: string, tickerInput: unknown, watched: boolean) {
-  const ticker = normalizeAShareTicker(tickerInput);
-  if (!ticker) throw new Error("只支持有效的六位 A 股代码");
-  if (!db.prepare("SELECT 1 FROM technologies WHERE id=? AND watch_state='watched'").get(technologyId))
-    throw new Error("请先观察该产业方向");
-  if (!db.prepare("SELECT 1 FROM stock_profiles WHERE technology_id=? AND ticker=?").get(technologyId, ticker))
-    throw new Error("请先生成该股票的赢家画像");
-  db.prepare(`INSERT INTO stock_watch_history(technology_id,ticker,watched,first_watched_at,updated_at)
-    VALUES(?,?,?,?,?) ON CONFLICT(technology_id,ticker) DO UPDATE SET watched=excluded.watched,updated_at=excluded.updated_at`)
-    .run(technologyId, ticker, watched ? 1 : 0, stamp(), stamp());
-  return { ticker, watched };
-}
-
-export function everWatchedTickers(db: DatabaseSync) {
-  return (db.prepare("SELECT DISTINCT ticker FROM stock_watch_history ORDER BY ticker").all() as Row[]).map((row) => String(row.ticker));
+  return { ...factors, profiles, quotes, revisions, technicals };
 }
 
 export function saveQuote(db: DatabaseSync, quote: StockQuote) {

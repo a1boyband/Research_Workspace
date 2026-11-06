@@ -26,7 +26,9 @@ export function opportunityInputs(db: DatabaseSync, profileId: string) {
   const edit=db.prepare("SELECT * FROM industry_map_edits WHERE technology_id=? AND panel='participants' AND confirmed=1").get(row.technology_id) as Row|undefined;
   const layout=parse<ParticipantLayout>(edit?.data_json,{tiers:[]});
   const importance=participantImportance(layout,portraitActors,String(industryCompany)) as FactorRecord["importance"];
-  const nodes=[...new Map(chain.flatMap(s=>s.items).filter(n=>n.companies.some(c=>chainCompanyKey(c)===chainCompanyKey(industryCompany)))
+  const nodes=[...new Map(chain.flatMap(s=>s.items).filter(n=>
+    !(n.dismissedCompanies || []).some(c=>chainCompanyKey(c)===chainCompanyKey(industryCompany)) &&
+    [...n.companies,...(n.historicalCompanies || [])].some(c=>chainCompanyKey(c)===chainCompanyKey(industryCompany)))
     .map(n=>[`${n.stage}:${chainCompanyKey(n.title)}`,n])).values()];
   const products=companyChainDirections(chain,String(industryCompany),actors)
     .map(item=>({ ...item, name:item.label }));

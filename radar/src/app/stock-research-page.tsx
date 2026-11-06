@@ -19,9 +19,8 @@ import { timelineSourceDates } from "@/lib/stock/product-timeline";
 
 type Row = Record<string, any>;
 export type StockData = FactorData & { profiles: StockProfile[]; quotes: StockQuote[];
-  revisions: { id: string; profileId: string; proposed: StockProfile; reason: string; createdAt: string }[];
-  watches: { technologyId: string; ticker: string; watched: boolean }[] };
-const blank: StockData = { opportunityActivatedAt: "", opportunitySettings: [], opportunityStartDates: [], opportunityResults: [], profiles: [], quotes: [], revisions: [], watches: [] };
+  revisions: { id: string; profileId: string; proposed: StockProfile; reason: string; createdAt: string }[] };
+const blank: StockData = { opportunityActivatedAt: "", opportunitySettings: [], opportunityStartDates: [], opportunityResults: [], profiles: [], quotes: [], revisions: [] };
 const stockRequests=new Map<string,Promise<StockData>>();
 function readStockData(revision:string) {
   const pending=stockRequests.get(revision);
@@ -81,13 +80,17 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
     return confirmed ? mergeConfirmedChain(confirmed, generated, Array.isArray(portrait.actors) ? portrait.actors : []) : generated;
   }, [portraits, mapEdits, evidence, currentId, selectedTechnology?.name]);
   const profiles = useMemo(() => data.profiles.filter((item) => item.technologyId === currentId), [data.profiles, currentId]);
-  const investmentCandidates = useMemo(() => selectInvestmentCandidates(profiles, data.watches, currentId), [profiles, data.watches, currentId]);
+  const investmentCandidates = useMemo(() => selectInvestmentCandidates(profiles), [profiles]);
   const selectedWinner = profiles.find((item) => item.id === selectedWinnerId);
   const selectedInvestment = investmentCandidates.find((item) => item.id === selectedInvestmentId);
-  const historicalQuotes = useMemo(() => sortStockQuotes(
-    data.quotes.filter((quote) => data.watches.some((item) => item.ticker === quote.ticker)),
-    quoteSortKey, quoteSortDescending,
-  ), [data.quotes, data.watches, quoteSortKey, quoteSortDescending]);
+  const historicalQuotes = useMemo(() => {
+    const profileTickers = new Set(data.profiles.map((profile) => profile.ticker));
+    const quotes = sortStockQuotes(data.quotes.filter((quote) => profileTickers.has(quote.ticker)), quoteSortKey, quoteSortDescending);
+    const quoted = new Set(quotes.map((quote) => quote.ticker));
+    const missing = data.profiles.filter((profile, index, all) => !quoted.has(profile.ticker) && all.findIndex((item) => item.ticker === profile.ticker) === index);
+    return [...quotes.map((quote) => ({ ticker: quote.ticker, name: quote.name, quote })),
+      ...missing.map((profile) => ({ ticker: profile.ticker, name: profile.companyName, quote: null as StockQuote | null }))];
+  }, [data.profiles, data.quotes, quoteSortKey, quoteSortDescending]);
   const toggleQuoteSort = (key: QuoteSortKey) => {
     setQuoteSortDescending((current) => quoteSortKey === key ? !current : true);
     setQuoteSortKey(key);
@@ -132,12 +135,12 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   useEffect(() => {
     if (!currentId) return;
     setSelectedWinnerId((previous) => profiles.some((item) => item.id === previous) ? previous :
-      chooseProfile(profiles, data.watches, currentId,
+      chooseProfile(profiles,
         window.localStorage.getItem(lastClickedKey(currentId, "winner")))?.id || "");
     setSelectedInvestmentId((previous) => investmentCandidates.some((item) => item.id === previous) ? previous :
-      chooseProfile(investmentCandidates, data.watches, currentId,
+      chooseProfile(investmentCandidates,
         window.localStorage.getItem(lastClickedKey(currentId, "investment")))?.id || "");
-  }, [currentId, profiles, investmentCandidates, data.watches]);
+  }, [currentId, profiles, investmentCandidates]);
   useEffect(() => { setBatchSelectedIds([]); setSubmittedBatch(null); }, [currentId]);
   useEffect(() => { setBatchSelectedIds((ids) => ids.filter((id) => investmentCandidates.some((item) => item.id === id))); }, [investmentCandidates]);
   useEffect(() => {
@@ -170,7 +173,6 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
     finally { setBusy(""); }
   }
   const quoteFor = (profile: StockProfile) => data.quotes.find((item) => item.ticker === profile.ticker);
-  const isWatched = (profile: StockProfile) => data.watches.some((item) => item.technologyId === profile.technologyId && item.ticker === profile.ticker && item.watched);
   const selectWinner = (id: string) => {
     const profile = profiles.find((item) => item.id === id);
     if (!profile) return;
@@ -222,14 +224,14 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
     {notice && <p className="notice" role="status">{notice}</p>}
     {tab === "winner" ? <>
       <section className="panel">
-        <div className="panel-title"><div><h2>赢家地图</h2><p>从当前产业画像的“产业参与者”中核查 A 股公司，最多逐家分析 20 家。</p></div>
+        <div className="panel-title"><div><h2>赢家地图</h2><p>从“产业参与者”和产业链画像的当前、历史节点中核查 A 股公司，最多逐家分析 20 家。</p></div>
           <div className="app-winner-header-actions"><label className="app-winner-technology-picker">当前产业
             <select aria-label="切换赢家地图产业方向" value={currentId} onChange={(event) => { onIndustrySelect(event.target.value); window.localStorage.setItem("radar-v2-last-watched-industry", event.target.value); setSelectedWinnerId(""); setSelectedInvestmentId(""); }}>
               {!watchedTechnologies.length && <option value="">请先观察产业方向</option>}
               {watchedTechnologies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select></label>
             <div className="app-winner-generate"><button type="button" className="app-action-button app-winner-refresh-button" disabled={Boolean(busy) || portraitRunning || !currentId} aria-busy={portraitRunning}
-              onClick={() => void run("portrait.generate", { technologyId: currentId }, "赢家画像已排队，按产业参与者逐家分析 A 股公司") }>
+              onClick={() => void run("portrait.generate", { technologyId: currentId }, "赢家画像已排队，将逐家分析产业参与者与产业链节点中的 A 股公司") }>
               <RefreshCw size={16} aria-hidden="true" />{busy === "portrait.generate" ? "提交中…" : portraitRunning ? "画像生成中…" : "重新生成赢家画像"}</button><small>上次生成：{lastGenerated || "尚未生成"}</small></div>
           </div></div>
         {portraitJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
@@ -254,9 +256,8 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
         <div className="app-dual-quadrants">
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>技术赢家四象限</h3><p>沪深主板 · 创业板 · 科创板</p></div><span>{profiles.length} 家</span></div>
             <div className="app-quadrant-content"><WinnerQuadrantMap profiles={profiles} quotes={data.quotes} industryNames={industryNames} onSelect={selectWinner} />
-              {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} actors={industryActors} scenes={chainScenes} sourceDates={sourceDates} watched={isWatched(selectedWinner)}
-                onWatch={() => void run("watch.set", { technologyId: currentId, ticker: selectedWinner.ticker, watched: !isWatched(selectedWinner) }, isWatched(selectedWinner) ? "已取消观察" : "已加入观察")} />
-                : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分、来源并设置观察。</div>}</div></section>
+              {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} actors={industryActors} scenes={chainScenes} sourceDates={sourceDates} />
+                : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分和来源。</div>}</div></section>
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>产业机会空间 · 市场预期计入程度</p></div>
             <div className="app-winner-generate app-opportunity-generate"><button type="button" className="app-action-button app-winner-refresh-button" disabled={Boolean(busy) || opportunityRunning || !batchSelectedIds.length} aria-busy={opportunityRunning}
               onClick={() => void analyzeSelected()}>{busy === "opportunity.analyzeBatch" ? "提交中…" : opportunityRunning ? "逐只分析中…" : `投资机会分析${batchSelectedIds.length ? ` · ${batchSelectedIds.length} 家` : ""}`}</button>
@@ -274,31 +275,29 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
                   onSaveSettings={(expectation,windowDays)=>run("opportunity.settings",{technologyId:currentId,expectation,windowDays},
                     windowDays === (data.opportunitySettings.find(item => item.technologyId === currentId)?.windowDays ?? 365)
                       ? "产业预期已保存，四象限已按新空间分数更新" : "历史窗口已保存，请重新运行投资机会分析")}
-                  onSaveStartDate={(startDate)=>run("opportunity.startDate",{profileId:selectedInvestment.id,startDate},"起始日已保存；请重新运行投资机会分析")}
-                  watched={isWatched(selectedInvestment)} onWatch={() => void run("watch.set", { technologyId: currentId,
-                    ticker: selectedInvestment.ticker, watched: !isWatched(selectedInvestment) }, isWatched(selectedInvestment) ? "已取消观察" : "已加入观察")} />
+                  onSaveStartDate={(startDate)=>run("opportunity.startDate",{profileId:selectedInvestment.id,startDate},"起始日已保存；请重新运行投资机会分析")} />
               </div>
                 : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或下方候选名称，查看机会判断及数据缺口。</div>}</div></section>
         </div>{!profiles.length && <p className="empty">当前产业方向尚无 A 股赢家画像。点击“重新生成赢家画像”开始分析。</p>}
       </section>
-    </> : <section className="panel app-stock-panel"><div className="panel-title"><div><h2>股票信息</h2><p>展示并更新当前及曾经观察的 A 股行情。</p></div>
-      <button type="button" className="app-action-button" disabled={Boolean(busy) || quoteRunning || !data.watches.length} aria-busy={quoteRunning}
+    </> : <section className="panel app-stock-panel"><div className="panel-title"><div><h2>股票信息</h2><p>展示并更新赢家地图中所有 A 股股票的行情。</p></div>
+      <button type="button" className="app-action-button" disabled={Boolean(busy) || quoteRunning || !data.profiles.length} aria-busy={quoteRunning}
         onClick={() => void run("quotes.refresh", {}, "行情更新已排队") }><RefreshCw size={15} />{busy === "quotes.refresh" ? "提交中…" : quoteRunning ? "拉取中…" : "更新股票行情"}</button></div>
       <p className="app-source-note"><CircleAlert size={15} aria-hidden="true" /> 请在网络直连情况下更新。PE/PB 为当前值，不能当作历史估值分位。</p>
       {activeJobs.filter((job) => job.kind === "stock-quotes" && job.status !== "queued").map((job) => <p key={job.id} role="status">{job.progress || "拉取中"}</p>)}
       <div className="table-scroll"><table className="app-source-table"><thead><tr><th>股票</th><th>一级领域 / 产业方向</th><th>板块</th>{quoteSortHeader("股价", "priceCny")}{quoteSortHeader("涨跌幅", "changePercent")}{quoteSortHeader("总市值", "marketCapCny100m")}<th aria-sort={quoteSortKey === "peTtm" || quoteSortKey === "pb" ? (quoteSortDescending ? "descending" : "ascending") : "none"}><span className="app-stock-sort-pair">{quoteSortButton("PE", "peTtm")}<span aria-hidden="true">/</span>{quoteSortButton("PB", "pb")}</span></th>{quoteSortHeader("近六月", "return6mPct")}<th>一年价格位置</th><th>交易日 / 状态</th></tr></thead>
-        <tbody>{historicalQuotes.map((quote) => {
-          const linked = data.profiles.filter((profile) => profile.ticker === quote.ticker);
+        <tbody>{historicalQuotes.map((row) => {
+          const { quote } = row;
+          const linked = data.profiles.filter((profile) => profile.ticker === row.ticker);
           const paths = [...new Set(linked.map((profile) => { const tech = technologies.find((item) => item.id === profile.technologyId); return tech ? `${domainOf(tech)} / ${tech.name}` : ""; }).filter(Boolean))];
-          return <tr key={quote.ticker}><td><strong>{quote.name}</strong><small>{quote.ticker}</small>
-            {!data.watches.some((item) => item.ticker === quote.ticker && item.watched) && <small>已取消观察</small>}</td>
-            <td>{paths.join("；") || "尚未关联产业方向"}</td><td>{quote.board}</td><td>{quote.priceCny.toFixed(2)} 元</td>
-            <td>{quote.changePercent == null ? "—" : `${quote.changePercent.toFixed(2)}%`}</td>
-            <td>{quote.marketCapCny100m == null ? "—" : `${quote.marketCapCny100m.toFixed(1)} 亿`}</td>
-            <td>{quote.peTtm ?? "—"} / {quote.pb ?? "—"}</td><td>{quote.return6mPct == null ? "—" : `${quote.return6mPct}%`}</td>
-            <td>{quote.pricePosition1y == null ? "—" : `${quote.pricePosition1y}%`}</td>
-            <td><a href={quote.quoteUrl} target="_blank" rel="noopener noreferrer">{quote.asOf} ↗</a>{quote.error && <small>上次更新失败：{quote.error}</small>}</td></tr>;
-        })}</tbody></table>{!historicalQuotes.length && <p className="empty">暂无曾观察股票的行情。先在赢家地图观察股票，再更新行情。</p>}</div>
+          return <tr key={row.ticker}><td><strong>{row.name}</strong><small>{row.ticker}</small></td>
+            <td>{paths.join("；") || "尚未关联产业方向"}</td><td>{quote?.board || "—"}</td><td>{quote ? `${quote.priceCny.toFixed(2)} 元` : "—"}</td>
+            <td>{quote?.changePercent == null ? "—" : `${quote.changePercent.toFixed(2)}%`}</td>
+            <td>{quote?.marketCapCny100m == null ? "—" : `${quote.marketCapCny100m.toFixed(1)} 亿`}</td>
+            <td>{quote?.peTtm ?? "—"} / {quote?.pb ?? "—"}</td><td>{quote?.return6mPct == null ? "—" : `${quote.return6mPct}%`}</td>
+            <td>{quote?.pricePosition1y == null ? "—" : `${quote.pricePosition1y}%`}</td>
+            <td>{quote ? <a href={quote.quoteUrl} target="_blank" rel="noopener noreferrer">{quote.asOf} ↗</a> : "待更新行情"}{quote?.error && <small>上次更新失败：{quote.error}</small>}</td></tr>;
+        })}</tbody></table>{!historicalQuotes.length && <p className="empty">赢家地图暂无 A 股股票。</p>}</div>
     </section>}
 </div>
   </div>;

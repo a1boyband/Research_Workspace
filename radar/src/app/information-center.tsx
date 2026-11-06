@@ -193,7 +193,6 @@ export function InformationLibrary({
   const [filter, setFilter] = useState("");
   const [technology, setTechnology] = useState<string[]>([]);
   const [sourceType, setSourceType] = useState<string[]>([]);
-  const [stageFilter, setStageFilter] = useState("");
   const [sort, setSort] = useState<"date" | "relevance">("date");
   const [descending, setDescending] = useState(true);
   const [page, setPage] = useState(1);
@@ -208,10 +207,7 @@ export function InformationLibrary({
           .toLocaleLowerCase()
           .includes(filter.toLocaleLowerCase()) &&
         (!technology.length || technology.includes(item.technologyName)) &&
-        (!sourceType.length || sourceType.includes(item.sourceType)) &&
-        item.stageImpact
-          .toLocaleLowerCase()
-          .includes(stageFilter.toLocaleLowerCase()),
+        (!sourceType.length || sourceType.includes(item.sourceType)),
     )
     .sort((a, b) => {
       if (sort === "relevance")
@@ -283,18 +279,6 @@ export function InformationLibrary({
                       }}
                     />
                   </th>
-                  <th>
-                    <span>阶段影响</span>
-                    <input
-                      aria-label="筛选阶段影响"
-                      placeholder="例如：E / 送样…"
-                      value={stageFilter}
-                      onChange={(event) => {
-                        setStageFilter(event.target.value);
-                        setPage(1);
-                      }}
-                    />
-                  </th>
                   <th
                     aria-sort={
                       sort === "relevance"
@@ -358,9 +342,8 @@ export function InformationLibrary({
                       <td>
                         <span className="tag">{item.sourceType}</span>
                       </td>
-                      <td>{item.stageImpact || "—"}</td>
                       <td>
-                        {item.relevance == null ? "—" : `${item.relevance}%`}
+                        {item.relevance == null ? "未评分" : `${item.relevance}%`}
                       </td>
                       <td>{informationDateLabel({ value: item.date, origin: item.dateOrigin })}</td>
                     </tr>
@@ -409,7 +392,6 @@ function EventTable({
   const [page, setPage] = useState(1);
   const [eventFilter, setEventFilter] = useState("");
   const [industryFilter, setIndustryFilter] = useState<string[]>([]);
-  const [actionFilter, setActionFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [descending, setDescending] = useState(true);
   const industries = [...new Set(rows.map((item) => data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"))].sort();
@@ -417,7 +399,6 @@ function EventTable({
     const industry = data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向";
     return (!eventFilter || eventDisplayTitle(item.title).toLocaleLowerCase().includes(eventFilter.trim().toLocaleLowerCase())) &&
       (!industryFilter.length || industryFilter.includes(industry)) &&
-      (!actionFilter || String(item.action || item.suggested_action || "").toLocaleLowerCase().includes(actionFilter.trim().toLocaleLowerCase())) &&
       (!statusFilter.length || statusFilter.includes(item.read_at ? "已读" : "未读"));
   }).sort((a, b) => (descending ? -1 : 1) * String(a.information_date.value).localeCompare(String(b.information_date.value)));
   const currentPage = Math.min(
@@ -456,7 +437,6 @@ function EventTable({
               <th><span>事件</span><input aria-label="筛选事件" placeholder="筛选事件标题…" value={eventFilter} onChange={(event) => { setEventFilter(event.target.value); setPage(1); }} /></th>
               <th><span>产业方向</span><TableMultiSelectFilter label="筛选产业方向" values={industries} selected={industryFilter} onChange={(values) => { setIndustryFilter(values); setPage(1); }} /></th>
               <th aria-sort={descending ? "descending" : "ascending"}><button type="button" className="app-sort-button" onClick={() => setDescending(!descending)}>日期 {descending ? "↓" : "↑"}</button></th>
-              <th><span>建议动作</span><input aria-label="筛选建议动作" placeholder="筛选建议动作…" value={actionFilter} onChange={(event) => { setActionFilter(event.target.value); setPage(1); }} /></th>
               <th><span>状态</span><TableMultiSelectFilter label="筛选状态" values={["未读", "已读"]} selected={statusFilter} onChange={(values) => { setStatusFilter(values); setPage(1); }} /></th>
               <th>操作</th>
             </tr>
@@ -477,7 +457,6 @@ function EventTable({
                     {data.technologies.find((technology) => technology.id === item.technology_id)?.name || item.technology_name || "未关联产业方向"}
                   </td>
                   <td>{informationDateLabel(item.information_date)}</td>
-                  <td>{item.action || item.suggested_action || "—"}</td>
                   <td>{item.read_at ? "已读" : "未读"}</td>
                   <td>
                     <button

@@ -1,6 +1,6 @@
-export const INFORMATION_SOURCE_TYPES = ["AI搜索", "RSS", "用户录入URL"] as const;
+export const INFORMATION_SOURCE_TYPES = ["AI搜索", "RSS"] as const;
 
-export function informationSourceType(source: unknown): (typeof INFORMATION_SOURCE_TYPES)[number] {
+export function informationSourceType(source: unknown): (typeof INFORMATION_SOURCE_TYPES)[number] | "用户录入URL" {
   const value = String(source || "").trim().toLocaleLowerCase();
   if (value.includes("用户录入") || value.includes("manual") || value.includes("手工"))
     return "用户录入URL";

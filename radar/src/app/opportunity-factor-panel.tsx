@@ -10,6 +10,7 @@ import { layoutRadarLabels } from "@/lib/stock/radar-label-layout";
 import { QUADRANT_WIDTH as W, QUADRANT_HEIGHT as H, QUADRANT_PLOT as P, QUADRANT_CENTER as C, QUADRANT_POINT_RADIUS, quadrantStockName } from "@/lib/stock/quadrant-chart";
 import { technicalBuyPoints, type OpportunityTechnical } from "@/lib/stock/opportunity-technical";
 import { xueqiuStockUrl } from "@/lib/stock/a-share";
+import { opportunityQuadrantColors, opportunityQuadrantTextColors } from "@/lib/stock/quadrant-palette";
 import { ExternalLink } from "lucide-react";
 
 export type FactorData = { opportunityActivatedAt: string; opportunityResults: FactorRecord[]; opportunitySettings: OpportunitySettings[];
@@ -25,7 +26,6 @@ function latestFactor(data: FactorData, profileId: string) {
     .sort((a,b)=>stageOrder(b).localeCompare(stageOrder(a))||b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 const percent=(n:number|null|undefined)=>n==null?"待补充":`${n>=0?"+":""}${(n*100).toFixed(1)}%`;
-const colors:Record<string,string>={"黄金机会区":"#247d66","赢家/等待区":"#b57820","潜伏观察区":"#387ba7","预期透支区":"#b74646"};
 const pointRadius=QUADRANT_POINT_RADIUS;
 
 export function FactorQuadrantMap({profiles,quotes,industryNames,data,technologyId,simulatedPrices,onSelect,selectedIds,onToggleBatch}:{profiles:StockProfile[];quotes:StockQuote[];industryNames:string[];data:FactorData;technologyId:string;simulatedPrices:Record<string,string>;onSelect:(id:string)=>void;selectedIds:string[];onToggleBatch:(id:string)=>void}) {
@@ -57,14 +57,14 @@ export function FactorQuadrantMap({profiles,quotes,industryNames,data,technology
         {title:"赢家/等待区",x:P.x+P.width-18,y:P.y+25,end:true,sub:"空间较大 · 相对溢价较高"},
         {title:"潜伏观察区",x:P.x+18,y:P.y+P.height-18,end:false,sub:"空间有限 · 相对溢价较低"},
         {title:"预期透支区",x:P.x+P.width-18,y:P.y+P.height-18,end:true,sub:"空间有限 · 相对溢价较高"}].map(z=><g key={z.title}>
-          <text x={z.x} y={z.y} textAnchor={z.end?"end":"start"} className="winner-map-quadrant-label" fill={colors[z.title]}>{z.title}</text>
+          <text x={z.x} y={z.y} textAnchor={z.end?"end":"start"} className="winner-map-quadrant-label" style={{fill:opportunityQuadrantTextColors[z.title]}}>{z.title}</text>
           <text x={z.x} y={z.y<P.y+50?z.y+23:z.y-23} textAnchor={z.end?"end":"start"} className="investment-zone-subtitle">{z.sub}</text>
         </g>)}
       <g clipPath={`url(#${clip})`}>
         {labels.filter(l=>!l.hidden).map(l=><line key={`line-${l.id}`} className="winner-map-leader-line" x1={l.x} y1={l.y} x2={l.labelX+l.width/2} y2={l.labelY+l.height/2}/>)}
         {points.map(p=><g className="winner-map-company-point" key={p.profile.id} transform={`translate(${p.x}, ${p.y})`} role="button" tabIndex={0} aria-label={`${quadrantStockName(p.profile,quotes,industryNames)}，${p.assessment.zone}，查看投资机会判断`} onClick={()=>onSelect(p.profile.id)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onSelect(p.profile.id);}}}>
           <circle className="winner-map-hit-area" r="20"/>
-          <circle className="winner-map-point" r={pointRadius} fill={colors[p.assessment.zone!]}/>
+          <circle className="winner-map-point" r={pointRadius} fill={opportunityQuadrantColors[p.assessment.zone!]}/>
           <title>{p.profile.companyName} · {p.record.product} · {p.assessment.zone} · 置信度{p.assessment.confidence}</title>
         </g>)}
         {labels.filter(l=>!l.hidden).map(l=><g className="winner-map-name-label" key={`label-${l.id}`} role="button" tabIndex={0} aria-label={`查看${l.label}投资机会判断`} onClick={()=>onSelect(l.id)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onSelect(l.id);}}}>
@@ -83,8 +83,8 @@ export function FactorQuadrantMap({profiles,quotes,industryNames,data,technology
   </div>;
 }
 
-export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulatedPrice,onSimulatedPriceChange,onWatch,onSaveSettings,onSaveStartDate}:{profile:StockProfile;data:FactorData;quote:StockQuote|undefined;busy:boolean;
-  watched:boolean;extraGaps:string[];simulatedPrice:string;onSimulatedPriceChange:(value:string)=>void;onWatch:()=>void;onSaveSettings:(a:number,x:number)=>Promise<boolean>;onSaveStartDate:(date:string|null)=>Promise<boolean>}) {
+export function FactorDetail({profile,data,quote,busy,extraGaps,simulatedPrice,onSimulatedPriceChange,onSaveSettings,onSaveStartDate}:{profile:StockProfile;data:FactorData;quote:StockQuote|undefined;busy:boolean;
+  extraGaps:string[];simulatedPrice:string;onSimulatedPriceChange:(value:string)=>void;onSaveSettings:(a:number,x:number)=>Promise<boolean>;onSaveStartDate:(date:string|null)=>Promise<boolean>}) {
   const [tab,setTab]=useUrlTab('opportunityTab','overview',["overview","space","pricing"] as const);
 
   const record=latestFactor(data,profile.id);
@@ -115,7 +115,7 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
   const simulatedMarketCap=parsedPrice!=null&&!invalidPrice&&quote?.priceCny&&currentMarketCap!=null
     ?currentMarketCap*parsedPrice/quote.priceCny:null;
   return <div className="opportunity-factor-detail">
-    <div className="panel-title"><div><h3>{stockUrl?<a className="app-stock-name-link" href={stockUrl} target="_blank" rel="noopener noreferrer" aria-label={`在雪球查看${stockName}行情`}>{stockName}<ExternalLink size={15} aria-hidden="true" /></a>:stockName}</h3><small>{profile.ticker}</small></div><button type="button" className="app-action-button" disabled={busy} onClick={onWatch}>{watched?"取消观察":"加入观察"}</button></div>
+    <div className="panel-title"><div><h3>{stockUrl?<a className="app-stock-name-link" href={stockUrl} target="_blank" rel="noopener noreferrer" aria-label={`在雪球查看${stockName}行情`}>{stockName}<ExternalLink size={15} aria-hidden="true" /></a>:stockName}</h3><small>{profile.ticker}</small></div></div>
     <AccessibleTabBar className="app-investment-tabs app-winner-tabs" label="投资机会详情模块" panelId="opportunity-detail-panel">
       {([ ["overview","总览"],["space","空间分析"],["pricing","股价分析"] ] as const).map(([id,label])=><button key={id} type="button" className={tab===id?"active":""} aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}>{label}</button>)}
     </AccessibleTabBar><div id="opportunity-detail-panel" role="tabpanel" aria-label="投资机会详情模块" tabIndex={0}>
@@ -134,7 +134,7 @@ export function FactorDetail({profile,data,quote,busy,watched,extraGaps,simulate
           `按 ${parsedPrice!.toFixed(2)} 元试算；模拟市值 ${simulatedMarketCap==null?"缺少真实市值":`${simulatedMarketCap.toFixed(1)} 亿元`}。左图已同步；下方买入价位仍按真实行情计算。`:
           "输入后立即重算 Q 与左图点位；不修改真实行情或历史分析记录。"}</small>
       </div>
-      <div className="opportunity-verdict"><strong>{result?.zone||"待补充，暂不落位"}</strong></div>
+      <div className="opportunity-verdict" data-zone={result?.zone || ""}><strong>{result?.zone||"待补充，暂不落位"}</strong></div>
       {record&&<p className="opportunity-selected-direction">阶段依据：{record.product} · {record.stage?
         `${record.stage} 阶段。系统从该公司已有当前阶段的节点中取最靠后的阶段计算。`:
         "真实阶段待核验；仅本次机会计算暂用 A 档（y=1.00），不代表已达到 A 阶段。"}</p>}

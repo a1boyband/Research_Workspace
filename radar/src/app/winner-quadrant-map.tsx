@@ -3,6 +3,7 @@
 import { useId, useMemo } from "react";
 import type { StockProfile as AiCompanyProfile } from "@/lib/stock/store";
 import type { StockQuote } from "@/lib/stock/stock-market";
+import { winnerQuadrantColors, winnerQuadrantTextColors } from "@/lib/stock/quadrant-palette";
 import { layoutRadarLabels } from "@/lib/stock/radar-label-layout";
 import {
   QUADRANT_CENTER,
@@ -17,13 +18,6 @@ const WIDTH = QUADRANT_WIDTH;
 const HEIGHT = QUADRANT_HEIGHT;
 const PLOT = QUADRANT_PLOT;
 const CENTER = QUADRANT_CENTER;
-const QUADRANT_COLORS: Record<string, string> = {
-  核心赢家: "#267861",
-  能力储备: "#70b7ed",
-  题材映射: "#ffa46d",
-  低相关: "#9aa8a0",
-};
-
 function labelPriority(profile: AiCompanyProfile) {
   const quadrantPriority: Record<string, number> = {
     核心赢家: 500,
@@ -130,7 +124,8 @@ export function WinnerQuadrantMap({
             y2={CENTER.y}
           />
           <text
-            className="winner-map-quadrant-label"
+            className="winner-map-quadrant-label theme"
+            style={{ fill: winnerQuadrantTextColors["题材映射"] }}
             x={PLOT.x + 18}
             y={PLOT.y + 25}
           >
@@ -138,6 +133,7 @@ export function WinnerQuadrantMap({
           </text>
           <text
             className="winner-map-quadrant-label winner"
+            style={{ fill: winnerQuadrantTextColors["核心赢家"] }}
             x={PLOT.x + PLOT.width - 18}
             y={PLOT.y + 25}
             textAnchor="end"
@@ -145,14 +141,16 @@ export function WinnerQuadrantMap({
             核心赢家
           </text>
           <text
-            className="winner-map-quadrant-label"
+            className="winner-map-quadrant-label low"
+            style={{ fill: winnerQuadrantTextColors["低相关"] }}
             x={PLOT.x + 18}
             y={PLOT.y + PLOT.height - 18}
           >
             低相关
           </text>
           <text
-            className="winner-map-quadrant-label"
+            className="winner-map-quadrant-label reserve"
+            style={{ fill: winnerQuadrantTextColors["能力储备"] }}
             x={PLOT.x + PLOT.width - 18}
             y={PLOT.y + PLOT.height - 18}
             textAnchor="end"
@@ -217,7 +215,7 @@ export function WinnerQuadrantMap({
                 <circle
                   className="winner-map-point"
                   r={QUADRANT_POINT_RADIUS}
-                  fill={QUADRANT_COLORS[point.profile.quadrant] || "#9aa8a0"}
+                  fill={winnerQuadrantColors[point.profile.quadrant] || winnerQuadrantColors["低相关"]}
                 />
               </g>
             ))}

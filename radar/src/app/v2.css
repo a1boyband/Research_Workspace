@@ -507,6 +507,9 @@
 }
 .v2-shell .v2-profile-actions button {
   min-width: 140px;
+  display: grid;
+  place-items: center;
+  text-align: center;
 }
 .v2-shell .v2-profile-list {
   display: grid;

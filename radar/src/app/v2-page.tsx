@@ -26,6 +26,7 @@ import { MarketJournalPage } from "./market-journal-page";
 import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
 import { CapitalFlowPage } from "./capital-flow-page";
+import { ClsTelegraphPage } from "./cls-telegraph-page";
 import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
@@ -41,7 +42,6 @@ import "./v2.css";
 
 type Row = Record<string, any>;
 type Data = {
-  metrics?: Row;
   domains: Row[];
   tags: Row[];
   forecastInstitutionRules: Row[];
@@ -97,7 +97,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
-  { label: "宏观视角", icon: NotebookPen, children: ["资本流向", "行情手记", "市场情绪"] },
+  { label: "宏观视角", icon: NotebookPen, children: ["电报", "行情手记", "资本流向", "市场情绪"] },
   { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
     label: "产业发现",
@@ -292,6 +292,11 @@ export default function V2Page() {
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (notice !== "RSSHub 拉取完成") return;
+    const timer = window.setTimeout(() => setNotice((current) => current === "RSSHub 拉取完成" ? "" : current), 2000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [profileId, setProfileId] = useState("");
   const [logTab, setLogTab] = useUrlTab("logTab","ai",["ai","configuration"] as const);
   const [logPage, setLogPage] = useState(1);
@@ -309,7 +314,11 @@ export default function V2Page() {
     profileId === "__new__"
       ? undefined
       : data.profiles.find((item) => item.id === profileId) || data.profiles[0];
-  const unread = mergedMonitoringRows(data).filter((item) => !item.read_at).length;
+  const unreadMonitoring = mergedMonitoringRows(data).filter((item) => !item.read_at);
+  const unreadCounts = {
+    "催化剂监控": unreadMonitoring.filter((item) => item.kind === "catalyst").length,
+    "退出与再评估": unreadMonitoring.filter((item) => item.kind !== "catalyst").length,
+  };
   const watched = data.technologies.filter(
     (item) => item.watch_state === "watched",
   );
@@ -378,14 +387,14 @@ export default function V2Page() {
       try {
         const response = await fetch("/api/v2?view=jobs", { cache: "no-store", signal: AbortSignal.timeout(15000) });
         if (!response.ok) return;
-        const { jobs, activeJobs, metrics } = (await response.json()) as { jobs: (JobCompletion & Row)[]; activeJobs: Row[]; metrics: Row };
+        const { jobs, activeJobs } = (await response.json()) as { jobs: (JobCompletion & Row)[]; activeJobs: Row[] };
         if (stopped) return;
         const previous = jobStatuses.current;
         const finished = previous
           ? completedJobs(previous, jobs, monitoringStartedAt.current)
           : [];
         jobStatuses.current = new Map(jobs.map((job) => [job.id, job.status]));
-        setData((current) => ({ ...current, jobs, activeJobs, metrics }));
+        setData((current) => ({ ...current, jobs, activeJobs }));
         if (finished.length) {
           const context = soundContext.current;
           if (context?.state === "running") {
@@ -537,7 +546,6 @@ export default function V2Page() {
                     }}
                   >
                     <span className="nav-text">{group.label}</span>
-                    {group.label === "信息中心" && <em>{unread}</em>}
                   </button>
                 </div>
                 {hasSubnav && (
@@ -549,6 +557,7 @@ export default function V2Page() {
                         onClick={() => setView(child)}
                       >
                         {child}
+                        {(child === "催化剂监控" || child === "退出与再评估") && <em>{unreadCounts[child]}</em>}
                       </button>
                     ))}
                   </div>
@@ -588,17 +597,12 @@ export default function V2Page() {
                 </span>
               )}
             </div>
-            <p>从可核验的原文出发，追踪商业逻辑闭环与行业龙头参与。</p>
           </div>}
           {error && (
             <p className="notice error-banner" role="alert">
               {error}
             </p>
           )}
-          {view === "任务日志" && data.metrics && <section className="panel"><p>近 24 小时（新版本记录）：实际请求 {data.metrics.requests} 次 · 缓存复用 {data.metrics.cacheHits} 次 · 重试 {data.metrics.retries} 次 · 输入 token {data.metrics.inputTokens ?? "未报告"} · 输出 token {data.metrics.outputTokens ?? "未报告"} · 服务端缓存 token {data.metrics.cachedTokens ?? "未报告"}</p>
-            <details><summary>最近任务调用明细</summary><table><thead><tr><th>任务</th><th>请求</th><th>复用</th><th>重试</th><th>输入 / 输出 token</th><th>请求累计耗时</th></tr></thead><tbody>
-              {(data.metrics.recent || []).map((item:Row)=><tr key={item.job_id}><td>{aiRunNames[item.kind] || "AI 分析"} · {aiRunStatus[item.status] || item.status}</td><td>{item.requests}</td><td>{item.cacheHits}</td><td>{item.retries}</td><td>{item.inputTokens ?? "未报告"} / {item.outputTokens ?? "未报告"}</td><td>{Math.round(Number(item.requestMs || 0)/1000)} 秒</td></tr>)}
-            </tbody></table></details></section>}
           {notice && (
             <p className="notice" role="status">
               {notice}
@@ -606,6 +610,7 @@ export default function V2Page() {
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
           {view === "资本流向" && <CapitalFlowPage />}
+          {view === "电报" && <ClsTelegraphPage domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || "") }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}

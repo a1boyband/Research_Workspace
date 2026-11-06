@@ -6,16 +6,18 @@ import { directFetch } from "../server/direct-fetch";
 import { askModel, loadProfile } from "../v2/ai";
 import { candidateDecisionSummary, type CandidateLeader } from "../v2/candidate-summary";
 import { buildParticipantTiers } from "../v2/industry-participants";
-import { participantAdditions, type ParticipantLayout } from "../v2/industry-map-edits";
+import { participantAdditions, mergeConfirmedChain, type ChainLayout, type ParticipantLayout } from "../v2/industry-map-edits";
+import { buildDemandMapView } from "../v2/demand-map";
+import { buildIndustryChainScenes } from "../v2/industry-chain";
 import { analysisFingerprint, readAnalysisCache, writeAnalysisCache } from "../v2/incremental-cache";
 import { collect, completeJobStep, enqueue, evidenceBlock, planJobSteps, portraitCitations, progress } from "../v2/research";
 import { normalizeAShareTicker } from "./a-share";
 import { participantEvidenceHash, readIdentityCheck, saveIdentityCheck } from "./identity-cache";
-import { resolveStockIdentity, selectParticipantStocks, stockParticipantNames, type StockCandidate } from "./participant-selection";
+import { resolveStockIdentity, selectParticipantStocks, stockPortraitCompanyNames, type StockCandidate } from "./participant-selection";
 import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stock-market";
 import { MarketConnectionError } from "./opportunity-factor-market";
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
-import { everWatchedTickers, markQuoteError, saveQuote, upsertStockProfile, type StockProfile } from "./store";
+import { markQuoteError, saveQuote, upsertStockProfile, type StockProfile } from "./store";
 import { refreshResearchRsshub, researchContext } from "../v2/research-context";
 import { intakeInformation } from "../v2/information-intake";
 
@@ -81,8 +83,8 @@ export async function ensureOpportunityQuote(db: DatabaseSync, ticker: string,
 }
 
 export function startStockQuoteRefresh(db: DatabaseSync) {
-  const tickers = everWatchedTickers(db).slice(0, 100);
-  if (!tickers.length) throw new Error("暂无曾经观察的 A 股股票");
+  const tickers = (db.prepare("SELECT DISTINCT ticker FROM stock_profiles ORDER BY ticker").all() as Row[]).map((row) => String(row.ticker));
+  if (!tickers.length) throw new Error("赢家地图暂无 A 股股票");
   return enqueue(db, "stock-quotes", "all", async (jobId) => {
     const failed: string[] = [];
     for (const [index, ticker] of tickers.entries()) {
@@ -168,10 +170,12 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
   if (!technology) throw new Error("请选择已观察的产业方向");
   const saved = db.prepare("SELECT portrait_json FROM industry_portraits WHERE technology_id=? ORDER BY version DESC LIMIT 1")
     .get(technologyId) as Row | undefined;
-  if (!saved) throw new Error("请先在产业链研究生成画像，建立产业参与者名单");
-  let portrait: Row;
-  try { portrait = JSON.parse(String(saved.portrait_json)); }
-  catch { throw new Error("产业参与者画像无法读取，请先重新生成产业链画像"); }
+  const manual = db.prepare(`SELECT 1 FROM industry_map_edits WHERE technology_id=? AND panel='participants' AND confirmed=1
+    UNION ALL SELECT 1 FROM industry_chain_edits WHERE technology_id=? AND confirmed=1 LIMIT 1`).get(technologyId,technologyId);
+  if (!saved && !manual) throw new Error("请先在产业链研究建立产业参与者或产业链画像");
+  let portrait: Row = {};
+  if (saved) try { portrait = JSON.parse(String(saved.portrait_json)); }
+  catch { throw new Error("产业画像无法读取，请先修正产业链画像"); }
   const summary = candidateDecisionSummary(technology);
   let aiLeaders: CandidateLeader[] = [];
   try { const parsed = JSON.parse(String(technology.core_leaders_json || "[]")); if (Array.isArray(parsed)) aiLeaders = parsed.filter((item) => typeof item?.name === "string") as CandidateLeader[]; }
@@ -191,9 +195,17 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
       if (Array.isArray(parsed.tiers) && parsed.tiers.every((tier) => Array.isArray(tier.companies))) confirmed = parsed;
     } catch { /* Invalid old manual layout falls back to the generated portrait. */ }
   }
-  const participants = stockParticipantNames(generatedParticipants, confirmed,
-    confirmed ? participantAdditions(confirmed, actors).map((item) => item.company.name) : []);
-  if (!participants.length) throw new Error("当前产业画像尚无产业参与者，请先补充产业链画像");
+  const evidence = db.prepare("SELECT * FROM evidence WHERE technology_id=?").all(technologyId) as Row[];
+  const demand = buildDemandMapView(String(technology.name), portrait, evidence);
+  const generatedChain = buildIndustryChainScenes(String(technology.name), portrait, demand);
+  const chainEdit = db.prepare("SELECT data_json FROM industry_chain_edits WHERE technology_id=? AND confirmed=1")
+    .get(technologyId) as { data_json: string } | undefined;
+  let chain = generatedChain;
+  if (chainEdit) try { chain = mergeConfirmedChain(JSON.parse(chainEdit.data_json) as ChainLayout, generatedChain, actors); }
+  catch { throw new Error("人工确认的产业链画像无法读取，请先修正产业链画像"); }
+  const participants = stockPortraitCompanyNames(generatedParticipants, confirmed,
+    confirmed ? participantAdditions(confirmed, actors).map((item) => item.company.name) : [], chain);
+  if (!participants.length) throw new Error("当前产业画像尚无企业，请先补充产业参与者或产业链画像");
   return enqueue(db, "stock-portrait", technologyId, async (jobId) => {
     await refreshResearchRsshub(db, technologyId);
     const profile = loadProfile(db);
@@ -204,10 +216,8 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
         catch { /* A malformed old row must not become an identity proof. */ }
         return { name: String(row.company_name), ticker: String(row.ticker), identitySourceUrls };
       });
-    const watched = (db.prepare("SELECT ticker FROM stock_watch_history WHERE technology_id=? AND watched=1")
-      .all(technologyId) as Row[]).map((row) => String(row.ticker));
     const discovered: StockCandidate[] = [];
-    const knownNames = new Set(selectParticipantStocks(participants, [], current, watched, participants.length).map((item) => item.name));
+    const knownNames = new Set(selectParticipantStocks(participants, [], current, participants.length).map((item) => item.name));
     const unknown = participants.filter((name) => !knownNames.has(name));
     const needsScreen: string[] = [];
     for (const name of unknown) {
@@ -219,13 +229,13 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     planJobSteps(db, jobId, screeningBatches + 1);
     for (let offset = 0; offset < needsScreen.length; offset += 6) {
       const batch = needsScreen.slice(offset, offset + 6);
-      progress(db, jobId, `核实产业参与者 A 股身份 ${Math.min(offset + 6, needsScreen.length)}/${needsScreen.length}`);
+      progress(db, jobId, `核实产业参与者与产业链企业的 A 股身份 ${Math.min(offset + 6, needsScreen.length)}/${needsScreen.length}`);
       const queries = Array.from({ length: Math.ceil(batch.length / 2) }, (_, index) =>
         `${batch.slice(index * 2, index * 2 + 2).join(" ")} A股 上市公司 股票代码 证券交易所`);
       const sources = await collect(db, profile, queries, jobId, 2, 6);
       if (!sources.length) { completeJobStep(db, jobId); continue; }
       const raw = await askModel(db, profile, "stock-participant-screen",
-        `只核实以下产业参与者是否为沪深 A 股上市公司；不得新增名单外公司，也不要把同名境外上市公司认作 A 股。name 必须逐字使用名单原名，股票代码须有给定来源支持；无法确认时不要返回。名单：${batch.join("、")}。返回 JSON：{"companies":[{"name":"名单原名","ticker":"六位A股代码","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 6)}`, jobId);
+        `只核实以下产业参与者或产业链节点企业是否为沪深 A 股上市公司；不得新增名单外公司，也不要把同名境外上市公司认作 A 股。name 必须逐字使用名单原名，股票代码须有给定来源支持；无法确认时不要返回。名单：${batch.join("、")}。返回 JSON：{"companies":[{"name":"名单原名","ticker":"六位A股代码","sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}。\n${evidenceBlock(sources, 6)}`, jobId);
       const confirmed = new Map<string, StockCandidate>();
       for (const row of Array.isArray(raw.companies) ? raw.companies : []) {
         const identitySourceUrls = proofUrls(row, sources);
@@ -239,8 +249,8 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
       }
       completeJobStep(db, jobId);
     }
-    const selected = selectParticipantStocks(participants, discovered, current, watched, 20);
-    if (!selected.length) throw new Error("产业参与者中尚未核实 A 股上市公司，保留当前画像");
+    const selected = selectParticipantStocks(participants, discovered, current, 20);
+    if (!selected.length) throw new Error("产业参与者及产业链节点中尚未核实 A 股上市公司，保留当前画像");
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length);
     completeJobStep(db, jobId);
     let updated = 0;
@@ -260,10 +270,8 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     }
     if (!updated) throw new Error(`本轮 ${selected.length} 家均未形成可入图画像：${skipped.slice(0, 6).join("；")}`);
     const selectedTickers = new Set(selected.map((item) => item.ticker));
-    const eligible = (db.prepare(`SELECT p.id,p.ticker FROM stock_profiles p JOIN stock_watch_history w
-      ON w.technology_id=p.technology_id AND w.ticker=p.ticker
-      WHERE p.technology_id=? AND w.watched=1
-      ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
+    const eligible = (db.prepare(`SELECT p.id,p.ticker FROM stock_profiles p
+      WHERE p.technology_id=? ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
       .filter((item) => selectedTickers.has(String(item.ticker))).slice(0, 20);
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length + eligible.length);
     for (const [index, item] of eligible.entries()) {

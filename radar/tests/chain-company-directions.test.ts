@@ -64,3 +64,25 @@ test("Keli Sensor legal name resolves to the confirmed sensor module node", () =
   assert.equal(directions.length, 1);
   assert.equal(directions[0].item.title, "传感器与感知模组");
 });
+
+test("Delong Laser legal name resolves to both occupied glass-chain nodes", () => {
+  const item = (id: string, title: string) => ({ id, stage: "equipment" as const, title, detail: "", companies: ["德龙激光"], sourceUrls: [], routeIds: [], status: "manual" as const });
+  const scenes: ChainScene[] = [{ id: "glass", title: "玻璃基板/TGV", note: "", items: [
+    item("laser", "激光加工设备"), item("hybrid", "混合方案（激光、化学）"),
+  ] }];
+  const actors = [{ company: "德龙激光", product: "TGV激光诱导设备", segment: "TGV加工设备",
+    chainPlacements: [{ sceneId: "glass", nodeId: "laser" }], sourceUrls: [] }];
+  const directions = companyChainDirections(scenes, "苏州德龙激光股份有限公司", actors);
+  assert.deepEqual(directions.map(direction => direction.item.title), ["激光加工设备", "混合方案（激光、化学）"]);
+  assert.equal(directions[0].actors.length, 1);
+});
+
+test("historical chain membership is eligible but a dismissed company is not", () => {
+  const scenes: ChainScene[] = [{ id: "glass", title: "玻璃基板", note: "", items: [{
+    id: "process", stage: "process", title: "激光加工工艺", detail: "", companies: [],
+    historicalCompanies: ["德龙激光", "已移除企业"], dismissedCompanies: ["已移除企业"],
+    sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  assert.equal(companyChainDirections(scenes, "苏州德龙激光股份有限公司", []).length, 1);
+  assert.equal(companyChainDirections(scenes, "已移除企业", []).length, 0);
+});

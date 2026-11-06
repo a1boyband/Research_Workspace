@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent, setGlobalDispatcher } from "undici";
+import { clsCategories, collectTodayTelegraphs } from "./cls-telegraph-day.mjs";
 
 for (const name of [
   "HTTP_PROXY",
@@ -109,6 +110,28 @@ const server = createServer(async (req, res) => {
     res
       .writeHead(200, { "Content-Type": "application/json; charset=utf-8" })
       .end(JSON.stringify({ ok: true, mode: "npm", package: "rsshub" }));
+    return;
+  }
+  if (path.startsWith("/cls/telegraph/incremental?")) {
+    try {
+      const url = new URL(path, "http://127.0.0.1");
+      if (url.pathname !== "/cls/telegraph/incremental") throw new Error("路径无效");
+      const results = {};
+      const errors = {};
+      await Promise.all(clsCategories.map(async (category) => {
+        const since = Number(url.searchParams.get(category));
+        if (!Number.isSafeInteger(since) || since <= 0) throw new Error("增量游标无效");
+        try { results[category] = await collectTodayTelegraphs({ category, since, maxPages: 100 }); }
+        catch (error) { errors[category] = error instanceof Error ? error.message : "采集失败"; }
+      }));
+      if (!Object.keys(results).length) throw new Error(Object.values(errors).join("；") || "今日电报读取失败");
+      const result = { categories: results, errors };
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" })
+        .end(JSON.stringify(result));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "今日电报读取失败";
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" }).end(message.slice(0, 300));
+    }
     return;
   }
   if (!validRoute(path)) {

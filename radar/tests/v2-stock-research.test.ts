@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
-import { everWatchedTickers, reviewStockRevision, setStockWatch, stockSnapshot, upsertStockProfile, type StockProfile } from "../src/lib/stock/store";
+import { reviewStockRevision, stockSnapshot, upsertStockProfile, type StockProfile } from "../src/lib/stock/store";
 import { scoreWinnerFactors, type WinnerFactors } from "../src/lib/stock/winner-scoring";
 import { ensureOpportunityQuote, refreshOpportunityQuote } from "../src/lib/stock/research";
 import type { StockQuote } from "../src/lib/stock/stock-market";
@@ -21,17 +21,14 @@ const profile = (technologyId: string, values: WinnerFactors): StockProfile => {
     model: "test-model", updatedAt: new Date().toISOString() };
 };
 
-test("stock research starts empty and former observations stay in the quote update universe", () => {
+test("stock research starts empty and winner profiles enter the stock information universe", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
   db.prepare("UPDATE technologies SET watch_state='watched' WHERE id=?").run(technologyId);
   assert.deepEqual(stockSnapshot(db).profiles, []);
   assert.equal(upsertStockProfile(db, profile(technologyId, factors())), "applied");
-  setStockWatch(db, technologyId, "600000", true);
-  setStockWatch(db, technologyId, "600000", false);
-  assert.deepEqual(everWatchedTickers(db), ["600000"]);
-  assert.equal(stockSnapshot(db).watches[0].watched, false);
+  assert.deepEqual(stockSnapshot(db).profiles.map((item) => item.ticker), ["600000"]);
   db.close();
 });
 

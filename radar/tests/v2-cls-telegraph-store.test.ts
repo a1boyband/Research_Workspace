@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { dayStart, latestByCategory, pruneTelegraphs, retentionStart, saveTelegraphs, searchTelegraphs, todayTelegraphs, type StoredTelegraph } from "../src/lib/v2/cls-telegraph-store";
+
+test("电报只展示当天、搜索近七天、去重并清理过期数据", () => {
+  const db = new DatabaseSync(":memory:");
+  const now = new Date("2026-11-06T03:00:00Z");
+  const make = (id: string, category: string, seconds: number): StoredTelegraph => ({ id, category, title: `标题${id}`, content: `内容${id}`, url: `https://www.cls.cn/detail/${id}`, publishedAt: new Date(seconds * 1000).toISOString(), level: null, subjects: [{ id: 42, name: "玻璃基板" }] });
+  const today = dayStart(now) + 100;
+  const oldest = retentionStart(now) + 100;
+  const expired = retentionStart(now) - 1;
+  assert.equal(saveTelegraphs(db, [make("today", "red", today), make("today", "watch", today), make("archive", "fund", oldest), make("expired", "red", expired)]), 4);
+  assert.equal(saveTelegraphs(db, [make("today", "red", today)]), 0);
+  assert.equal(pruneTelegraphs(db, now), 1);
+  const feed = todayTelegraphs(db, now);
+  assert.deepEqual(feed.items.map((item) => item.id), ["today"]);
+  assert.deepEqual(feed.items[0].categories, ["red", "watch"]);
+  assert.equal(feed.counts.red, 1);
+  assert.equal(feed.counts.watch, 1);
+  assert.deepEqual(searchTelegraphs(db, "玻璃基板", now).map((item) => item.id), ["today", "archive"]);
+  assert.equal(searchTelegraphs(db, "expired", now).length, 0);
+  assert.equal(latestByCategory(db, now).fund, oldest);
+  assert.equal(latestByCategory(db, now).announcement, retentionStart(now));
+  db.close();
+});

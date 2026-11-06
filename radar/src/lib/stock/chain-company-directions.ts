@@ -21,7 +21,9 @@ const textKey = (value: unknown) => String(value || "").normalize("NFKC")
 
 /** Match a stock's legal name and A-share display name to one company in the visible chain. */
 export function resolveChainCompanyName(scenes: ChainScene[], company: string, actors: ProductActor[], aliases: string[] = []): string {
-  const names = [...new Set([...scenes.flatMap((scene) => scene.items.flatMap((item) => item.companies)),
+  const names = [...new Set([...scenes.flatMap((scene) => scene.items.flatMap((item) =>
+    [...item.companies, ...(item.historicalCompanies || [])].filter(name =>
+      !(item.dismissedCompanies || []).some(removed => chainCompanyKey(removed) === chainCompanyKey(name))))),
     ...actors.map((actor) => actor.company)].filter(Boolean))];
   for (const alias of [company, ...aliases]) {
     const key = chainCompanyKey(alias);
@@ -49,7 +51,8 @@ export function companyChainDirections(scenes: ChainScene[], company: string, ac
   const ownActors = actors.filter(actor => chainCompanyKey(actor.company) === target);
   const directions: CompanyChainDirection[] = [];
   for (const scene of scenes) for (const item of scene.items) {
-    if (!item.companies.some(name => chainCompanyKey(name) === target)) continue;
+    if ((item.dismissedCompanies || []).some(name => chainCompanyKey(name) === target) ||
+      ![...item.companies, ...(item.historicalCompanies || [])].some(name => chainCompanyKey(name) === target)) continue;
     const itemKey = textKey(item.title);
     const englishAlias = item.title.match(/[（(]([A-Za-z][A-Za-z\s-]{7,})[）)]/)?.[1];
     const aliasKey = englishAlias ? textKey(englishAlias) : "";

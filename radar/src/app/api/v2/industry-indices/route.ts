@@ -11,6 +11,12 @@ export async function GET(request:Request) {
     checkAccess(request);
     const query=new URL(request.url).searchParams;
     const db=getStore();
+    if(query.get("watched")==="1") {
+      const items=db.prepare(`SELECT DISTINCT c.id,c.name,c.kind FROM industry_index_catalog c
+        JOIN technology_industry_indices l ON l.index_id=c.id
+        JOIN technologies t ON t.id=l.technology_id WHERE t.watch_state='watched' ORDER BY c.name`).all();
+      return Response.json({items},{headers:{"Cache-Control":"no-store"}});
+    }
     const technologyId=query.get("technologyId")||"";
     if(technologyId) return Response.json({items:linkedIndustryIndices(db,technologyId)},{headers:{"Cache-Control":"no-store"}});
     const page=Math.min(1000,Math.max(1,Number(query.get("page"))||1));

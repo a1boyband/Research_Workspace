@@ -2,7 +2,7 @@ import { checkAccess } from "@/lib/server/access";
 import { getStore } from "@/lib/v2/store";
 import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
 import { startStockPortrait, startStockQuoteRefresh, startStockOpportunity, startStockOpportunityBatch } from "@/lib/stock/research";
-import { reviewStockRevision, setStockWatch, stockSnapshot } from "@/lib/stock/store";
+import { reviewStockRevision, stockSnapshot } from "@/lib/stock/store";
 import { saveFactorSettings, saveFactorStartDate } from "@/lib/stock/opportunity-factor-store";
 
 export const runtime = "nodejs";
@@ -29,7 +29,6 @@ export async function POST(request: Request) {
     let result: unknown;
     switch (input.action) {
       case "portrait.generate": result = startStockPortrait(db, String(payload.technologyId || "")); break;
-      case "watch.set": result = setStockWatch(db, String(payload.technologyId || ""), payload.ticker, payload.watched === true); break;
       case "quotes.refresh": result = startStockQuoteRefresh(db); break;
       case "opportunity.analyze": result = startStockOpportunity(db, String(payload.profileId || "")); break;
       case "opportunity.analyzeBatch": result = startStockOpportunityBatch(db, String(payload.technologyId || ""), payload.profileIds); break;

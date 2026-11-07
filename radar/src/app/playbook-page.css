@@ -8,3 +8,16 @@
 .pb-danger{min-height:44px;padding:8px 18px;border:1px solid #bd3038;border-radius:9px;background:#c93840;color:#fff;font-weight:650}
 .pb-danger:hover{background:#aa2831}
 .pb-danger:disabled{opacity:.55;cursor:wait}
+.pb-overview-grid{grid-template-columns:minmax(260px,.75fr) minmax(0,1.25fr)}
+.pb-review-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.pb-section-title{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.pb-section-title h3{margin-bottom:4px}.pb-section-title p{margin:0}.pb-section-title .pb-field{min-width:170px}
+.pb-trade-row{display:flex;align-items:flex-start;gap:12px;min-width:0;padding:11px 0;border-bottom:1px solid #e3ece6}
+.pb-trade-row:last-child{border-bottom:0}
+.pb-trade-tags{display:flex;align-items:center;gap:5px;flex:1 1 310px;flex-wrap:wrap;min-width:0}
+.pb-trade-tags span{display:inline-flex;align-items:center;max-width:100%;min-height:24px;padding:2px 7px;border:1px solid #cfe0d5;border-radius:999px;background:#f4f8f5;color:#315747;font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+.pb-trade-tags .buy{border-color:#efcdc7;background:#fff1ef;color:#a54843}.pb-trade-tags .sell{border-color:#bde3d9;background:#e8f7f5;color:#21766f}
+.pb-trade-tags .tactic{border-color:#bddac8;background:#eaf5ee;color:#176b4b}.pb-trade-tags .spontaneous{border-color:#e7d6ae;background:#fff8e8;color:#916511}
+.pb-trade-text{flex:1 1 220px;min-width:0;color:#223449;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.pb-trade-text strong{font-size:12px}.pb-trade-text p{margin:3px 0 0;white-space:pre-wrap;color:#52665a}
+@media(max-width:1050px){.pb-overview-grid,.pb-review-grid{grid-template-columns:1fr}}

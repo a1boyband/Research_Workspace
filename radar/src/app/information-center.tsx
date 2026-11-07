@@ -113,7 +113,7 @@ export function mergedInformation(
   const matched = new Set<string>();
   const rows: InformationRow[] = [];
   const shown = new Set<string>();
-  for (const item of data.evidence.filter((item) => !["rsshub_event", "ai_event"].includes(String(item.source_kind)))) {
+  for (const item of data.evidence.filter((item) => !["rsshub_event", "ai_event", "cls_telegram_event"].includes(String(item.source_kind)))) {
     const name = technologyName.get(String(item.technology_id)) || "未知产业";
     const lookup = key(name, String(item.url), String(item.id));
     const old = legacy.get(lookup);

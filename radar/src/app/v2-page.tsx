@@ -102,7 +102,7 @@ const sections = [
   {
     label: "产业发现",
     icon: Search,
-    children: ["产业候选池", "话题广场", "产业指数", "标签管理", "RSSHub路由"],
+    children: ["产业候选池", "话题广场", "产业指数", "标签管理"],
   },
   {
     label: "产业研究",
@@ -114,7 +114,7 @@ const sections = [
     icon: Database,
     children: ["信息库", "催化剂监控", "退出与再评估"],
   },
-  { label: "系统配置", icon: Settings, children: ["AI 服务配置", "任务日志"] },
+  { label: "系统配置", icon: Settings, children: ["AI 服务配置", "RSSHub路由", "任务日志"] },
 ] as const;
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
@@ -610,7 +610,7 @@ export default function V2Page() {
           )}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
           {view === "资本流向" && <CapitalFlowPage />}
-          {view === "电报" && <ClsTelegraphPage domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || "") }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
+          {view === "电报" && <ClsTelegraphPage journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || "") }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}

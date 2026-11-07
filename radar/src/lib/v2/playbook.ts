@@ -72,13 +72,3 @@ export function listEvaluations(db:DatabaseSync) {
   playbookSchema(db);
   return (db.prepare("SELECT * FROM tactic_evaluations ORDER BY created_at DESC LIMIT 200").all() as Record<string,unknown>[]).map(r=>({id:r.id,tacticId:r.tactic_id,version:r.version,target:r.target,asOf:r.as_of,results:JSON.parse(String(r.results_json)),conclusion:r.conclusion,createdAt:r.created_at}));
 }
-export function linkTrade(db:DatabaseSync,input:{tacticId:string;noteId:string;review:string}) {
-  playbookSchema(db);
-  if(!listTactics(db).some(t=>t.id===input.tacticId)) throw new Error("战术不存在");
-  if(!db.prepare("SELECT id FROM market_journal_notes WHERE id=? AND kind IN ('买入','卖出')").get(input.noteId)) throw new Error("交易手记不存在");
-  db.prepare("INSERT INTO tactic_trade_links VALUES(?,?,?,?) ON CONFLICT(tactic_id,note_id) DO UPDATE SET review=excluded.review").run(input.tacticId,input.noteId,String(input.review||"").slice(0,3000),new Date().toISOString());
-}
-export function listTradeLinks(db:DatabaseSync) {
-  playbookSchema(db);
-  return db.prepare("SELECT l.tactic_id AS tacticId,l.note_id AS noteId,l.review,n.date,n.kind,n.cycle,n.title,n.content FROM tactic_trade_links l JOIN market_journal_notes n ON n.id=l.note_id ORDER BY n.date DESC").all();
-}

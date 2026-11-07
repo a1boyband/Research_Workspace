@@ -1,7 +1,10 @@
 import { checkAccess } from "@/lib/server/access";
+import { directFetch } from "@/lib/server/direct-fetch";
 import { localRssHubUrl, readLocalRssHubFeed } from "@/lib/server/local-rsshub";
 import { getStore } from "@/lib/v2/store";
-import { dayLabel, latestByCategory, pruneTelegraphs, saveTelegraphs, searchTelegraphs, todayTelegraphs, type StoredTelegraph } from "@/lib/v2/cls-telegraph-store";
+import { addTelegraphToInformation } from "@/lib/v2/cls-telegraph-actions";
+import { dateTelegraphs, dayLabel, detailStatus, favoriteTelegraphs, latestByCategory, pruneTelegraphs, saveTelegraphImage, saveTelegraphs, searchTelegraphs, setTelegraphFavorite, telegraphById, telegraphImage, todayTelegraphs, updateTelegraphDetail, type StoredTelegraph } from "@/lib/v2/cls-telegraph-store";
+import { parseClsTelegraphDetail } from "@/lib/v2/cls-telegraph-detail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,16 +63,79 @@ export async function GET(request: Request) {
     const db = getStore();
     pruneTelegraphs(db);
     const url = new URL(request.url);
+    if (url.searchParams.get("mode") === "favorites") return Response.json({ items: favoriteTelegraphs(db) }, { headers: { "Cache-Control": "private, no-store" } });
+    if (url.searchParams.get("mode") === "image") {
+      const id = url.searchParams.get("id") || "";
+      const index = Number(url.searchParams.get("index"));
+      if (!/^\d{1,12}$/.test(id) || !Number.isSafeInteger(index) || index < 0 || index > 9 || !telegraphById(db, id)) throw new Error("电报图片无效");
+      const image = telegraphImage(db, id, index);
+      if (!image) throw new Error("电报图片尚未缓存");
+      return new Response(new Uint8Array(image.data), { headers: { "Content-Type": image.contentType, "Cache-Control": "private, max-age=1800", "X-Content-Type-Options": "nosniff" } });
+    }
+    if (url.searchParams.get("mode") === "detail") {
+      const id = url.searchParams.get("id") || "";
+      if (!/^\d{1,12}$/.test(id)) throw new Error("电报编号无效");
+      const current = telegraphById(db, id);
+      if (!current) throw new Error("电报不存在或已过期");
+      const status = detailStatus(db, id);
+      if (!status.checkedAt || Date.now() - status.checkedAt > 30 * 60_000) {
+        const source = `https://api3.cls.cn/share/article/${id}?app=&os=android&sv=882`;
+        const response = await directFetch(source, { signal: AbortSignal.timeout(12000), cache: "no-store" });
+        if (!response.ok) throw new Error(`财联社原文 HTTP ${response.status}`);
+        const html = await response.text();
+        if (html.length > 2_000_000) throw new Error("财联社原文过大");
+        const detail = parseClsTelegraphDetail(html);
+        if (!detail.content) throw new Error("财联社原文正文未取得");
+        const downloaded: string[] = [];
+        for (const imageUrl of detail.images) {
+          try {
+            const imageResponse = await directFetch(imageUrl, { signal: AbortSignal.timeout(12000), cache: "no-store" });
+            const contentType = (imageResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
+            if (!imageResponse.ok || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(contentType) || Number(imageResponse.headers.get("content-length") || 0) > 5_000_000) continue;
+            const bytes = new Uint8Array(await imageResponse.arrayBuffer());
+            if (!bytes.length || bytes.length > 5_000_000) continue;
+            saveTelegraphImage(db, id, downloaded.length, contentType, bytes);
+            downloaded.push(imageUrl);
+          } catch { /* The full text remains available if an image cannot be fetched. */ }
+        }
+        updateTelegraphDetail(db, id, { title: detail.title || current.title, content: detail.content.length >= current.content.length ? detail.content : current.content, images: downloaded });
+      }
+      return Response.json({ item: telegraphById(db, id) }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (url.searchParams.get("mode") === "search") {
       return Response.json({ items: searchTelegraphs(db, url.searchParams.get("q") || "") }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    const selectedDate = url.searchParams.get("date");
+    if (selectedDate && selectedDate !== dayLabel(new Date())) {
+      const selected = dateTelegraphs(db, selectedDate);
+      return Response.json({ ...selected, todayDate: dayLabel(new Date()), complete: true, errors: {}, added: 0, fetchedAt: new Date().toISOString() }, { headers: { "Cache-Control": "private, no-store" } });
     }
     if (!pendingSync) pendingSync = sync().finally(() => { pendingSync = null; });
     let state: { errors: Record<string, string>; complete: boolean; added: number };
     try { state = await pendingSync; }
     catch (error) { state = { errors: { sync: error instanceof Error ? error.message : "增量采集失败" }, complete: false, added: 0 }; }
     const today = todayTelegraphs(db);
-    return Response.json({ ...today, complete: state.complete, errors: state.errors, added: state.added, fetchedAt: new Date().toISOString(), archiveSince: dayLabel(new Date((Date.now() - 6 * 86400_000))) }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ ...today, todayDate: today.date, complete: state.complete, errors: state.errors, added: state.added, fetchedAt: new Date().toISOString(), archiveSince: dayLabel(new Date((Date.now() - 6 * 86400_000))) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "电报暂不可用" }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
   }
+}
+export async function POST(request: Request) {
+  try {
+    checkAccess(request, true);
+    const db = getStore();
+    const input = await request.json() as { action?: string; id?: string; favorite?: boolean; technologyId?: string; destination?: string };
+    const id = String(input.id || "");
+    if (!/^\d{1,12}$/.test(id)) throw new Error("电报编号无效");
+    const item = telegraphById(db, id);
+    if (!item) throw new Error("电报不存在或已过期");
+    if (input.action === "favorite") return Response.json({ items: setTelegraphFavorite(db, id, input.favorite === true) });
+    if (input.action === "information") {
+      const technologyId = String(input.technologyId || "");
+      const destination = String(input.destination || "");
+      const evidenceId = addTelegraphToInformation(db, item, technologyId, destination);
+      return Response.json({ evidenceId });
+    }
+    throw new Error("操作无效");
+  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "操作失败" }, { status: 400 }); }
 }

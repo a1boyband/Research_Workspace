@@ -189,7 +189,7 @@ export async function POST(request: Request) {
         result = createTechnology(db, payload);
         break;
       case "telegraph.topicAdd":
-        result = addTelegraphTopics(db, payload as { domainId: string; topics: { id: number; name: string }[]; mode: "candidate" | "merge"; technologyId?: string; name?: string });
+        result = addTelegraphTopics(db, payload as { domainId: string; topics: { id: number; name: string }[] });
         break;
       case "technology.save":
         saveTechnology(db, payload);

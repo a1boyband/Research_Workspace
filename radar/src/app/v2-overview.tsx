@@ -1,9 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { mergedMonitoringRows } from "./information-center";
-import { informationDate, informationDateLabel } from "@/lib/v2/information-date";
-import { informationUrlKey } from "@/lib/v2/information-url";
+import { mergedInformation, mergedMonitoringRows } from "./information-center";
+import { informationDateLabel } from "@/lib/v2/information-date";
 
 type Row = Record<string, any>;
 const stages = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"];
@@ -22,29 +21,19 @@ export function V2Overview({ data, onNavigate, onTechnology }: {
   const watchedIds = new Set(watched.map((item) => item.id));
   const nameById = new Map(data.technologies.map((item) => [item.id, item.name]));
   const information = useMemo(() => {
-    const rows = [...data.legacyInformation.filter((item) => item.is_key), ...data.evidence.filter((item) => item.review_state === "verified")]
-      .filter((item) => watchedIds.has(item.technology_id));
-    const unique = new Map<string, Row>();
-    for (const item of rows) {
-      const key = String(item.url || item.id);
-      if (!unique.has(key)) unique.set(key, item);
-    }
-    const rssDates = new Map((data.rsshubPublicationDates || []).map((item) =>
-      [`${item.technology_id}|${informationUrlKey(item.url)}`, item.published_at]));
-    return [...unique.values()].map((item): Row => ({ ...item, information_date: informationDate({
-      eventAt: item.event_at,
-      rssPublishedAt: rssDates.get(`${item.technology_id}|${informationUrlKey(item.url)}`),
-      legacyPublishedAt: item.published_at,
-      disclosedAt: item.disclosed_at,
-      ingestedAt: item.collected_at || item.created_at,
-    }) })).sort((a, b) => b.information_date.value.localeCompare(a.information_date.value));
-  }, [data.evidence, data.legacyInformation, data.rsshubPublicationDates, watchedIds]);
+    const idByName = new Map(watched.map((item) => [String(item.name), String(item.id)]));
+    return mergedInformation(data).filter((item) => idByName.has(item.technologyName))
+      .map((item): Row => ({ ...item, technology_id: idByName.get(item.technologyName),
+        source_type: item.sourceType, information_date: { value: item.date, origin: item.dateOrigin } }))
+      .sort((a, b) => b.information_date.value.localeCompare(a.information_date.value));
+  }, [data.technologies, data.evidence, data.legacyInformation, data.rsshubPublicationDates]);
   const infoCount = (id: string) => information.filter((item) => item.technology_id === id).length;
   const topWatched = [...watched].sort((a, b) => infoCount(b.id) - infoCount(a.id) || a.name.localeCompare(b.name)).slice(0, 5);
   const alerts = mergedMonitoringRows(data)
     .filter((item) => !item.read_at && watchedIds.has(item.technology_id))
     .sort((a, b) => String(b.information_date.value).localeCompare(String(a.information_date.value)));
   const catalystCount = alerts.filter((item) => item.kind === "catalyst").length;
+  const reassessmentCount = alerts.length - catalystCount;
   const filtered = data.technologies.filter((item) => (!domainId || item.domain_id === domainId) && (!stageFilter || stageKey(item.stage) === stageFilter));
   const points = filtered.map((item) => {
     const index = stages.indexOf(stageKey(item.stage));
@@ -56,14 +45,23 @@ export function V2Overview({ data, onNavigate, onTechnology }: {
   });
   const openTechnology = (id: string) => { onTechnology(id); onNavigate("产业候选池"); };
   const metrics: Array<[string, number, string]> = [
-    ["观察池", watched.length, "产业候选池"],
+    ["待读催化剂", catalystCount, "催化剂监控"],
+    ["待再评估", reassessmentCount, "退出与再评估"],
     ["E / F 窗口", watched.filter((item) => ["E", "F"].includes(item.stage)).length, "产业候选池"],
-    ["重点论证", information.length, "信息库"],
-    ["催化剂", catalystCount, "催化剂监控"],
+    ["关注产业", watched.length, "产业候选池"],
   ];
   return <div className="v2-overview">
+    <div className="overview-daily-intro"><div><span>每日研究入口</span><h2>先处理新信号，再检查产业进展</h2><p>未读监控与新入库论证排在前面；关注产业、生命周期和全局雷达供后续研判。</p></div><div className="overview-daily-actions"><button type="button" onClick={() => onNavigate("市场情绪")}>市场情绪 ↗</button><button type="button" onClick={() => onNavigate("资本流向")}>资本流向 ↗</button></div></div>
     <div className="stats">{metrics.map(([label, count, target]) => <div className="stat" key={label}><span>{label}</span>
-      <button type="button" className="stat-value" onClick={() => onNavigate(target)}><strong>{count}<small>{label === "催化剂" ? "条" : "项"}</small></strong></button></div>)}</div>
+      <button type="button" className="stat-value" onClick={() => onNavigate(target)}><strong>{count}<small>{label.startsWith("待") ? "条" : "项"}</small></strong></button></div>)}</div>
+    <div className="overview-news-grid">
+      <section className="panel overview-alerts"><div className="panel-title"><div><h2>先读：催化剂与再评估</h2><p>关注产业的未读事件 · 共 {alerts.length} 条</p></div></div>
+        {alerts.slice(0, 6).map((item) => <button type="button" className="overview-alert-item" key={item.id} onClick={() => onNavigate(item.kind === "catalyst" ? "催化剂监控" : "退出与再评估")}><span className="overview-alert-meta"><strong>{item.kind === "catalyst" ? "催化剂" : "退出与再评估"}</strong><span>{nameById.get(item.technology_id) || item.technology_name || "未知产业"}</span><time>{informationDateLabel(item.information_date)}</time></span><strong className="overview-alert-title">{item.title}</strong></button>)}
+        {!alerts.length && <p className="empty">当前没有未读的催化剂或退出再评估消息。</p>}</section>
+      <section className="panel industry-news"><div className="panel-title"><div><h2>再看：最新论证信息</h2><p>关注产业的可追溯资料</p></div><button type="button" className="text-button" onClick={() => onNavigate("信息库")}>查看全部 ↗</button></div>
+        {information.slice(0, 6).map((item) => <article className="news-item" key={item.id}><div className="news-main"><div className="news-meta"><strong>{nameById.get(item.technology_id) || "未知产业"}</strong><span>{item.source_type || item.source_kind || "公开资料"}</span><time>{informationDateLabel(item.information_date)}</time></div><h3>{validUrl(item.url) ? <a href={validUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.title} ↗</a> : item.title}</h3></div></article>)}
+        {!information.length && <p className="empty">观察产业方向后，重要论证信息会显示在这里。</p>}</section>
+    </div>
     <div className="overview-grid">
       <section className="panel global-radar-panel"><div className="panel-title"><div><h2>全局技术雷达</h2><p>横轴：生命周期 A–K · 纵轴：已关注方向的重点论证资料数 · 气泡：观察状态</p></div><span>{points.length} 项技术</span></div>
         <div className="radar-toolbar"><div className="radar-filters"><select aria-label="雷达领域筛选" value={domainId} onChange={(event) => setDomainId(event.target.value)}><option value="">全部领域</option>{data.domains.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select>
@@ -87,11 +85,5 @@ export function V2Overview({ data, onNavigate, onTechnology }: {
     <section className="panel"><div className="panel-title"><div><h2>A–K 技术生命周期</h2><p>当前产业方向的最新阶段判断</p></div><span>{data.technologies.length} 项产业方向</span></div>
       <div className="stage-grid">{["?", ...stages].map((stage, index) => <div className={`stage-card ${["E", "F"].includes(stage) ? "highlight" : ""}`} key={stage}><strong>{stage}</strong><h3>{stage === "?" ? "待判断" : stageNames[index - 1]}</h3>
         {data.technologies.filter((item) => stageKey(item.stage) === stage).map((item) => <button type="button" key={item.id} onClick={() => openTechnology(item.id)}>{item.name} ↗</button>)}</div>)}</div></section>
-    <div className="overview-news-grid"><section className="panel industry-news"><div className="panel-title"><div><h2>产业链新闻 Top 10</h2><p>观察池产业方向的最新重点信息</p></div><button type="button" className="text-button" onClick={() => onNavigate("信息库")}>查看全部 ↗</button></div>
-      {information.slice(0, 10).map((item) => <article className="news-item" key={item.id}><div className="news-main"><div className="news-meta"><strong>{nameById.get(item.technology_id) || "未知产业"}</strong><span>{item.source_type || item.source_kind || "公开资料"}</span><time>{informationDateLabel(item.information_date)}</time></div><h3>{validUrl(item.url) ? <a href={validUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.title} ↗</a> : item.title}</h3></div><span className="news-kind">{item.stage_impact || "重点论证"}</span></article>)}
-      {!information.length && <p className="empty">观察产业方向后，重要论证信息会显示在这里。</p>}</section>
-      <section className="panel overview-alerts"><div className="panel-title"><div><h2>未读监控消息 Top 10</h2><p>催化剂监控与退出再评估 · 共 {alerts.length} 条未读</p></div></div>
-        {alerts.slice(0, 10).map((item) => <button type="button" className="overview-alert-item" key={item.id} onClick={() => onNavigate(item.kind === "catalyst" ? "催化剂监控" : "退出与再评估")}><span className="overview-alert-meta"><strong>{item.kind === "catalyst" ? "催化剂" : "退出与再评估"}</strong><span>{nameById.get(item.technology_id) || item.technology_name || "未知产业"}</span><time>{informationDateLabel(item.information_date)}</time></span><strong className="overview-alert-title">{item.title}</strong></button>)}
-        {!alerts.length && <p className="empty">当前没有未读的催化剂或退出再评估消息。</p>}</section></div>
   </div>;
 }

@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { winnerQuadrant, type WinnerFactors } from "./winner-scoring";
 import type { StockQuote } from "./stock-market";
 import { factorSnapshot } from "./opportunity-factor-store";
-import { FACTOR_VERSION, stageReference } from "./opportunity-factor";
+import { compatibleFactorVersion, stageReference } from "./opportunity-factor";
 import { opportunityInputs } from "./opportunity-factor-context";
 import { loadOpportunitySkill } from "./opportunity-skill";
 import { technicalBuyLevels, type OpportunityTechnical } from "./opportunity-technical";
@@ -22,7 +22,7 @@ export type StockProfile = { id: string; technologyId: string; ticker: string; c
   x: number; y: number; summary: string; rationale: string; factors: WinnerFactors; sourceUrls: string[]; model: string; updatedAt: string };
 
 export function stockSnapshot(db: DatabaseSync) {
-  const profiles = (db.prepare("SELECT * FROM stock_profiles ORDER BY updated_at DESC").all() as Row[]).map((row): StockProfile => ({
+  const profiles = (db.prepare("SELECT * FROM stock_profiles WHERE active=1 ORDER BY updated_at DESC").all() as Row[]).map((row): StockProfile => ({
     id: String(row.id), technologyId: String(row.technology_id), ticker: String(row.ticker), companyName: String(row.company_name),
     quadrant: winnerQuadrant(Number(row.x), Number(row.y)), x: Number(row.x), y: Number(row.y), summary: String(row.summary),
     rationale: String(row.rationale), factors: parse(row.factors_json, {} as WinnerFactors), sourceUrls: parse(row.source_urls_json, [] as string[]),
@@ -65,8 +65,10 @@ export function stockSnapshot(db: DatabaseSync) {
     if(importanceOnlyChanged)record.importance=input.importance;
     const skillChanged=Boolean(record.skillHash&&record.skillHash!==skillHash&&
       !(compatibleEvidenceSkillHashes.has(record.skillHash)&&skillHash===startDateSkillHash));
-    record.ruleChanged=record.version!==FACTOR_VERSION || skillChanged;
+    const researchMode=input?.row.research_mode==="mature" ? "mature" : "technology";
+    record.ruleChanged=!compatibleFactorVersion(record.version,researchMode) || skillChanged;
     record.contextChanged=(!importanceOnlyChanged && record.inputFingerprint!==input?.inputFingerprint) ||
+      (input?.row.research_mode==="mature" ? record.researchMode!=="mature" : record.researchMode==="mature") ||
       (record.startDateOverride||null)!==(startDates.get(record.profileId)||null) ||
       Boolean(record.pricing && !record.pricing.requestedStartDate);
   }
@@ -94,7 +96,7 @@ export function upsertStockProfile(db: DatabaseSync, next: StockProfile) {
   db.prepare(`INSERT INTO stock_profiles(id,technology_id,ticker,company_name,quadrant,x,y,summary,rationale,factors_json,source_urls_json,model,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(technology_id,ticker) DO UPDATE SET company_name=excluded.company_name,quadrant=excluded.quadrant,
     x=excluded.x,y=excluded.y,summary=excluded.summary,rationale=excluded.rationale,factors_json=excluded.factors_json,
-    source_urls_json=excluded.source_urls_json,model=excluded.model,updated_at=excluded.updated_at`)
+    source_urls_json=excluded.source_urls_json,model=excluded.model,updated_at=excluded.updated_at,active=1`)
     .run(old?.id || next.id, next.technologyId, next.ticker, next.companyName, next.quadrant, next.x, next.y,
       next.summary, next.rationale, JSON.stringify(next.factors), JSON.stringify(next.sourceUrls), next.model, stamp());
   return "applied" as const;

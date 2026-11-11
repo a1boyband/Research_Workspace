@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openStore, createDomain, createTechnology } from "../src/lib/v2/store";
-import { fetchIndustryIndexCatalog, industryIndexLinks, isExcludedIndustryIndex, linkedIndustryIndices, listIndustryIndices, pruneExcludedIndustryIndices, setIndustryIndexLink } from "../src/lib/v2/industry-indices";
+import { fetchIndustryIndexCatalog, industryIndexLinks, isExcludedIndustryIndex, linkedIndustryIndices, listIndustryIndices, pruneExcludedIndustryIndices, refreshIndustryIndices, setIndustryIndexLink } from "../src/lib/v2/industry-indices";
 import type { directFetch } from "../src/lib/server/direct-fetch";
 
 test("full index catalog fetches concept and industry pages",async()=>{
@@ -44,7 +44,31 @@ test("index links belong to secondary industries and can be removed",()=>{
     assert.equal(linkedIndustryIndices(db,industry)[0].name,"机器人执行器");
     assert.equal(industryIndexLinks(db).length,1);
     assert.equal(listIndustryIndices(db,"执行器").total,1);
+    assert.equal(listIndustryIndices(db).linkedTotal,1);
     setIndustryIndexLink(db,industry,"90.BK1001",false);
     assert.equal(linkedIndustryIndices(db,industry).length,0);
   } finally {db.close();}
+});
+
+test("refresh records fetched and new counts while preserving first-seen order",async()=>{
+  const db=openStore(":memory:");
+  try {
+    const fetcher=(async(input:string)=>{
+      const kind=new URL(input).searchParams.get("fs");
+      return Response.json({rc:0,data:{total:kind==="m:90+t:3"?2:0,diff:kind==="m:90+t:3"?
+        [{f12:"BK1001",f14:"机器人执行器"},{f12:"BK1002",f14:"具身智能"}]:[]}});
+    }) as typeof directFetch;
+    const first=await refreshIndustryIndices(db,fetcher);
+    assert.deepEqual({count:first.count,added:first.added},{count:2,added:2});
+    const initial=listIndustryIndices(db,"",1,"all","all");
+    assert.equal(initial.allTotal,2);
+    assert.equal(initial.linkedTotal,0);
+    assert.equal(initial.total,2);
+    const second=await refreshIndustryIndices(db,fetcher);
+    assert.deepEqual({count:second.count,added:second.added},{count:2,added:0});
+    const later=listIndustryIndices(db,"",1,"all","all");
+    assert.equal(later.items[0].firstSeenAt,initial.items[0].firstSeenAt);
+    assert.equal(later.lastRun?.added,0);
+    assert.equal(listIndustryIndices(db).total,0);
+  }finally{db.close();}
 });

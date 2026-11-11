@@ -19,9 +19,9 @@ test("电报只展示当天、搜索近七天、去重并清理过期数据", ()
   assert.deepEqual([...telegraphImage(db, "today", 0)!.data], [2]);
   const feed = todayTelegraphs(db, now);
   assert.deepEqual(feed.items.map((item) => item.id), ["today"]);
-  assert.deepEqual(feed.items[0].categories, ["red", "watch"]);
+  assert.deepEqual(feed.items[0].categories, ["red"]);
   assert.equal(feed.counts.red, 1);
-  assert.equal(feed.counts.watch, 1);
+  assert.equal(feed.counts.watch, 0);
   assert.deepEqual(dateTelegraphs(db, "2026-10-31", now).items.map(item => item.id), ["archive"]);
   assert.deepEqual(dateTelegraphs(db, "2026-11-05", now).items, []);
   assert.throws(() => dateTelegraphs(db, "2026-10-30", now), /近7天/);
@@ -30,6 +30,20 @@ test("电报只展示当天、搜索近七天、去重并清理过期数据", ()
   assert.equal(searchTelegraphs(db, "expired", now).length, 0);
   assert.equal(latestByCategory(db, now).fund, oldest);
   assert.equal(latestByCategory(db, now).announcement, retentionStart(now));
+  db.close();
+});
+
+test("跨分类重复电报只归入优先级最高的栏目，搜索也保持同一归属", () => {
+  const db = new DatabaseSync(":memory:");
+  const now = new Date("2026-11-06T03:00:00Z");
+  const publishedAt = new Date((dayStart(now) + 200) * 1000).toISOString();
+  const make = (id: string, category: string, content = "正文"): StoredTelegraph => ({ id, category, title: `标题${id}`, content, url: `https://www.cls.cn/detail/${id}`, publishedAt, level: null, subjects: [] });
+  saveTelegraphs(db, [make("one", "fund"), make("one", "red", "加红正文"), make("two", "watch"), make("two", "announcement", "公司关键词"), make("three", "hk_us"), make("three", "fund"), make("four", "fund"), make("four", "announcement"), make("watch-only", "watch")]);
+  const feed = todayTelegraphs(db, now);
+  assert.deepEqual(Object.fromEntries(feed.items.map(item => [item.id, item.categories[0]])), { one: "red", two: "watch", three: "hk_us", four: "announcement", "watch-only": "watch" });
+  assert.deepEqual([feed.counts.red, feed.counts.watch, feed.counts.hk_us, feed.counts.announcement, feed.counts.fund], [1, 2, 1, 1, 0]);
+  assert.deepEqual(searchTelegraphs(db, "关键词", now).map(item => item.categories), [["watch"]]);
+  assert.deepEqual(searchTelegraphs(db, "watch-only", now).map(item => item.id), ["watch-only"]);
   db.close();
 });
 

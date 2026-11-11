@@ -44,7 +44,7 @@ async function sync() {
   if (!feed.categories || typeof feed.categories !== "object") throw new Error("增量电报数据格式无效");
   const items: StoredTelegraph[] = [];
   for (const [category, group] of Object.entries(feed.categories)) {
-    if (!["red", "announcement", "watch", "hk_us", "fund"].includes(category)) continue;
+    if (!["red", "watch", "hk_us", "announcement", "fund"].includes(category)) continue;
     if (!Array.isArray(group.items)) continue;
     for (const rawItem of group.items) {
       const item = normalize(rawItem, category);

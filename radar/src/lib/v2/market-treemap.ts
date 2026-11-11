@@ -35,6 +35,6 @@ export function aggregateHistory(prices: string[], flows: string[], start: strin
   const inPeriod = parsed.filter(x=>x[0]>=start);
   const baseline = Number(parsed.filter(x=>x[0]<start).at(-1)?.[2] || inPeriod[0]?.[1]);
   const change = inPeriod.length && baseline>0 ? (Number(inPeriod.at(-1)![2])/baseline-1)*100 : null;
-  const values = flows.map(x=>x.split(",")).filter(x=>x[0]>=start&&x[0]<=end&&Number.isFinite(Number(x[1])));
+  const values = flows.map(x=>x.split(",")).filter(x=>x[0]>=start&&x[0]<=end&&x[1]?.trim()!==""&&x[1]!==undefined&&Number.isFinite(Number(x[1])));
   return {change, netFlow:values.length?values.reduce((s,x)=>s+Number(x[1]),0):null};
 }

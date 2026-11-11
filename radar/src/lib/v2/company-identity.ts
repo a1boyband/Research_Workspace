@@ -11,10 +11,12 @@ const aliases: Record<string, string> = {
   "neura robotics": "neura",
   "samsung e-m": "samsung electro-mechanics",
   "abb robotics": "abb",
+  "bmw": "bmw group",
   "梅卡曼德机器人": "mech-mind robotics",
   "梅卡曼德": "mech-mind robotics",
   "宁波柯力传感科技股份有限公司": "柯力传感",
   "苏州德龙激光股份有限公司": "德龙激光",
+  "深圳市雷赛智能控制股份有限公司": "雷赛智能",
 };
 
 export function companyIdentityKey(name: string): string {

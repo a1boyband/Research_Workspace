@@ -60,6 +60,7 @@ export function displayCoreLeaders(technology: Record<string, unknown>): Candida
 }
 
 export function candidateDecisionSummary(technology: Record<string, unknown>) {
+  const mature = technology.research_mode === "mature";
   const forecasts = parse<Forecast[]>(technology.forecast_institution_results_json, []);
   const market = parse<Market>(technology.market_estimate_json, {});
   const outlook = parse<Outlook>(technology.candidate_outlook_json, {});
@@ -72,13 +73,13 @@ export function candidateDecisionSummary(technology: Record<string, unknown>) {
     : fallbackMarket?.sourceUrls || [])];
   const headline = usable?.estimate || fallbackMarket?.estimate ||
     (sourcedForecasts.length ? "机构预测口径待核验" : "市场预估待核验");
-  const stage = /^[A-K]$/.test(String(technology.stage || "")) ? String(technology.stage) : "";
+  const stage = !mature && /^[A-K]$/.test(String(technology.stage || "")) ? String(technology.stage) : "";
   const validLeaders = displayCoreLeaders(technology);
   const catalysts = (Array.isArray(outlook.catalysts) ? outlook.catalysts : []).filter((item) =>
     item?.title && item.sourceUrls?.length).slice(0, 2);
   const nextGate = outlook.nextGate?.criterion && outlook.nextGate.sourceUrls?.length ? outlook.nextGate : null;
   return {
-    market: { headline, scope: usable?.scope || fallbackMarket?.scope || "", period: usable?.period || fallbackMarket?.period || "",
+    market: { headline: mature ? "不适用" : headline, scope: mature ? "" : usable?.scope || fallbackMarket?.scope || "", period: mature ? "" : usable?.period || fallbackMarket?.period || "",
       institutions: sourcedForecasts.map((item) => item.institution), sourceCount: marketSources.length,
       sources: usable?.sourceUrls || fallbackMarket?.sourceUrls || marketSources.slice(0, 2),
       note: sourcedForecasts.length && !usable ? "机构结果只涉及相邻市场或数字口径存在分歧" : "" },

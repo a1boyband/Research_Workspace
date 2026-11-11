@@ -26,6 +26,8 @@ import { MarketJournalPage } from "./market-journal-page";
 import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
 import { CapitalFlowPage } from "./capital-flow-page";
+import { TaskPlannerPage } from "./task-planner-page";
+import { InvestmentCalendarPage } from "./investment-calendar-page";
 import { ClsTelegraphPage } from "./cls-telegraph-page";
 import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
@@ -97,7 +99,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
-  { label: "宏观视角", icon: NotebookPen, children: ["电报", "行情手记", "资本流向", "市场情绪"] },
+  { label: "宏观视角", icon: NotebookPen, children: ["行情手记", "资本流向", "市场情绪", "电报", "投资日历"] },
   { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
     label: "产业发现",
@@ -114,7 +116,7 @@ const sections = [
     icon: Database,
     children: ["信息库", "催化剂监控", "退出与再评估"],
   },
-  { label: "系统配置", icon: Settings, children: ["AI 服务配置", "RSSHub路由", "任务日志"] },
+  { label: "系统配置", icon: Settings, children: ["待办管理", "AI 服务配置", "RSSHub路由", "任务日志"] },
 ] as const;
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
@@ -587,7 +589,7 @@ export default function V2Page() {
       </aside>
       <main className="app-main">
         <div className="content">
-          {view !== "产业链研究" && <div className="title-row">
+          {view !== "产业链研究" && view !== "总览" && view !== "待办管理" && <div className="title-row">
             <div className="app-title-line">
               <h1>{view === "总览" ? "从技术信号，看见产业拐点。" : view}</h1>
               {["话题广场", "RSSHub路由"].includes(view) && (
@@ -608,12 +610,14 @@ export default function V2Page() {
               {notice}
             </p>
           )}
-          {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} />}
+          {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
           {view === "资本流向" && <CapitalFlowPage />}
-          {view === "电报" && <ClsTelegraphPage journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || "") }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
+          {view === "电报" && <ClsTelegraphPage journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || ""), enabled: Number(item.enabled) === 1 }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}
+          {view === "投资日历" && <InvestmentCalendarPage />}
+          {view === "待办管理" && <TaskPlannerPage />}
           {view === "产业候选池" && (
             <>
               <Panel
@@ -708,6 +712,7 @@ export default function V2Page() {
                     required
                     placeholder="例如 玻璃基板/TGV"
                   />
+                  <Select label="研究口径" name="researchMode" defaultValue="technology" items={[{value:"technology",label:"新技术方向（研判阶段与市场空间）"},{value:"mature",label:"成熟行业（只补充介绍与核心企业）"}]} required />
                   <button className="primary" disabled={Boolean(busy)}>
                     添加候选
                   </button>
@@ -715,6 +720,7 @@ export default function V2Page() {
                 <div className="v2-list v2-data-list">
                   <div className="v2-table-header v2-technology-grid" aria-hidden="true">
                     <span>产业方向名称</span>
+                    <span>研究口径</span>
                     <span>发展阶段</span>
                     <span>市场预估</span>
                     <span>观察状态</span>
@@ -749,8 +755,9 @@ export default function V2Page() {
                           }
                         </small>
                       </div>
-                      <span>{item.stage || "待判断"}</span>
-                      <span className="v2-market-estimate">{leadingForecast ? <>{leadingForecast.estimate}<small>{leadingForecast.institution} · {leadingForecast.scope} · {leadingForecast.period}</small></> : forecasts.length ? forecastConflict ? "机构预测口径有分歧" : "暂无机构预测数字" : market.estimate ? <>{market.estimate}<small>{market.scope} · {market.period}</small></> : "待核验"}</span>
+                      <span>{item.research_mode === "mature" ? "成熟行业" : "新技术方向"}</span>
+                      <span>{item.research_mode === "mature" ? "不适用" : item.stage || "待判断"}</span>
+                      <span className="v2-market-estimate">{item.research_mode === "mature" ? "不适用" : leadingForecast ? <>{leadingForecast.estimate}<small>{leadingForecast.institution} · {leadingForecast.scope} · {leadingForecast.period}</small></> : forecasts.length ? forecastConflict ? "机构预测口径有分歧" : "暂无机构预测数字" : market.estimate ? <>{market.estimate}<small>{market.scope} · {market.period}</small></> : "待核验"}</span>
                       <span>{item.watch_state === "watched" ? "观察中" : "候选"}</span>
                       <span className="v2-technology-intro">{introduction}</span>
                       <div className="v2-row-actions v2-technology-actions">
@@ -816,14 +823,16 @@ export default function V2Page() {
                         <small>按研究步骤统计；每步可能包含多次联网请求。</small>
                       </div>;
                     })()}
-                    {(coreLeaders.length > 0 || forecasts.length > 0 || market.estimate || outlook.nextGate?.criterion || outlook.catalysts?.length) && (
+                    {(coreLeaders.length > 0 || (item.research_mode !== "mature" && (forecasts.length > 0 || market.estimate || outlook.nextGate?.criterion || outlook.catalysts?.length))) && (
                       <details className="v2-candidate-detail">
-                        <summary>查看核心企业依据、预测机构结果与下一验证节点</summary>
+                        <summary>{item.research_mode === "mature" ? "查看核心企业依据" : "查看核心企业依据、预测机构结果与下一验证节点"}</summary>
                         {coreLeaders.map((leader) => <p key={leader.name}><strong>{leader.name}</strong> · {leader.scope}：{leader.basis}{leader.origin === "manual" ? "（人工指定，待资料核验）" : leader.adoptionConfirmed ? "（已确认采用）" : "（直接采用待核验）"} {leader.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
+                        {item.research_mode !== "mature" && <>
                         {forecasts.map((forecast) => <p key={forecast.institution}><strong>{forecast.institution}：</strong>{forecast.status === "found" ? forecast.summary || "本轮有相关资料，暂无明确市场预测" : forecast.status === "error" ? "本轮检索或分析失败，可再次运行 AI 分析" : "本轮未找到该机构对这一方向的可引用分析"}{forecast.estimate ? `；${forecast.scope} · ${forecast.period} · ${forecast.estimate}` : ""}{forecast.caveat ? `；${forecast.caveat}` : ""} {forecast.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
                         {!forecasts.length && market.estimate && <p><strong>历史市场口径：</strong>{market.scope} · {market.period} · {market.estimate}{market.caveat ? `；${market.caveat}` : ""} {market.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>}
                         {outlook.catalysts?.map((catalyst) => <p key={catalyst.title}><strong>关键催化：</strong>{catalyst.title} {catalyst.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>)}
                         {outlook.nextGate?.criterion && <p><strong>下一验证门禁：</strong>{outlook.nextGate.criterion} {outlook.nextGate.sourceUrls?.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">来源 ↗</a>)}</p>}
+                        </>}
                       </details>
                     )}
                     {editingTechnologyId === item.id && (
@@ -842,6 +851,7 @@ export default function V2Page() {
                       >
                         <Select label="一级领域" name="domainId" items={domainOptions} defaultValue={item.domain_id} required />
                         <Field label="产业方向名称" name="name" defaultValue={item.name} required />
+                        <Select label="研究口径" name="researchMode" defaultValue={item.research_mode || "technology"} items={[{value:"technology",label:"新技术方向（研判阶段与市场空间）"},{value:"mature",label:"成熟行业（只补充介绍与核心企业）"}]} required />
                         <Textarea label="常用别名（每行一个，用于去重和删除后屏蔽）" name="aliases" defaultValue={parse(item.aliases_json, []).join("\n")} />
                         <Textarea label="方向介绍" name="definition" defaultValue={introduction} />
                         <Textarea label="核心企业名单（每行一家；人工修改立即生效，AI 补充角色依据）" name="leaders" defaultValue={(manualCoreNames ?? (confirmedLeaders.length ? confirmedLeaders : previewLeaders)).join("\n")} />
@@ -1203,3 +1213,4 @@ export default function V2Page() {
     </div>
   );
 }
+

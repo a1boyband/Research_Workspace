@@ -18,7 +18,7 @@ import { researchContext } from "../src/lib/v2/research-context";
 import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "../src/lib/v2/information-display";
 import { informationDateLabel } from "../src/lib/v2/information-date";
 
-test("the three information pages show source dates and label ingestion-only fallbacks", () => {
+test("the three information pages show source dates and leave missing publication dates blank", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "芯片半导体");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
@@ -38,8 +38,9 @@ test("the three information pages show source dates and label ingestion-only fal
   assert.equal(library.find((item) => item.title === "客户认证")?.date, "2026-05-21");
   assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.value, "2026-05-21");
   assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.origin, "published");
-  assert.match(informationDateLabel(alerts.find((item) => item.kind === "reverse-evidence")?.information_date), / · 入库$/);
-  assert.equal(library.find((item) => item.title === "项目延期")?.dateOrigin, "ingested");
+  assert.equal(informationDateLabel(alerts.find((item) => item.kind === "reverse-evidence")?.information_date), "—");
+  assert.equal(library.find((item) => item.title === "项目延期")?.dateOrigin, "unknown");
+  assert.equal(library.find((item) => item.title === "客户认证")?.dateOrigin, "published");
   db.close();
 });
 
@@ -152,6 +153,19 @@ test("RSSHub association validates domain and monitoring content needs reading",
   intakeInformation(db, { technologyId, title: "玻璃基板业务受阻 客户认证失败", url: "https://example.com/negative" });
   assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE technology_id=? AND read_at IS NULL").get(technologyId) as { n: number }).n, 1);
   assert.equal((db.prepare("SELECT review_state FROM evidence WHERE url=?").get("https://example.com/negative") as { review_state: string }).review_state, "unreviewed");
+  db.close();
+});
+
+test("mature-industry research retains sources in the information library without monitoring events", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "金融");
+  const technologyId = createTechnology(db, { domainId, name: "银行", researchMode: "mature" });
+  intakeInformation(db, { technologyId, title: "银行客户验证与交付", url: "https://example.com/mature-catalyst" }, "ai");
+  intakeInformation(db, { technologyId, title: "银行项目延期", url: "https://example.com/mature-exit" }, "ai");
+  addEvidence(db, { technologyId, title: "业务需求下滑", url: "https://example.com/mature-negative", stance: "contradicts" });
+  assert.equal(mergedMonitoringRows(snapshot(db)).length, 0);
+  assert.equal(mergedInformation(snapshot(db)).length, 3);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM evidence WHERE technology_id=?").get(technologyId) as { n: number }).n, 3);
   db.close();
 });
 

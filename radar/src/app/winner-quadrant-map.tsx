@@ -37,11 +37,13 @@ export function WinnerQuadrantMap({
   profiles,
   quotes,
   industryNames,
+  selectedId,
   onSelect,
 }: {
   profiles: AiCompanyProfile[];
   quotes: StockQuote[];
   industryNames: string[];
+  selectedId: string;
   onSelect: (id: string) => void;
 }) {
   const clipId = useId().replaceAll(":", "");
@@ -77,14 +79,18 @@ export function WinnerQuadrantMap({
             x: point.screenX,
             y: point.screenY,
             radius: QUADRANT_POINT_RADIUS,
-            priority: labelPriority(point.profile),
+            priority: labelPriority(point.profile) + (point.profile.id === selectedId ? 10000 : 0),
           })),
         PLOT,
         16,
       ),
-    [points, quotes, industryNames],
+    [points, quotes, industryNames, selectedId],
   );
   const hiddenCount = labels.filter((label) => label.hidden).length;
+  const hasSelection = points.some((point) => point.profile.id === selectedId);
+  const orderedPoints = [...points].sort((a, b) => Number(a.profile.id === selectedId) - Number(b.profile.id === selectedId));
+  const orderedLabels = [...labels].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId));
+  const selectionClass = (id: string) => hasSelection ? (id === selectedId ? " is-selected" : " is-dimmed") : "";
 
   return (
     <div className="app-winner-map-wrap">
@@ -99,7 +105,7 @@ export function WinnerQuadrantMap({
         aria-label="赢家画像四象限"
       >
         <svg
-          className="app-winner-map-svg"
+          className={`app-winner-map-svg${hasSelection ? " has-selection" : ""}`}
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           aria-label="公司赢家画像散点图；选择数据点或名称可查看公司依据"
         >
@@ -179,11 +185,11 @@ export function WinnerQuadrantMap({
             低
           </text>
           <g clipPath={`url(#${clipId})`}>
-            {labels.map((label) => {
+            {orderedLabels.map((label) => {
               if (label.hidden) return null;
               return (
                 <line
-                  className="winner-map-leader-line"
+                  className={`winner-map-leader-line${selectionClass(label.id)}`}
                   key={`line-${label.id}`}
                   x1={label.x}
                   y1={label.y}
@@ -192,15 +198,16 @@ export function WinnerQuadrantMap({
                 />
               );
             })}
-            {points.map((point) => (
+            {orderedPoints.map((point) => (
               <g
-                className="winner-map-company-point"
+                className={`winner-map-company-point${selectionClass(point.profile.id)}`}
                 data-profile-id={point.profile.id}
                 data-score-x={point.profile.x}
                 data-score-y={point.profile.y}
                 key={point.profile.id}
                 transform={`translate(${point.screenX}, ${point.screenY})`}
                 role="button"
+                aria-pressed={point.profile.id === selectedId}
                 tabIndex={0}
                 aria-label={`${point.profile.companyName}，兑现能力 ${point.profile.x}，业务暴露度 ${point.profile.y}，查看画像`}
                 onClick={() => onSelect(point.profile.id)}
@@ -219,12 +226,13 @@ export function WinnerQuadrantMap({
                 />
               </g>
             ))}
-            {labels.map((label) =>
+            {orderedLabels.map((label) =>
               label.hidden ? null : (
                 <g
-                  className="winner-map-name-label"
+                  className={`winner-map-name-label${selectionClass(label.id)}`}
                   key={`label-${label.id}`}
                   role="button"
+                  aria-pressed={label.id === selectedId}
                   tabIndex={0}
                   aria-label={`查看${label.label}赢家画像`}
                   onClick={() => onSelect(label.id)}

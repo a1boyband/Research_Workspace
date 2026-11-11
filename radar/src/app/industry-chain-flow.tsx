@@ -17,7 +17,7 @@ const columns: { key: ChainStage; title: string }[] = [
   { key: "application", title: "下游 · 应用场景" },
 ];
 type FlowData = { label: React.ReactNode; item: ChainItem };
-const companyLabel = (item: ChainItem, name: string) => item.historicalCompanies?.some((old) => companyIdentityKey(old) === companyIdentityKey(name)) ? `${name}（历史）` : name;
+// Source history remains in the data model; company labels never gain a history suffix.
 const visibleCompanies = distinctCompanyNames;
 const placeholder = (stage: ChainStage, sceneId: string): ChainItem => ({
   id: `${sceneId}:${stage}:empty`, stage, title: "环节待核验", detail: "尚无可追溯的参与者或产品关系",
@@ -98,7 +98,7 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
       type: "default",
       position: arrangement.positions.get(item.id) || { x: column * 270, y: row * 132 },
       data: { item, label: <div className="research-flow-node-label"><strong>{item.title}</strong>
-        <small>{visibleCompanies(item.companies).length ? `${visibleCompanies(item.companies).slice(0, 8).map((name) => companyLabel(item, name)).join(" / ")}${visibleCompanies(item.companies).length > 8 ? ` 等 ${visibleCompanies(item.companies).length} 家` : ""}` : item.status === "manual" ? "人工定义" : item.status === "sourced" ? `${item.sourceUrls.length} 条来源` : "待核验"}</small></div> },
+        <small>{visibleCompanies(item.companies).length ? `${visibleCompanies(item.companies).slice(0, 8).join(" / ")}${visibleCompanies(item.companies).length > 8 ? ` 等 ${visibleCompanies(item.companies).length} 家` : ""}` : item.status === "manual" ? "人工定义" : item.status === "sourced" ? `${item.sourceUrls.length} 条来源` : "待核验"}</small></div> },
       className: `research-flow-node stage-${item.stage}${item.status === "to_verify" ? " pending" : ""}`,
       style: { width: 226, minHeight: 84 },
     })));
@@ -185,7 +185,7 @@ export function IndustryChainFlow({ scenes, portraitVersion, edit, busy, onSave 
       </ReactFlow>
     </div>
     {selected && <div className="research-flow-detail" aria-live="polite"><strong>{selected.title}</strong><p>{selected.detail}</p>
-      {visibleCompanies(selected.companies).length > 0 && <small>关联企业：{visibleCompanies(selected.companies).map((name) => companyLabel(selected, name)).join("、")}</small>}
+      {visibleCompanies(selected.companies).length > 0 && <small>关联企业：{visibleCompanies(selected.companies).join("、")}</small>}
       <small>{selected.status === "manual" ? "人工定义的环节" : selected.status === "sourced" ? "该节点有本地画像来源；具体上下游关系仍须逐条核验。" : "研究占位，尚无直接证据。"}</small>
       <div className="research-cites">{selected.sourceUrls.slice(0, 3).map((url, index) => <a key={url} href={url} target="_blank" rel="noopener noreferrer">原文 {index + 1}<ExternalLink size={12} aria-hidden="true" /></a>)}</div>
       {confirmed && scene.items.some(item => item.id === selected.id) && <div className="research-confirmed-stock-form"><label>添加股票对应企业<input aria-label={`添加到${selected.title}的企业`} value={stockName} maxLength={120} onChange={event => setStockName(event.target.value)} placeholder="输入 A 股公司名称" /></label><button type="button" className="research-primary" disabled={busy || saving || !stockName.trim() || selected.companies.some((name) => companyIdentityKey(name) === companyIdentityKey(stockName))} onClick={() => void addConfirmedStock()}>{saving ? "保存中" : "添加到当前节点"}</button></div>}

@@ -20,7 +20,7 @@ export async function GET(request:Request) {
     const technologyId=query.get("technologyId")||"";
     if(technologyId) return Response.json({items:linkedIndustryIndices(db,technologyId)},{headers:{"Cache-Control":"no-store"}});
     const page=Math.min(1000,Math.max(1,Number(query.get("page"))||1));
-    return Response.json({...listIndustryIndices(db,query.get("search")||"",page,query.get("kind")||"all"),links:industryIndexLinks(db)},
+    return Response.json({...listIndustryIndices(db,query.get("search")||"",page,query.get("kind")||"all",query.get("scope")||"linked"),links:industryIndexLinks(db)},
       {headers:{"Cache-Control":"no-store"}});
   } catch(error) { return Response.json({error:errorText(error)},{status:400}); }
 }
@@ -30,7 +30,7 @@ export async function POST(request:Request) {
     checkAccess(request,true);
     const body=await request.json() as {action?:string;technologyId?:string;indexId?:string;linked?:boolean};
     const db=getStore();
-    if(body.action==="refresh") return Response.json({count:await refreshIndustryIndices(db)});
+    if(body.action==="refresh") return Response.json(await refreshIndustryIndices(db));
     if(body.action==="link"&&typeof body.technologyId==="string"&&typeof body.indexId==="string"&&typeof body.linked==="boolean") {
       setIndustryIndexLink(db,body.technologyId,body.indexId,body.linked);
       return Response.json({ok:true});

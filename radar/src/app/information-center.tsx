@@ -121,7 +121,6 @@ export function mergedInformation(
     if (shown.has(lookup)) continue;
     shown.add(lookup);
     const resolvedDate = informationDate({
-      eventAt: item.event_at,
       rssPublishedAt: articleDates.get(`${item.technology_id}|${informationUrlKey(item.url)}`),
       legacyPublishedAt: old?.published_at,
       disclosedAt: item.disclosed_at,
@@ -215,6 +214,9 @@ export function InformationLibrary({
           (descending ? 1 : -1) * ((b.relevance ?? -1) - (a.relevance ?? -1)) ||
           b.date.localeCompare(a.date)
         );
+      const aPublished = a.dateOrigin === "published" || a.dateOrigin === "event";
+      const bPublished = b.dateOrigin === "published" || b.dateOrigin === "event";
+      if (aPublished !== bPublished) return aPublished ? -1 : 1;
       return (descending ? 1 : -1) * b.date.localeCompare(a.date);
     });
   const currentPage = Math.min(

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { companyChainDirections } from "../src/lib/stock/chain-company-directions";
+import { companyChainDirections, resolveChainCompanyName } from "../src/lib/stock/chain-company-directions";
 import type { ChainScene } from "../src/lib/v2/industry-chain";
 
 test("company directions include only its occupied chain nodes, even when other actor products exist", () => {
@@ -75,6 +75,27 @@ test("Delong Laser legal name resolves to both occupied glass-chain nodes", () =
   const directions = companyChainDirections(scenes, "苏州德龙激光股份有限公司", actors);
   assert.deepEqual(directions.map(direction => direction.item.title), ["激光加工设备", "混合方案（激光、化学）"]);
   assert.equal(directions[0].actors.length, 1);
+});
+
+test("Leadshine legal name resolves to confirmed embodied-robotics nodes", () => {
+  const scenes: ChainScene[] = [{ id: "robot", title: "具身智能通用场景", note: "", items: [{
+    id: "drive", stage: "equipment", title: "执行器/电机/驱动器", detail: "",
+    companies: ["雷赛智能"], sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  const actors = [{ company: "雷赛智能", product: "无框力矩电机", segment: "执行器",
+    chainPlacements: [{ sceneId: "robot", nodeId: "drive" }], sourceUrls: [] }];
+  const directions = companyChainDirections(scenes, "深圳市雷赛智能控制股份有限公司", actors);
+  assert.equal(directions.length, 1);
+  assert.equal(directions[0].actors.length, 1);
+});
+
+test("a verified ticker display name resolves a legal name without a hard-coded alias", () => {
+  const scenes: ChainScene[] = [{ id: "scene", title: "场景", note: "", items: [{
+    id: "node", stage: "equipment", title: "电机", detail: "", companies: ["甲乙智能"],
+    sourceUrls: [], routeIds: [], status: "manual",
+  }] }];
+  assert.equal(resolveChainCompanyName(scenes, "深圳市甲乙控制股份有限公司", [], ["甲乙智能"]), "甲乙智能");
+  assert.equal(resolveChainCompanyName(scenes, "深圳市甲乙控制股份有限公司", []), "深圳市甲乙控制股份有限公司");
 });
 
 test("historical chain membership is eligible but a dismissed company is not", () => {

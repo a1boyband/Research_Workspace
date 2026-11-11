@@ -43,7 +43,7 @@ export function openStore(file: string) {
     CREATE TABLE IF NOT EXISTS company_stage_current(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,company_key TEXT NOT NULL,company_name TEXT NOT NULL,scene_id TEXT NOT NULL,node_id TEXT NOT NULL,stage TEXT NOT NULL CHECK(stage BETWEEN 'A' AND 'K'),stage_at TEXT NOT NULL,source_url TEXT NOT NULL,reason TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,company_key,scene_id,node_id));
     CREATE TABLE IF NOT EXISTS industry_map_edits(technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,panel TEXT NOT NULL CHECK(panel IN ('demand','participants')),data_json TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(technology_id,panel));
     CREATE TABLE IF NOT EXISTS industry_chain_edits(technology_id TEXT PRIMARY KEY REFERENCES technologies(id) ON DELETE CASCADE,panel TEXT NOT NULL DEFAULT 'chain' CHECK(panel='chain'),data_json TEXT NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS stock_profiles(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,company_name TEXT NOT NULL,quadrant TEXT NOT NULL,x REAL NOT NULL,y REAL NOT NULL,summary TEXT NOT NULL DEFAULT '',rationale TEXT NOT NULL DEFAULT '',factors_json TEXT NOT NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,UNIQUE(technology_id,ticker));
+    CREATE TABLE IF NOT EXISTS stock_profiles(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,ticker TEXT NOT NULL,company_name TEXT NOT NULL,quadrant TEXT NOT NULL,x REAL NOT NULL,y REAL NOT NULL,summary TEXT NOT NULL DEFAULT '',rationale TEXT NOT NULL DEFAULT '',factors_json TEXT NOT NULL,source_urls_json TEXT NOT NULL DEFAULT '[]',model TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,UNIQUE(technology_id,ticker));
     CREATE TABLE IF NOT EXISTS stock_quotes(ticker TEXT PRIMARY KEY,payload_json TEXT NOT NULL,fetched_at TEXT NOT NULL,last_error TEXT);
     CREATE TABLE IF NOT EXISTS stock_profile_revisions(id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES stock_profiles(id) ON DELETE CASCADE,proposed_json TEXT NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,decided_at TEXT);
     CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,company TEXT NOT NULL,route TEXT NOT NULL DEFAULT '',product TEXT NOT NULL DEFAULT '',application TEXT NOT NULL DEFAULT '',customer TEXT NOT NULL DEFAULT '',role TEXT NOT NULL DEFAULT 'potential',stage TEXT,stage_state TEXT NOT NULL DEFAULT 'unverified',next_gate TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(technology_id,company,route,product,application,customer));
@@ -120,15 +120,20 @@ export function openStore(file: string) {
   if (leaderColumns.some((column) => column.name === "role"))
     db.exec("ALTER TABLE leader_watch DROP COLUMN role");
   const technologyColumns = db.prepare("PRAGMA table_info(technologies)").all() as Row[];
+  const stockProfileColumns = db.prepare("PRAGMA table_info(stock_profiles)").all() as Row[];
+  if (!stockProfileColumns.some((item) => item.name === "active"))
+    db.exec("ALTER TABLE stock_profiles ADD COLUMN active INTEGER NOT NULL DEFAULT 1");
   for (const [column, definition] of Object.entries({
     core_leaders_json: "TEXT NOT NULL DEFAULT '[]'",
     manual_core_leaders_json: "TEXT",
     market_estimate_json: "TEXT NOT NULL DEFAULT '{}'",
     candidate_outlook_json: "TEXT NOT NULL DEFAULT '{}'",
     forecast_institution_results_json: "TEXT NOT NULL DEFAULT '[]'",
+    research_mode: "TEXT NOT NULL DEFAULT 'technology'",
   }))
     if (!technologyColumns.some((item) => item.name === column))
       db.exec(`ALTER TABLE technologies ADD COLUMN ${column} ${definition}`);
+  db.prepare("UPDATE technologies SET research_mode='mature',stage=NULL,market_estimate_json='{}',forecast_institution_results_json='[]' WHERE name='银行' AND research_mode='technology'").run();
   if (!db.prepare("SELECT 1 FROM settings WHERE key='manual_core_leaders_migrated'").get()) {
     db.exec("SAVEPOINT manual_core_leaders_migration");
     try {
@@ -556,8 +561,8 @@ export function createTechnology(db: DatabaseSync, input: Row) {
     "SELECT 1 FROM deleted_technologies WHERE name_key=? AND expires_at>?",
   ).get(nameKey, stamp())) throw new Error("该技术已删除，30 天内不再自动加入");
   db.prepare(
-    "INSERT INTO technologies(id,domain_id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
-  ).run(id, domainId, name, stamp(), stamp());
+    "INSERT INTO technologies(id,domain_id,name,research_mode,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+  ).run(id, domainId, name, input.researchMode === "mature" ? "mature" : "technology", stamp(), stamp());
   if (!input.autoDiscovered)
     db.prepare("DELETE FROM deleted_technologies WHERE name_key=?").run(nameKey);
   audit(db, "technology", id, "create", { domainId, name });
@@ -689,7 +694,7 @@ export function saveDiscoveryProfile(db: DatabaseSync, input: Row) {
 
 export function applyTechnologyAiAssessment(db: DatabaseSync, input: Row) {
   const technologyId = required(input.technologyId, "技术ID", 100);
-  const current = db.prepare("SELECT stage,definition,leaders_json FROM technologies WHERE id=?")
+  const current = db.prepare("SELECT stage,definition,leaders_json,research_mode FROM technologies WHERE id=?")
     .get(technologyId) as Row | undefined;
   if (!current) throw new Error("技术不存在");
   const cited = (urls: unknown) => Array.isArray(urls)
@@ -701,7 +706,7 @@ export function applyTechnologyAiAssessment(db: DatabaseSync, input: Row) {
   const proposedStage = clean(input.stage, 1);
   const stageUrls = cited(input.stageSourceUrls);
   const nextDefinition = definition.length >= 12 && definitionUrls.length ? definition : String(current.definition || "");
-  const nextStage = /^[A-K]$/.test(proposedStage) && stageUrls.length ? proposedStage : current.stage;
+  const nextStage = current.research_mode === "mature" ? null : /^[A-K]$/.test(proposedStage) && stageUrls.length ? proposedStage : current.stage;
   const sourcedLeaders = Array.isArray(input.leaderHints)
     ? input.leaderHints.map((hint: Row) => ({ name: clean(hint?.name, 120), urls: cited(hint?.sourceUrls) }))
       .filter((hint: {name:string;urls:string[]}) => hint.name && hint.urls.length).slice(0, 20)
@@ -821,8 +826,9 @@ export function saveTechnology(db: DatabaseSync, input: Row) {
   const manualLeaders = Array.isArray(input.leaders)
     ? [...new Set(input.leaders.map((name: unknown) => clean(name, 120)).filter(Boolean))]
     : null;
+  const researchMode = input.researchMode === "mature" || input.researchMode === "technology" ? input.researchMode : current.research_mode;
   db.prepare(
-    `UPDATE technologies SET domain_id=?,name=?,aliases_json=?,definition=?,commercial_status=?,watch_state=?,watch_reason=?,disconfirming_json=?,leaders_json=?,manual_core_leaders_json=?,updated_at=? WHERE id=?`,
+    `UPDATE technologies SET domain_id=?,name=?,aliases_json=?,definition=?,commercial_status=?,watch_state=?,watch_reason=?,disconfirming_json=?,leaders_json=?,manual_core_leaders_json=?,research_mode=?,stage=CASE WHEN ?='mature' THEN NULL ELSE stage END,market_estimate_json=CASE WHEN ?='mature' THEN '{}' ELSE market_estimate_json END,forecast_institution_results_json=CASE WHEN ?='mature' THEN '[]' ELSE forecast_institution_results_json END,updated_at=? WHERE id=?`,
   ).run(
     required(input.domainId ?? current.domain_id, "一级领域ID", 100),
     required(input.name ?? current.name, "技术名称", 120),
@@ -836,6 +842,7 @@ export function saveTechnology(db: DatabaseSync, input: Row) {
     ),
     JSON.stringify(manualLeaders ?? JSON.parse(String(current.leaders_json))),
     manualLeaders === null ? current.manual_core_leaders_json : JSON.stringify(manualLeaders),
+    researchMode, researchMode, researchMode, researchMode,
     stamp(),
     id,
   );
@@ -851,6 +858,7 @@ export function evidenceStance(input: { stance?: unknown; title?: unknown; conte
 }
 
 function remindReverseEvidence(db: DatabaseSync, id: string, technologyId: string, title: string, excerpt: string) {
+  if (db.prepare("SELECT 1 FROM technologies WHERE id=? AND research_mode='mature'").get(technologyId)) return;
   if (db.prepare(`SELECT 1 FROM events ev JOIN evidence source ON source.id=ev.evidence_id
     JOIN evidence current ON current.id=? WHERE ev.technology_id=? AND ev.kind='reverse-evidence' AND source.url=current.url LIMIT 1`)
     .get(id, technologyId)) return;

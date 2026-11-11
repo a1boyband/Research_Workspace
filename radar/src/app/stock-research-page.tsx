@@ -11,6 +11,7 @@ import type { StockQuote } from "@/lib/stock/stock-market";
 import { sortStockQuotes, type QuoteSortKey } from "@/lib/stock/quote-sort";
 import type { StockProfile } from "@/lib/stock/store";
 import { chooseProfile, investmentCandidates as selectInvestmentCandidates } from "@/lib/stock/profile-selection";
+import { quadrantStockName } from "@/lib/stock/quadrant-chart";
 import { portraitGeneratedTime } from "@/lib/v2/portrait-time";
 import { buildDemandMapView } from "@/lib/v2/demand-map";
 import { buildIndustryChainScenes } from "@/lib/v2/industry-chain";
@@ -59,6 +60,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const watchedTechnologies = technologies.filter((item) => item.watch_state === "watched");
   const selectedTechnology = watchedTechnologies.find((item) => item.id === selectedIndustryId) || watchedTechnologies[0];
   const currentId = String(selectedTechnology?.id || "");
+  const mature=selectedTechnology?.research_mode === "mature";
   const industryActors = useMemo(() => {
     try { const row = portraits.find((item) => item.technology_id === currentId); const actors = JSON.parse(String(row?.portrait_json || "{}")).actors; return Array.isArray(actors) ? actors as Row[] : []; }
     catch { return []; }
@@ -80,7 +82,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
     return confirmed ? mergeConfirmedChain(confirmed, generated, Array.isArray(portrait.actors) ? portrait.actors : []) : generated;
   }, [portraits, mapEdits, evidence, currentId, selectedTechnology?.name]);
   const profiles = useMemo(() => data.profiles.filter((item) => item.technologyId === currentId), [data.profiles, currentId]);
-  const investmentCandidates = useMemo(() => selectInvestmentCandidates(profiles), [profiles]);
+  const investmentCandidates = useMemo(() => mature ? profiles : selectInvestmentCandidates(profiles), [profiles,mature]);
   const selectedWinner = profiles.find((item) => item.id === selectedWinnerId);
   const selectedInvestment = investmentCandidates.find((item) => item.id === selectedInvestmentId);
   const historicalQuotes = useMemo(() => {
@@ -118,11 +120,12 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const batchJobs = submittedBatch?.jobIds.map((id) => jobs.find((job) => job.id === id)) || [];
   const batchCompleted = batchJobs.filter((job) => job && !["queued", "running"].includes(String(job.status))).length;
   const batchCurrent = batchJobs.find((job) => job && ["queued", "running"].includes(String(job.status)));
+  const batchCurrentProfile = investmentCandidates.find((item) => item.id === batchCurrent?.subject_id);
   const lastValuationJob = jobs.find((job) => job.kind === "stock-opportunity" && job.subject_id === selectedInvestmentId && data.opportunityActivatedAt && job.created_at >= data.opportunityActivatedAt);
-  const lastOpportunityAnalysis = selectedInvestmentId
-    ? portraitGeneratedTime(data.opportunityResults.filter((item) => item.profileId === selectedInvestmentId)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.updatedAt)
-    : null;
+  const candidateIds = new Set(investmentCandidates.map((item) => item.id));
+  const lastOpportunityAnalysis = portraitGeneratedTime(data.opportunityResults
+    .filter((item) => candidateIds.has(item.profileId))
+    .reduce<string>((latest, item) => item.updatedAt > latest ? item.updatedAt : latest, ""));
   const completedRevision = jobs.slice(0,30).filter((job) => String(job.kind).startsWith("stock-") &&
     !["queued","running"].includes(String(job.status))).map((job) => `${job.id}:${job.status}:${job.updated_at}`).join("|");
   useEffect(() => {
@@ -135,11 +138,11 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   useEffect(() => {
     if (!currentId) return;
     setSelectedWinnerId((previous) => profiles.some((item) => item.id === previous) ? previous :
-      chooseProfile(profiles,
-        window.localStorage.getItem(lastClickedKey(currentId, "winner")))?.id || "");
+      window.localStorage.getItem(lastClickedKey(currentId, "winner")) === "__none__" ? "" :
+        chooseProfile(profiles, window.localStorage.getItem(lastClickedKey(currentId, "winner")))?.id || "");
     setSelectedInvestmentId((previous) => investmentCandidates.some((item) => item.id === previous) ? previous :
-      chooseProfile(investmentCandidates,
-        window.localStorage.getItem(lastClickedKey(currentId, "investment")))?.id || "");
+      window.localStorage.getItem(lastClickedKey(currentId, "investment")) === "__none__" ? "" :
+        chooseProfile(investmentCandidates, window.localStorage.getItem(lastClickedKey(currentId, "investment")))?.id || "");
   }, [currentId, profiles, investmentCandidates]);
   useEffect(() => { setBatchSelectedIds([]); setSubmittedBatch(null); }, [currentId]);
   useEffect(() => { setBatchSelectedIds((ids) => ids.filter((id) => investmentCandidates.some((item) => item.id === id))); }, [investmentCandidates]);
@@ -156,6 +159,20 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
     if (!new URL(window.location.href).searchParams.has("stockTab") && (saved === "quotes" || saved === "winner")) setTab(saved);
   }, []);
   useEffect(() => { window.sessionStorage.setItem("radar-v2-stock-tab", tab); }, [tab]);
+  useEffect(() => {
+    if (tab !== "winner" || !currentId || (!selectedWinnerId && !selectedInvestmentId)) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('dialog,[role="dialog"],[aria-modal="true"]')) return;
+      setSelectedWinnerId("");
+      setSelectedInvestmentId("");
+      window.localStorage.setItem(lastClickedKey(currentId, "winner"), "__none__");
+      window.localStorage.setItem(lastClickedKey(currentId, "investment"), "__none__");
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [tab, currentId, selectedWinnerId, selectedInvestmentId]);
 
   async function run(action: string, payload: Row, success: string) {
     if (busy) return false;
@@ -176,14 +193,16 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const selectWinner = (id: string) => {
     const profile = profiles.find((item) => item.id === id);
     if (!profile) return;
-    setSelectedWinnerId(id);
-    window.localStorage.setItem(lastClickedKey(currentId, "winner"), profile.ticker);
+    const nextId = selectedWinnerId === id ? "" : id;
+    setSelectedWinnerId(nextId);
+    window.localStorage.setItem(lastClickedKey(currentId, "winner"), nextId ? profile.ticker : "__none__");
   };
   const selectInvestment = (id: string) => {
     const profile = investmentCandidates.find((item) => item.id === id);
     if (!profile) return;
-    setSelectedInvestmentId(id);
-    window.localStorage.setItem(lastClickedKey(currentId, "investment"), profile.ticker);
+    const nextId = selectedInvestmentId === id ? "" : id;
+    setSelectedInvestmentId(nextId);
+    window.localStorage.setItem(lastClickedKey(currentId, "investment"), nextId ? profile.ticker : "__none__");
   };
   const toggleBatch = (id: string) => setBatchSelectedIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
   async function analyzeSelected() {
@@ -244,7 +263,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
         {!portraitJob && ["error", "partial", "interrupted"].includes(String(latestJob?.status)) && visibleJobError &&
           <p className="app-winner-job-status error" role="alert">{latestJob?.status === "partial" ? "上次生成部分完成" : "上次生成未完成"}：{visibleJobError}</p>}
       </section>
-      {data.revisions.filter((item) => profiles.some((profile) => profile.id === item.profileId)).length > 0 && <section className="panel">
+      {!mature && data.revisions.filter((item) => profiles.some((profile) => profile.id === item.profileId)).length > 0 && <section className="panel">
         <div className="panel-title"><div><h2>跨象限画像复核</h2><p>新证据建议改变象限时由你决定；同象限内位置变化自动更新。</p></div></div>
         {data.revisions.filter((item) => profiles.some((profile) => profile.id === item.profileId)).map((item) => <div key={item.id} className="v2-stock-revision">
           <strong>{item.proposed.companyName}</strong><span>{item.reason}：{profiles.find((profile) => profile.id === item.profileId)?.quadrant} → {item.proposed.quadrant}</span>
@@ -252,21 +271,21 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
           <button type="button" disabled={Boolean(busy) || portraitRunning} onClick={() => void run("revision.review", { id: item.id, decision: "reject" }, "已保留原画像")}>保留原画像</button>
         </div>)}</section>}
       <section className="panel"><div className="panel-title"><div><h2>{selectedTechnology?.name || "请选择产业方向"} · A 股赢家画像</h2>
-        <p>左图展示技术能力与业务映射；右图按产业机会空间和阶段相对溢价判断，独立展示数据缺口与置信度。</p></div><span>{profiles.length}/20 家公司</span></div>
+        <p>{mature ? "成熟行业不做技术赢家四象限分析；投资机会按成熟行业口径计算。" : "左图展示技术能力与业务映射；右图按产业机会空间和阶段相对溢价判断，独立展示数据缺口与置信度。"}</p></div><span>{profiles.length}/20 家公司</span></div>
         <div className="app-dual-quadrants">
-          <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>技术赢家四象限</h3><p>沪深主板 · 创业板 · 科创板</p></div><span>{profiles.length} 家</span></div>
-            <div className="app-quadrant-content"><WinnerQuadrantMap profiles={profiles} quotes={data.quotes} industryNames={industryNames} onSelect={selectWinner} />
-              {selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} actors={industryActors} scenes={chainScenes} sourceDates={sourceDates} />
+          <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>技术赢家四象限</h3><p>{mature ? "成熟行业不适用" : "沪深主板 · 创业板 · 科创板"}</p></div><span>{mature ? "不适用" : `${profiles.length} 家`}</span></div>
+            <div className="app-quadrant-content"><WinnerQuadrantMap profiles={mature ? [] : profiles} quotes={data.quotes} industryNames={industryNames} selectedId={mature ? "" : selectedWinnerId} onSelect={selectWinner} />
+              {mature ? <div className="app-quadrant-detail app-quadrant-placeholder">成熟行业不进行技术赢家四象限分析。已核实的 A 股公司直接进入投资机会分析。</div>
+                : selectedWinner ? <WinnerProfilePanel profile={selectedWinner} quote={quoteFor(selectedWinner)} actors={industryActors} scenes={chainScenes} sourceDates={sourceDates} />
                 : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分和来源。</div>}</div></section>
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>产业机会空间 · 市场预期计入程度</p></div>
             <div className="app-winner-generate app-opportunity-generate"><button type="button" className="app-action-button app-winner-refresh-button" disabled={Boolean(busy) || opportunityRunning || !batchSelectedIds.length} aria-busy={opportunityRunning}
               onClick={() => void analyzeSelected()}>{busy === "opportunity.analyzeBatch" ? "提交中…" : opportunityRunning ? "逐只分析中…" : `投资机会分析${batchSelectedIds.length ? ` · ${batchSelectedIds.length} 家` : ""}`}</button>
               <small>上次分析：{lastOpportunityAnalysis || "尚未生成"}</small></div></div>
-            {submittedBatch && <div className="research-job-progress" role="status" aria-live="polite"><span>本批已完成 {batchCompleted}/{submittedBatch.jobIds.length} 家{batchCurrent ? ` · 当前：${investmentCandidates.find((item) => item.id === batchCurrent.subject_id)?.companyName || "排队中"}` : ""}</span><progress aria-label="逐只投资机会分析进度" value={batchCompleted} max={submittedBatch.jobIds.length} /></div>}
-            <div className="app-quadrant-content"><FactorQuadrantMap profiles={investmentCandidates} quotes={data.quotes} industryNames={industryNames} data={data} technologyId={currentId} simulatedPrices={simulatedPrices} onSelect={selectInvestment} selectedIds={batchSelectedIds} onToggleBatch={toggleBatch} />
+            {submittedBatch && <div className="research-job-progress" role="status" aria-live="polite"><span>本批已完成 {batchCompleted}/{submittedBatch.jobIds.length} 家{batchCurrent ? ` · 当前：${batchCurrentProfile ? quadrantStockName(batchCurrentProfile, data.quotes, industryNames) : "排队中"}` : ""}</span><progress aria-label="逐只投资机会分析进度" value={batchCompleted} max={submittedBatch.jobIds.length} /></div>}
+            <div className="app-quadrant-content"><FactorQuadrantMap profiles={investmentCandidates} quotes={data.quotes} industryNames={industryNames} data={data} technologyId={currentId} simulatedPrices={simulatedPrices} selectedId={selectedInvestmentId} onSelect={selectInvestment} selectedIds={batchSelectedIds} onToggleBatch={toggleBatch} />
               {selectedInvestment ? <div className="v2-stock-investment-detail">
                 {lastValuationJob?.status === "error" && <small className="v2-stock-gap" role="alert">上次机会分析失败：{lastValuationJob.error}</small>}
-                {selectedValuationJob && <div className="research-job-progress" role="status"><span>已完成 {Number(selectedValuationJob.steps_completed || 0)}/{Number(selectedValuationJob.steps_total || 6)}</span><progress aria-label="机会分析进度" value={Number(selectedValuationJob.steps_completed || 0)} max={Number(selectedValuationJob.steps_total || 6)} /><small>{selectedValuationJob.progress || "机会分析正在执行"}</small></div>}
                 <FactorDetail profile={selectedInvestment} data={data} quote={quoteFor(selectedInvestment)} busy={Boolean(busy) || activeJobs.length > 0}
                   extraGaps={lastValuationJob?.status === "insufficient" && !selectedValuationJob ?
                     [lastValuationJob.error || "上轮未形成可入图结果；请重新运行分析，查看具体缺口。"] : []}

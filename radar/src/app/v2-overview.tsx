@@ -1,89 +1,75 @@
 "use client";
+import { useEffect, useMemo, useState } from "react";
+import type { IndexBar } from "@/lib/v2/market-index";
+import { emotionTemperature, type EmotionDay } from "@/lib/v2/market-emotion";
+import { periodFor, type Occurrence } from "@/lib/v2/task-planner";
+import { rankHeatmapSides } from "@/lib/v2/market-treemap";
+import { overviewAsOf } from "@/lib/v2/overview-date";
+import { HeatChart } from "./capital-flow-page";
+import { TopicTags } from "./cls-telegraph-page";
+import { OverviewTelegraphActions } from "./overview-telegraph-actions";
+import { OverviewIndexChart } from "./overview-index-chart";
+import { loadHeatResult } from "./heat-data";
+import "./cls-telegraph.css";
+import "./overview-a.css";
 
-import { useMemo, useState } from "react";
-import { mergedInformation, mergedMonitoringRows } from "./information-center";
-import { informationDateLabel } from "@/lib/v2/information-date";
+type Row = Record<string, unknown>;
+type HeatItem = {code:string;name:string;group:string;value:number;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null};
+type Telegraph = {id:string;title:string;content:string;url:string;publishedAt:string;level:"A"|"B"|null;categories:string[];subjects:{id:number;name:string}[];images?:string[]};
+function IndustryTiles({items,onSelect}:{items:HeatItem[];onSelect:(item:HeatItem)=>void}){return <div className="oa-industry-tiles" role="group" aria-label="按流通市值从大到小排列的产业板块热力图">{items.map(item=>{const change=item.change||0,intensity=Math.min(1,Math.abs(change)/3),background=change>=0?intensity<.34?"#9e4448":intensity<.67?"#cf4747":"#f44336":intensity<.34?"#365c4b":intensity<.67?"#219c54":"#2fcb60";return <button type="button" key={item.code} style={{background}} onClick={()=>onSelect(item)} title={`${item.name} · ${pct(item.change)} · 流通市值 ${item.floatCap===null?"暂无数据":`${num(item.floatCap/1e8)} 亿元`}`}><strong>{item.name}</strong><span>{pct(item.change)}</span><small>{item.floatCap===null?"—":`${num(item.floatCap/1e8)} 亿`}</small></button>;})}</div>;}
+const num=(v:number|null|undefined)=>v==null||!Number.isFinite(v)?"—":v.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=(v:number|null|undefined)=>v==null||!Number.isFinite(v)?"—":`${v>0?"+":""}${num(v)}%`;
+const moodLabels={hot:"热点",ice:"冰点",neutral:"观察"};
+function TelegraphCard({title,subtitle,items,onNavigate,onSelect}:{title:string;subtitle:string;items:Telegraph[];onNavigate:(view:string)=>void;onSelect:(item:Telegraph)=>void}){return <section className="panel oa-telegraphs"><div className="oa-title"><div><h3>{title}</h3><p>{subtitle}</p></div><button type="button" onClick={()=>onNavigate("电报")}>更多 ↗</button></div><div className="oa-telegraph-list">{items.map(item=><button key={item.id} type="button" className="oa-telegram-row" onClick={()=>onSelect(item)}><time>{new Date(item.publishedAt).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit"})}</time><span><span className={`cls-level ${item.level||"red"}`}>{item.level?`${item.level} 级`:"电报"}</span><strong>{item.title}</strong><p>{item.content||"原文摘要暂缺，请查看来源链接。"}</p><TopicTags subjects={item.subjects}/></span></button>)}</div>{!items.length&&<p className="oa-empty">该日期暂无相关电报</p>}</section>;}
 
-type Row = Record<string, any>;
-const stages = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"];
-const stageNames = ["基础研究", "原理验证", "工程样机", "初步产业验证", "早期商业化", "规模化验证", "规模应用", "产业扩散", "成熟增长", "成熟稳定", "衰退或替代"];
-const stageKey = (value: unknown) => stages.includes(String(value)) ? String(value) : "?";
-const validUrl = (value: unknown) => { try { const url = new URL(String(value)); return ["http:", "https:"].includes(url.protocol) ? url.href : ""; } catch { return ""; } };
-
-export function V2Overview({ data, onNavigate, onTechnology }: {
-  data: { domains: Row[]; technologies: Row[]; evidence: Row[]; legacyInformation: Row[]; events: Row[]; legacyDecisionAlerts: Row[]; rsshubPublicationDates?: Row[] };
-  onNavigate: (view: string) => void;
-  onTechnology: (id: string) => void;
-}) {
-  const [domainId, setDomainId] = useState("");
-  const [stageFilter, setStageFilter] = useState("");
-  const watched = data.technologies.filter((item) => item.watch_state === "watched");
-  const watchedIds = new Set(watched.map((item) => item.id));
-  const nameById = new Map(data.technologies.map((item) => [item.id, item.name]));
-  const information = useMemo(() => {
-    const idByName = new Map(watched.map((item) => [String(item.name), String(item.id)]));
-    return mergedInformation(data).filter((item) => idByName.has(item.technologyName))
-      .map((item): Row => ({ ...item, technology_id: idByName.get(item.technologyName),
-        source_type: item.sourceType, information_date: { value: item.date, origin: item.dateOrigin } }))
-      .sort((a, b) => b.information_date.value.localeCompare(a.information_date.value));
-  }, [data.technologies, data.evidence, data.legacyInformation, data.rsshubPublicationDates]);
-  const infoCount = (id: string) => information.filter((item) => item.technology_id === id).length;
-  const topWatched = [...watched].sort((a, b) => infoCount(b.id) - infoCount(a.id) || a.name.localeCompare(b.name)).slice(0, 5);
-  const alerts = mergedMonitoringRows(data)
-    .filter((item) => !item.read_at && watchedIds.has(item.technology_id))
-    .sort((a, b) => String(b.information_date.value).localeCompare(String(a.information_date.value)));
-  const catalystCount = alerts.filter((item) => item.kind === "catalyst").length;
-  const reassessmentCount = alerts.length - catalystCount;
-  const filtered = data.technologies.filter((item) => (!domainId || item.domain_id === domainId) && (!stageFilter || stageKey(item.stage) === stageFilter));
-  const points = filtered.map((item) => {
-    const index = stages.indexOf(stageKey(item.stage));
-    const count = infoCount(item.id);
-    const hash = [...String(item.id)].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
-    return { item, count, x: Math.max(70, Math.min(580, 70 + (Math.max(0, index) / 10) * 510 + (hash % 7 - 3) * 3)),
-      y: Math.max(55, Math.min(316, 316 - Math.min(count, 10) * 25 + (Math.floor(hash / 7) % 7 - 3) * 4)),
-      radius: item.watch_state === "watched" ? 12 : 9 };
-  });
-  const openTechnology = (id: string) => { onTechnology(id); onNavigate("产业候选池"); };
-  const metrics: Array<[string, number, string]> = [
-    ["待读催化剂", catalystCount, "催化剂监控"],
-    ["待再评估", reassessmentCount, "退出与再评估"],
-    ["E / F 窗口", watched.filter((item) => ["E", "F"].includes(item.stage)).length, "产业候选池"],
-    ["关注产业", watched.length, "产业候选池"],
-  ];
-  return <div className="v2-overview">
-    <div className="overview-daily-intro"><div><span>每日研究入口</span><h2>先处理新信号，再检查产业进展</h2><p>未读监控与新入库论证排在前面；关注产业、生命周期和全局雷达供后续研判。</p></div><div className="overview-daily-actions"><button type="button" onClick={() => onNavigate("市场情绪")}>市场情绪 ↗</button><button type="button" onClick={() => onNavigate("资本流向")}>资本流向 ↗</button></div></div>
-    <div className="stats">{metrics.map(([label, count, target]) => <div className="stat" key={label}><span>{label}</span>
-      <button type="button" className="stat-value" onClick={() => onNavigate(target)}><strong>{count}<small>{label.startsWith("待") ? "条" : "项"}</small></strong></button></div>)}</div>
-    <div className="overview-news-grid">
-      <section className="panel overview-alerts"><div className="panel-title"><div><h2>先读：催化剂与再评估</h2><p>关注产业的未读事件 · 共 {alerts.length} 条</p></div></div>
-        {alerts.slice(0, 6).map((item) => <button type="button" className="overview-alert-item" key={item.id} onClick={() => onNavigate(item.kind === "catalyst" ? "催化剂监控" : "退出与再评估")}><span className="overview-alert-meta"><strong>{item.kind === "catalyst" ? "催化剂" : "退出与再评估"}</strong><span>{nameById.get(item.technology_id) || item.technology_name || "未知产业"}</span><time>{informationDateLabel(item.information_date)}</time></span><strong className="overview-alert-title">{item.title}</strong></button>)}
-        {!alerts.length && <p className="empty">当前没有未读的催化剂或退出再评估消息。</p>}</section>
-      <section className="panel industry-news"><div className="panel-title"><div><h2>再看：最新论证信息</h2><p>关注产业的可追溯资料</p></div><button type="button" className="text-button" onClick={() => onNavigate("信息库")}>查看全部 ↗</button></div>
-        {information.slice(0, 6).map((item) => <article className="news-item" key={item.id}><div className="news-main"><div className="news-meta"><strong>{nameById.get(item.technology_id) || "未知产业"}</strong><span>{item.source_type || item.source_kind || "公开资料"}</span><time>{informationDateLabel(item.information_date)}</time></div><h3>{validUrl(item.url) ? <a href={validUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.title} ↗</a> : item.title}</h3></div></article>)}
-        {!information.length && <p className="empty">观察产业方向后，重要论证信息会显示在这里。</p>}</section>
-    </div>
-    <div className="overview-grid">
-      <section className="panel global-radar-panel"><div className="panel-title"><div><h2>全局技术雷达</h2><p>横轴：生命周期 A–K · 纵轴：已关注方向的重点论证资料数 · 气泡：观察状态</p></div><span>{points.length} 项技术</span></div>
-        <div className="radar-toolbar"><div className="radar-filters"><select aria-label="雷达领域筛选" value={domainId} onChange={(event) => setDomainId(event.target.value)}><option value="">全部领域</option>{data.domains.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select>
-          <select aria-label="雷达阶段筛选" value={stageFilter} onChange={(event) => setStageFilter(event.target.value)}><option value="">全部阶段</option><option value="?">待判断</option>{stages.map((item) => <option key={item}>{item}</option>)}</select></div></div>
-        <div className="radar-canvas"><svg className="radar-svg" viewBox="0 0 640 390" role="img" aria-label="产业方向生命周期与重点论证资料数分布">
-          <rect className="radar-plot-bg" x="58" y="27" width="532" height="311" rx="8" />
-          {[70,172,274,376,478,580].map((x) => <line key={x} className="radar-grid-line" x1={x} x2={x} y1="36" y2="330" />)}
-          {[66,141,216,291].map((y) => <line key={y} className="radar-grid-line" x1="64" x2="586" y1={y} y2={y} />)}
-          <text className="radar-zone-label" x="82" y="52">重点信息多 · 早期研究</text><text className="radar-zone-label" x="400" y="52">重点信息多 · 规模应用</text>
-          <text className="radar-axis-label" x="64" y="365">A · 早期</text><text className="radar-axis-label" x="510" y="365">K · 后期</text>
-          {points.map(({item,x,y,radius,count}) => <g key={item.id} className="radar-bubble" role="button" tabIndex={0} aria-label={`${item.name}，${item.stage || "待判断"}阶段，重点论证${count}项，查看产业方向`}
-            onClick={() => openTechnology(item.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openTechnology(item.id); } }}>
-            <circle cx={x} cy={y} r={radius + 5} fill="transparent" /><circle cx={x} cy={y} r={radius} fill={item.watch_state === "watched" ? "#287d65" : "#9caaa4"} /><text x={x} y={y} textAnchor="middle" dominantBaseline="central">{stageKey(item.stage)}</text><title>{item.name} · {count} 项重点论证</title></g>)}</svg>
-          {!points.length && <p className="radar-empty">当前筛选下没有产业方向。</p>}</div>
-        <p className="v2-overview-note">v2 尚无 v1 的市场空间评分；纵轴改用当前已关注方向的可追溯重点资料数，未关注方向显示在底部。</p>
-      </section>
-      <section className="panel"><div className="panel-title"><h2>关注技术窗口</h2><span>已关注 {watched.length} 项 · 论证资料 Top 5</span></div>
-        {topWatched.map((item) => <button type="button" className="opportunity" key={item.id} onClick={() => openTechnology(item.id)}><span className={`rank stage-${item.stage || "unknown"}`}>{item.stage || "?"}</span><div><h3>{item.name}</h3><p>{(() => { try { return JSON.parse(item.candidate_outlook_json || "{}").nextGate?.criterion || "等待下一阶段可核验进展"; } catch { return "等待下一阶段可核验进展"; } })()}</p></div><strong>{infoCount(item.id)}<small>项资料</small></strong></button>)}
-        {!topWatched.length && <p className="empty">尚未关注产业方向，请在产业候选池选择观察。</p>}</section>
-    </div>
-    <section className="panel"><div className="panel-title"><div><h2>A–K 技术生命周期</h2><p>当前产业方向的最新阶段判断</p></div><span>{data.technologies.length} 项产业方向</span></div>
-      <div className="stage-grid">{["?", ...stages].map((stage, index) => <div className={`stage-card ${["E", "F"].includes(stage) ? "highlight" : ""}`} key={stage}><strong>{stage}</strong><h3>{stage === "?" ? "待判断" : stageNames[index - 1]}</h3>
-        {data.technologies.filter((item) => stageKey(item.stage) === stage).map((item) => <button type="button" key={item.id} onClick={() => openTechnology(item.id)}>{item.name} ↗</button>)}</div>)}</div></section>
-  </div>;
+export function V2Overview({data,onNavigate,journalIndustries,onAddTopics}:{data:{routes?:Row[];domains:Row[];technologies:Row[]};onNavigate:(view:string)=>void;onTechnology:(id:string)=>void;journalIndustries:{id:string;name:string}[];onAddTopics:(payload:{domainId:string;topics:{id:number;name:string}[]})=>Promise<boolean>}){
+ const [market,setMarket]=useState<Record<string,IndexBar[]>>({}),[emotion,setEmotion]=useState<EmotionDay|null>(null);
+ const [indexCode,setIndexCode]=useState<"000001.SH"|"399006.SZ">("000001.SH");
+ const [industry,setIndustry]=useState<HeatItem[]>([]),[stocks,setStocks]=useState<HeatItem[]>([]);
+ const [selectedSector,setSelectedSector]=useState<HeatItem|null>(null),[stockBusy,setStockBusy]=useState(false);
+ const [minCapDraft,setMinCapDraft]=useState(""),[minCap,setMinCap]=useState(0);
+ useEffect(()=>{const saved=window.localStorage.getItem("radar.overview.minFloatCapYi");if(saved!==null){const value=Number(saved);if(Number.isFinite(value)&&value>=0&&value<=100000){setMinCapDraft(saved);setMinCap(value);}}},[]);
+ const [tasks,setTasks]=useState<Occurrence[]>([]),[telegraphs,setTelegraphs]=useState<Telegraph[]>([]);
+ const [selectedTelegraph,setSelectedTelegraph]=useState<Telegraph|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState("");
+ const [asOf,setAsOf]=useState(overviewAsOf),[industryDate,setIndustryDate]=useState<string|null>(null),[stockDate,setStockDate]=useState<string|null>(null);
+ const [industryMissing,setIndustryMissing]=useState(false),[stockMissing,setStockMissing]=useState(false);
+ const [refresh,setRefresh]=useState(0),[heatSide,setHeatSide]=useState<"up"|"down">("up"),[busy,setBusy]=useState(false),[heatError,setHeatError]=useState(""),[todoError,setTodoError]=useState("");
+ useEffect(()=>{const timer=window.setInterval(()=>setAsOf(overviewAsOf()),30000);return()=>window.clearInterval(timer);},[]);
+ useEffect(()=>{let active=true;const end=asOf,start=new Date(Date.parse(`${end}T00:00:00Z`)-3653*86400000).toISOString().slice(0,10);
+  const get=async(url:string)=>{const r=await fetch(url,{cache:"no-store"});const body=await r.json();if(!r.ok)throw Error(body.error||"数据读取失败");return body;};
+  for(const code of ["000001.SH","399006.SZ"])void get(`/api/v2/market-index?code=${code}&start=${start}&end=${end}`).then(d=>{if(active&&Array.isArray(d.bars))setMarket(v=>({...v,[code]:d.bars}));}).catch(()=>{});
+  void get("/api/v2/market-emotion").then(d=>{if(active)setEmotion(d.days?.find((day:EmotionDay)=>day.date<=asOf)||null);}).catch(()=>{});
+  void get("/api/v2/task-planner").then(d=>{if(active)setTasks(Array.isArray(d.items)?d.items:[]);}).catch(e=>{if(active)setTodoError(String(e));});
+  setTelegraphs([]);void get(`/api/v2/cls-telegraph?date=${asOf}`).then(d=>{if(active)setTelegraphs(Array.isArray(d.items)?d.items:[]);}).catch(()=>{});
+  const query=new URLSearchParams({kind:"industry",period:"day",metric:"change",top:"240",category:"industry",asOf,refresh:String(refresh)});
+  setBusy(true);setIndustry([]);setIndustryMissing(false);setHeatError("");void loadHeatResult<{items:HeatItem[];marketDate?:string|null;snapshotMissing?:boolean}>(query,refresh).then(result=>{if(active){setIndustry(result.items||[]);setIndustryDate(result.marketDate||null);setIndustryMissing(Boolean(result.snapshotMissing));}}).catch(()=>{if(active)setHeatError("产业板块行情暂不可用，请稍后刷新。");}).finally(()=>{if(active)setBusy(false);});
+  return()=>{active=false;};},[refresh,asOf]);
+ useEffect(()=>{let active=true;const query=new URLSearchParams({kind:"stock",period:"day",metric:"change",top:"240",category:"industry",asOf,refresh:String(refresh)});if(selectedSector)query.set("sector",selectedSector.code);else if(minCap>0)query.set("minFloatCap",String(minCap));setStockBusy(true);setStocks([]);setStockMissing(false);void loadHeatResult<{items:HeatItem[];marketDate?:string|null;snapshotMissing?:boolean}>(query,refresh).then(result=>{if(active){setStocks(result.items||[]);setStockDate(result.marketDate||null);setStockMissing(Boolean(result.snapshotMissing));}}).catch(()=>{if(active)setHeatError("个股行情暂不可用，请稍后刷新。");}).finally(()=>{if(active)setStockBusy(false);});return()=>{active=false;};},[refresh,asOf,selectedSector?.code,minCap]);
+ const today=asOf,week=periodFor("weekly",asOf),monthEnd=periodFor("monthly",asOf).end;
+ const todayTasks=useMemo(()=>tasks.filter(x=>x.kind==="daily"||x.kind==="once"&&x.due===today||x.kind==="weekly"&&week.end===today||x.kind==="monthly"&&monthEnd===today).sort((a,b)=>a.title.localeCompare(b.title,"zh-CN")),[tasks,today,week.end,monthEnd]);
+ const weekTasks=useMemo(()=>tasks.filter(x=>x.kind==="weekly"&&week.end!==today||x.kind==="once"&&x.due>=week.start&&x.due<=week.end&&x.due!==today||x.kind==="monthly"&&monthEnd>=week.start&&monthEnd<=week.end&&monthEnd!==today).sort((a,b)=>a.title.localeCompare(b.title,"zh-CN")),[tasks,week.start,week.end,today,monthEnd]);
+ const followedIds=useMemo(()=>new Set((data.routes||[]).filter(x=>x.enabled===true||Number(x.enabled)===1).map(x=>/^\/cls\/subject\/(\d+)$/.exec(String(x.path))?.[1]).filter(Boolean)),[data.routes]);
+ const followed=telegraphs.filter(x=>x.subjects.some(s=>followedIds.has(String(s.id)))),redA=telegraphs.filter(x=>x.level==="A"&&x.categories.includes("red"));
+ const index=(code:string)=>{const bars=market[code]||[],last=bars.at(-1),previous=bars.at(-2);return {bars,last,change:last&&previous?.close?(last.close/previous.close-1)*100:null};};
+ const sh=index("000001.SH"),cy=index("399006.SZ"),mood=emotion?emotionTemperature(emotion):null;
+ const industryItems=useMemo(()=>rankHeatmapSides(industry,x=>x.change,10).filter(x=>heatSide==="up"?(x.change||0)>0:(x.change||0)<0).sort((a,b)=>(b.floatCap??-1)-(a.floatCap??-1)||a.name.localeCompare(b.name,"zh-CN")),[industry,heatSide]);
+ const stockItems=useMemo(()=>rankHeatmapSides(stocks,x=>x.change,10).filter(x=>heatSide==="up"?(x.change||0)>0:(x.change||0)<0),[stocks,heatSide]);
+ useEffect(()=>{if(!selectedTelegraph)return;const controller=new AbortController();setDetailLoading(true);setDetailError("");void fetch(`/api/v2/cls-telegraph?mode=detail&id=${encodeURIComponent(selectedTelegraph.id)}`,{signal:controller.signal,cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"详情读取失败");return d.item as Telegraph;}).then(item=>{if(!controller.signal.aborted)setSelectedTelegraph(item);}).catch(e=>{if(!controller.signal.aborted)setDetailError(e instanceof Error?e.message:String(e));}).finally(()=>{if(!controller.signal.aborted)setDetailLoading(false);});return()=>controller.abort();},[selectedTelegraph?.id]);
+ useEffect(()=>{if(!selectedTelegraph)return;const key=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!document.querySelector(".oa-action-backdrop,.cls-journal-backdrop"))setSelectedTelegraph(null);};document.addEventListener("keydown",key);return()=>document.removeEventListener("keydown",key);},[selectedTelegraph?.id]);
+ return <div className="v2-overview oa-page">
+  <header className="oa-header"><div><span>MARKET OVERVIEW</span><h2>市场全景</h2><p>每日先看市场，再安排研究任务</p></div><button type="button" onClick={()=>setRefresh(Date.now())}>刷新行情 ↻</button></header>
+  <div className="oa-metrics">{[["上证指数",sh],["创业板指",cy]].map(([title,row])=>{const v=row as ReturnType<typeof index>;return <article className="oa-metric" key={String(title)}><span>{title as string}</span><div className="oa-metric-values"><strong>{num(v.last?.close)}</strong><strong className={Number(v.change)>=0?"oa-rise":"oa-fall"}>{pct(v.change)}</strong></div><small>{v.last?.date||"行情待更新"}</small></article>;})}
+   <button className="oa-metric" type="button" onClick={()=>onNavigate("市场情绪")}><span>涨停 / 跌停</span><strong>{emotion?`${emotion.limitUp} / ${emotion.limitDown}`:"—"}</strong><small>{emotion?.date||"暂无记录"}</small></button>
+   <button className="oa-metric" type="button" onClick={()=>onNavigate("市场情绪")}><span>最高连板</span><strong>{emotion?.maxStreak??"—"}</strong><small>炸板 {emotion?.failedLimit??"—"} 家</small></button>
+   <button className="oa-metric" type="button" onClick={()=>onNavigate("市场情绪")}><span>市场情绪</span><strong className={mood?`oa-mood oa-mood-${mood}`:""}>{mood?moodLabels[mood]:"—"}</strong><small>{emotion?.date||"暂无记录"}</small></button>
+  </div>
+  <div className="oa-layout">
+   <section className="panel oa-index"><div className="oa-title"><div><h3>大盘趋势</h3><p>截至 {asOf} · 历史日 K、成交量与 MA5 / MA10 / MA20 / MA60</p></div><button type="button" onClick={()=>onNavigate("行情手记")}>更多 ↗</button></div><div className="oa-index-switch" role="group" aria-label="选择大盘指数"><button type="button" aria-pressed={indexCode==="000001.SH"} onClick={()=>setIndexCode("000001.SH")}>上证指数</button><button type="button" aria-pressed={indexCode==="399006.SZ"} onClick={()=>setIndexCode("399006.SZ")}>创业板指</button></div><div className="oa-index-current"><strong>{indexCode==="000001.SH"?"上证指数":"创业板指"}</strong><span>{num(indexCode==="000001.SH"?sh.last?.close:cy.last?.close)} · <em className={Number(indexCode==="000001.SH"?sh.change:cy.change)>=0?"oa-rise":"oa-fall"}>{pct(indexCode==="000001.SH"?sh.change:cy.change)}</em></span></div><OverviewIndexChart bars={indexCode==="000001.SH"?sh.bars:cy.bars}/></section>
+   <section className="panel oa-todo"><div className="oa-title"><div><h3>待办</h3><p>{asOf} 今日 {todayTasks.length} 项 · 本周其他 {weekTasks.length} 项</p></div><button type="button" onClick={()=>onNavigate("待办管理")}>创建待办 ↗</button></div><div className="oa-todo-groups"><div className="oa-todo-list"><strong>今日待办</strong>{todayTasks.map(x=><label key={`${x.id}/${x.period}`}><input type="checkbox" disabled readOnly aria-label="待办标记"/><span>{x.title}</span><time>{x.kind==="once"?x.due:x.kind==="daily"?"每日":x.kind==="weekly"?"每周":"每月"}</time></label>)}{!todayTasks.length&&<p className="oa-empty">今日没有待办</p>}</div><div className="oa-todo-list"><strong>本周待办</strong>{weekTasks.map(x=><label key={`${x.id}/${x.period}`}><input type="checkbox" disabled readOnly aria-label="待办标记"/><span>{x.title}</span><time>{x.kind==="once"?x.due:x.kind==="daily"?"每日":x.kind==="weekly"?"每周":"每月"}</time></label>)}{!weekTasks.length&&<p className="oa-empty">本周没有其他待办</p>}</div></div>{todoError&&<p className="oa-error" role="alert">{todoError}</p>}</section>
+   <section className="panel oa-treemap"><div className="oa-title"><div><h3>今日产业板块热力图</h3><p>{heatSide==="up"?"涨幅":"跌幅"} Top 10 · 等面积 · 按流通市值排列 · 行情 {industryDate||asOf}</p></div><button type="button" onClick={()=>onNavigate("资本流向")}>查看市场热力图 ↗</button></div><div className="oa-heat-controls"><label className="oa-heat-switch">涨幅 <input type="checkbox" role="switch" aria-label="切换今日热力图涨幅或跌幅" checked={heatSide==="down"} onChange={e=>setHeatSide(e.target.checked?"down":"up")}/> 跌幅</label></div><div className="oa-heat-wrap"><IndustryTiles items={industryItems} onSelect={item=>setSelectedSector(current=>current?.code===item.code?null:item)}/>{!industryItems.length&&<p className="oa-heat-empty">{busy?"正在获取板块行情…":industryMissing?"前一交易日收盘快照尚未采集":"暂无可用板块行情"}</p>}</div></section>
+   <section className="panel oa-treemap"><div className="oa-title"><div><h3>今日个股热力图</h3><p>{selectedSector?`${selectedSector.name}成分股`:`全市场个股${minCap?` · 流通市值 ${minCap} 亿以上`:""}`} · {heatSide==="up"?"涨幅":"跌幅"} Top 10 · 面积按流通市值 · 行情 {stockDate||asOf}</p></div>{selectedSector?<button type="button" onClick={()=>setSelectedSector(null)}>清除板块 ×</button>:<button type="button" onClick={()=>onNavigate("资本流向")}>查看市场热力图 ↗</button>}</div><form className="oa-cap-filter" onSubmit={event=>{event.preventDefault();const value=Math.max(0,Math.min(100000,Number(minCapDraft)||0));setMinCap(value);setMinCapDraft(String(value));window.localStorage.setItem("radar.overview.minFloatCapYi",String(value));}}><label htmlFor="oa-min-cap">最低流通市值</label><input id="oa-min-cap" type="number" min="0" max="100000" step="1" value={minCapDraft} onChange={event=>setMinCapDraft(event.target.value)} placeholder="如 100" disabled={Boolean(selectedSector)}/><span>亿元</span><button type="submit" disabled={Boolean(selectedSector)}>筛选</button>{selectedSector&&<small>板块内按涨跌幅取 Top 10</small>}</form><div className="oa-heat-wrap"><HeatChart items={stockItems} kind="stock" metric="change" area="float" onSelect={()=>onNavigate("资本流向")}/>{!stockItems.length&&<p className="oa-heat-empty">{stockBusy?"正在获取个股行情…":stockMissing?"前一交易日收盘快照尚未采集":"当前板块暂无对应个股"}</p>}</div>{heatError&&<p className="oa-error" role="status">{heatError}</p>}</section>
+   <div className="oa-telegraph-pair"><TelegraphCard title="关注话题电报" subtitle={`已关注话题 · ${asOf} 电报`} items={followed} onNavigate={onNavigate} onSelect={setSelectedTelegraph}/><TelegraphCard title="加红 A 类电报" subtitle={`财联社加红 · A 类 · ${asOf}`} items={redA} onNavigate={onNavigate} onSelect={setSelectedTelegraph}/></div>
+  </div>
+  {selectedTelegraph&&<div className="cls-drawer-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setSelectedTelegraph(null);}}><aside className="cls-drawer oa-detail-drawer" role="dialog" aria-modal="true" aria-labelledby="oa-detail-title"><div className="cls-drawer-head"><h3 id="oa-detail-title">电报详情</h3><button type="button" autoFocus aria-label="关闭电报详情" onClick={()=>setSelectedTelegraph(null)}>×</button></div><article className="cls-detail"><div className="cls-detail-meta"><span>TELEGRAPH DETAIL / 电报详情</span><span className={`cls-level ${selectedTelegraph.level||"red"}`}>{selectedTelegraph.level?`${selectedTelegraph.level} 级`:"电报"}</span></div><OverviewTelegraphActions key={selectedTelegraph.id} item={selectedTelegraph} domains={data.domains.map(row=>({id:String(row.id),name:String(row.name)}))} technologies={data.technologies.map(row=>({id:String(row.id),name:String(row.name),domain_id:String(row.domain_id)}))} journalIndustries={journalIndustries} onAddTopics={onAddTopics}/><h3>{selectedTelegraph.title}</h3><p className="cls-source">发布时间 · {new Date(selectedTelegraph.publishedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})}　|　来源 · 财联社，经本机采集服务获取</p><div className="cls-copy">{selectedTelegraph.content||"该订阅条目没有提供正文，请点击原文链接阅读。"}</div>{selectedTelegraph.images?.length?<div className="cls-detail-images">{selectedTelegraph.images.map((_,i)=><img key={i} src={`/api/v2/cls-telegraph?mode=image&id=${encodeURIComponent(selectedTelegraph.id)}&index=${i}`} alt={`${selectedTelegraph.title}附图 ${i+1}`} loading="lazy"/>)}</div>:null}{detailLoading&&<p role="status">正在补全原文…</p>}{detailError&&<p className="cls-detail-warning" role="status">原文更新暂不可用：{detailError}。可通过下方原文链接查看。</p>}<div className="cls-detail-section"><h4>财联社话题</h4><TopicTags subjects={selectedTelegraph.subjects} linked/><div id="oa-topic-action"/></div><div className="cls-detail-section"><h4>来源与研究状态</h4><p>分类和等级来自财联社原始数据；该电报尚未经过本系统事实核验或产业证据研判。</p><a href={selectedTelegraph.url} target="_blank" rel="noopener noreferrer">查看财联社原文 ↗</a></div></article></aside></div>}
+ </div>;
 }

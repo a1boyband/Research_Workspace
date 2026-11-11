@@ -3,6 +3,7 @@ import { request } from "node:https";
 import { isIP } from "node:net";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { assertJobActive, jobSignal } from "./ai-runtime";
+import { extractArticleDates } from "./article-publication-date";
 
 const MAX_HTML_BYTES = 2_000_000;
 const MAX_PDF_BYTES = 15_000_000;
@@ -104,11 +105,17 @@ function publicIPv4(address: string) {
 export async function checkPublicInformationUrl(input: string) {
   assertJobActive();
   const url = new URL(publicInformationUrl(input));
-  return fetchPublicInformationUrl(url, 0);
+  return fetchPublicInformationUrl(url, 0, false);
 }
 
-function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title: string; content: string }> {
-  return new Promise<{ title: string; content: string }>((resolve, reject) => {
+/** The date backfill needs the original markup; ordinary research fetches keep returning text only. */
+export async function checkPublicInformationPage(input: string) {
+  assertJobActive();
+  return fetchPublicInformationUrl(new URL(publicInformationUrl(input)), 0, true);
+}
+
+function fetchPublicInformationUrl(url: URL, redirects: number, includeHtml: boolean): Promise<{ title: string; content: string; html?: string; publishedAt?: string }> {
+  return new Promise<{ title: string; content: string; html?: string; publishedAt?: string }>((resolve, reject) => {
     const req = request(
       url,
       {
@@ -141,7 +148,7 @@ function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title
           if (!location || redirects >= 3) { reject(new Error("URL 重定向次数过多或缺少目标")); return; }
           try {
             const redirected = new URL(publicInformationUrl(new URL(location, url).toString()));
-            fetchPublicInformationUrl(redirected, redirects + 1).then(resolve, reject);
+            fetchPublicInformationUrl(redirected, redirects + 1, includeHtml).then(resolve, reject);
           } catch (error) { reject(error); }
           return;
         }
@@ -178,7 +185,10 @@ function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title
           if (pdfCandidate) {
             const bytes = Buffer.concat(chunks);
             if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") { reject(new Error("URL 未返回有效 PDF")); return; }
-            extractPdfText(bytes).then((content) => resolve({ title: "", content }), reject);
+            extractPdfText(bytes).then((content) => {
+              const dates = extractArticleDates({ content, url: url.toString() });
+              resolve({ title: "", content, ...(dates.publication.date ? { publishedAt: dates.publication.date } : {}) });
+            }, reject);
             return;
           }
           let html: string;
@@ -204,7 +214,9 @@ function fetchPublicInformationUrl(url: URL, redirects: number): Promise<{ title
             reject(new Error("未取得可用正文"));
             return;
           }
-          resolve({ title, content });
+          const dates = extractArticleDates({ html, content, url: url.toString() });
+          const result = { title, content, ...(dates.publication.date ? { publishedAt: dates.publication.date } : {}) };
+          resolve(includeHtml ? { ...result, html } : result);
         });
         response.on("error", reject);
       },

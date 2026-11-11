@@ -8,7 +8,7 @@ export type Participant = {
   scope: string;
   sourceUrls: string[];
   status: "sourced" | "manual" | "candidate" | "carried_forward";
-  importance?: "L1" | "L2" | "L3";
+  importance?: "L1" | "L2" | "L3" | "L4";
 };
 export type ParticipantTier = { level: "L1" | "L2" | "L3" | "L4" | "L5" | "L6" | "L7" | "L8" | "L9" | "L10"; title: string; focus: string; companies: Participant[] };
 
@@ -74,7 +74,7 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
       scope: primary ? String(primary.segment || primary.role || "目标路线待核验") : "附件建议观察；当前画像缺少角色证据",
       sourceUrls: [...new Set(sourced.flatMap((row) => urls(row.sourceUrls)))],
       status: primary ? primary.reviewState === "carried_forward" ? "carried_forward" : "sourced" : "candidate",
-      importance: ["L1", "L2", "L3"].includes(String(primary?.participantLevel)) ? primary?.participantLevel : level === "L1" ? "L1" : level === "L2" ? "L2" : "L3",
+      importance: ["L1", "L2", "L3", "L4"].includes(String(primary?.participantLevel)) ? primary?.participantLevel : "L4",
     };
   };
   const inLevel = (level: ParticipantTier["level"]) => [...byCompany.entries()]
@@ -95,5 +95,5 @@ export function buildParticipantTiers(name: string, leaders: CandidateLeader[], 
       ...(glass ? ["沃格光电"].filter((item) => !hasRole(item)).map((item) => actor(item, "L3")) : []),
     ]) },
   ];
-  return tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company, importance: company.importance || tier.level as Participant["importance"] })) }));
+  return tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company, importance: company.importance || "L4" })) }));
 }

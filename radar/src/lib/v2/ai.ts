@@ -1,3 +1,4 @@
+import { modelForTask } from "./model-routing";
 import {
   createCipheriv,
   createDecipheriv,
@@ -273,6 +274,7 @@ export async function searchWithResponses(db: DatabaseSync, profile: Profile, qu
   if (!query.trim() || query.length > 128) throw new Error("搜索词应为 1–128 字符");
   const id = randomUUID();
   const request = {
+    // Web search is a high-volume retrieval task; route it through the configured task model (Luna).
     model: profile.taskModel,
     instructions: "必须调用 web_search 搜索实时网页。只输出 JSON，逐条列出实际搜索结果，不得编造来源 URL 或将推断当成原文。",
     input: `检索：${query}。返回最多 5 条与问题相关的网页线索，格式：{"results":[{"title":"","url":"https://","summary":"与检索词直接相关的简短事实摘要","date":"YYYY-MM-DD或空字符串"}]}。URL 必须来自刚执行的搜索。`,
@@ -429,20 +431,20 @@ export async function askModelWithWebSearch(db: DatabaseSync, profile: Profile, 
 }
 export async function askModel(
   db: DatabaseSync, profile: Profile, kind: string, prompt: string,
-  jobId?: string, taskModel = false, validate?: (value: Row) => boolean,
+  jobId?: string, validate?: (value: Row) => boolean,
 ) {
   const job = jobId ? db.prepare("SELECT kind,subject_id FROM ai_jobs WHERE id=?").get(jobId) as Row | undefined : undefined;
   assertJobActive();
   const call = async () => {
-    try { return await askModelUncached(db,profile,kind,prompt,jobId,taskModel); }
+    try { return await askModelUncached(db,profile,kind,prompt,jobId); }
     catch (error) {
       if (!/模型未返回可解析 JSON|模型返回的 JSON 不完整或格式错误/.test(String(error))) throw error;
       assertJobActive();
-      return askModelUncached(db,profile,kind,`${prompt}\n上次输出无法解析为JSON。仅修正格式，返回一个完整JSON对象，不输出Markdown或说明；不可编造缺失事实。`,jobId,taskModel);
+      return askModelUncached(db,profile,kind,`${prompt}\n上次输出无法解析为JSON。仅修正格式，返回一个完整JSON对象，不输出Markdown或说明；不可编造缺失事实。`,jobId);
     }
   };
   if (!job || !validate) return call();
-  return cachedAnalysis(db, profile, `checkpoint:${kind}`, `${job.kind}:${job.subject_id}:${taskModel}:${inputHash(prompt)}`,
+  return cachedAnalysis(db, profile, `checkpoint:${kind}`, `${job.kind}:${job.subject_id}:${modelForTask(profile, kind)}:${inputHash(prompt)}`,
     prompt, call, 1, validate);
 }
 async function askModelUncached(
@@ -451,10 +453,9 @@ async function askModelUncached(
   kind: string,
   prompt: string,
   jobId?: string,
-  taskModel = false,
 ) {
   const id = randomUUID();
-  const model = taskModel ? profile.taskModel : profile.model;
+  const model = modelForTask(profile, kind);
   const request = {
     model,
     instructions: kind === "technology-l1-screen"

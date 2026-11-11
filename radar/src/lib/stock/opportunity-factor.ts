@@ -1,6 +1,10 @@
 /** V6.5: model-scored node capability with an explicit neutral fallback. */
-export const FACTOR_VERSION = "opportunity-factor-v6.5";
-export type OpportunitySettings = { technologyId: string; expectation: number; windowDays: number; updatedAt: string };
+export const FACTOR_VERSION = "opportunity-factor-v6.6";
+export type ResearchMode = "technology" | "mature";
+// V6.6 added the mature-industry branch; the technology calculation stayed at V6.5.
+export const compatibleFactorVersion = (version: string, mode: ResearchMode) =>
+  version === FACTOR_VERSION || (mode === "technology" && version === "opportunity-factor-v6.5");
+export type OpportunitySettings = { technologyId: string; expectation: number; windowDays: number; updatedAt: string; researchMode?: ResearchMode };
 export type DailyPrice = { date: string; close: number };
 export type Association = { date: string; description: string; sourceUrl: string; quote: string };
 export type FactorPricing = { baselineStart: string; baselineEnd: string; asOf: string; sampleCount: number;
@@ -13,17 +17,18 @@ export type FactorPricing = { baselineStart: string; baselineEnd: string; asOf: 
   requestedStartDate?: string; benchmarkFirstDate?: string | null; startDateMode?: "manual" | "index-first" | "stock-first" | "association-window" };
 export type StageReference = { factor: number; count: number; calibrated: boolean; sampleIds: string[] };
 export type FactorRecord = { version: typeof FACTOR_VERSION; profileId: string; technologyId: string; ticker: string;
-  companyName: string; product: string; stage: string | null; stageAssumption?: "A" | null; importance: "L1" | "L2" | "L3" | null;
+  researchMode?: ResearchMode;
+  companyName: string; product: string; stage: string | null; stageAssumption?: "A" | null; importance: "L1" | "L2" | "L3" | "L4" | null;
   breadth: number | null; criticality: number | null; criticalitySource?: "model" | "default"; chainExplanation: string; chainNodes: string[];
   association: Association | null; pricing: FactorPricing | null;
   stageReference: StageReference; gaps: string[]; sourceUrls: string[]; updatedAt: string;
   inputFingerprint: string; windowDays: number; startDateOverride?: string | null; model: string; contextChanged?: boolean; ruleChanged?: boolean; skillHash?: string };
 export const neutralStage: StageReference = { factor: 1, count: 0, calibrated: false, sampleIds: [] };
-export const defaultOpportunitySettings = (technologyId: string): OpportunitySettings => ({ technologyId, expectation: 50, windowDays: 365, updatedAt: "" });
+export const defaultOpportunitySettings = (technologyId: string, researchMode: ResearchMode = "technology"): OpportunitySettings => ({ technologyId, expectation: researchMode === "mature" ? 30 : 50, windowDays: researchMode === "mature" ? 730 : 365, updatedAt: "", researchMode });
 export function validateOpportunitySettings(a: unknown, x: unknown) {
   if (typeof a !== "number" || !Number.isFinite(a) || a < 0 || a > 100 ||
-    typeof x !== "number" || !Number.isInteger(x) || x < 20 || x > 730)
-    throw new Error("产业预期须为 0–100 分，历史窗口须为 20–730 个自然日");
+    typeof x !== "number" || !Number.isInteger(x) || x < 20 || x > 3653)
+    throw new Error("产业预期须为 0–100 分，历史窗口须为 20–3653 个自然日");
   return { expectation: a, windowDays: x };
 }
 export const median = (values: number[]) => { const sorted = [...values].sort((a,b)=>a-b); const m = Math.floor(sorted.length / 2);
@@ -40,11 +45,15 @@ export class StartDateBeforeIndustryError extends Error {}
 const validPrices = (rows: DailyPrice[]) => [...new Map(rows.filter(r=> /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Number.isFinite(r.close) && r.close > 0)
   .map(r=>[r.date,r])).values()].sort((a,b)=>a.date.localeCompare(b.date));
 
-export function factorBaselineDate(associationDate: string, windowDays: number, indexFirstDates: string[], startDateOverride: string | null = null) {
+export function factorBaselineDate(associationDate: string, windowDays: number, indexFirstDates: string[], startDateOverride: string | null = null, researchMode: ResearchMode = "technology") {
   validateOpportunitySettings(50,windowDays);
   const start=new Date(`${associationDate}T00:00:00Z`);
   if(Number.isNaN(start.getTime()))throw new Error("关联日期无效");
-  start.setUTCDate(start.getUTCDate()-windowDays);
+  if (researchMode === "mature" && windowDays === 730) {
+    const month=start.getUTCMonth();
+    start.setUTCFullYear(start.getUTCFullYear()-2);
+    if(start.getUTCMonth()!==month)start.setUTCDate(0);
+  } else start.setUTCDate(start.getUTCDate()-windowDays);
   const windowStart=start.toISOString().slice(0,10);
   const indexFirst=indexFirstDates.reduce<string|null>((latest,value)=>value && (!latest||value>latest)?value:latest,null);
   const manual=validateStartDate(startDateOverride);
@@ -56,13 +65,13 @@ export function factorBaselineDate(associationDate: string, windowDays: number, 
 
 /** Use each series' nearest available baseline and latest available close. */
 export function priceComparison(stock: DailyPrice[], market: DailyPrice[], industry: DailyPrice[] | DailyPrice[][], associationDate: string,
-  windowDays: number, benchmark: { id: string; name: string } | { id: string; name: string }[] | null, sourceUrls: string[], today = new Date(), startDateOverride: string | null = null): FactorPricing {
+  windowDays: number, benchmark: { id: string; name: string } | { id: string; name: string }[] | null, sourceUrls: string[], today = new Date(), startDateOverride: string | null = null, researchMode: ResearchMode = "technology"): FactorPricing {
   validateOpportunitySettings(50, windowDays);
   const bars = validPrices(stock).filter(r=>r.date<=today.toISOString().slice(0,10));
   const marketBars=validPrices(market);
   const benchmarks=benchmark ? Array.isArray(benchmark)?benchmark:[benchmark] : [];
   const industrySeries=benchmarks.map((_,i)=>validPrices(Array.isArray(industry[0])?(industry as DailyPrice[][])[i]||[]:industry as DailyPrice[]));
-  const planned=factorBaselineDate(associationDate,windowDays,industrySeries.map(rows=>rows[0]?.date||""),startDateOverride);
+  const planned=factorBaselineDate(associationDate,windowDays,industrySeries.map(rows=>rows[0]?.date||""),startDateOverride,researchMode);
   const indexFirst=planned.indexFirst;
   const stockFirst=bars[0]?.date;
   if(startDateOverride && stockFirst && planned.startDate<stockFirst)
@@ -115,17 +124,18 @@ export function stageReference(stage: string | null): StageReference {
 }
 
 export function assessFactor(record: FactorRecord, settings: OpportunitySettings, today = new Date()) {
-  const b=record.importance?{L1:90,L2:65,L3:40}[record.importance]:50;
+  const mature=(settings.researchMode||record.researchMode)==="mature";
+  const b=({L1:90,L2:65,L3:40,L4:25} as const)[record.importance || "L4"];
   const c=0.3*(record.breadth??50)+0.7*(record.criticality??50);
-  const score=(0.3*settings.expectation+0.2*b+0.35*c)/0.85;
+  const score=mature?(0.3*settings.expectation+0.2*b)/0.5:(0.3*settings.expectation+0.2*b+0.35*c)/0.85;
   const stage=stageReference(record.stage||record.stageAssumption||null);
   const gaps=[...record.gaps];
-  if(!record.importance)gaps.push("企业重要性未明确，b 暂用中性 50 分");
-  if(!record.stage)gaps.push(record.stageAssumption==="A"
+  if(!record.importance||record.importance==="L4")gaps.push("企业重要性无法研判，按 L4 默认分 25 计算");
+  if(!mature&&!record.stage)gaps.push(record.stageAssumption==="A"
     ?"当前节点的产业化阶段尚未确认；投资机会计算暂用 A 档 y=1.00，不代表已达到 A 阶段"
     :"当前产品产业化阶段尚未明确");
-  if(record.breadth==null||record.criticality==null)gaps.push("产业链能力存在缺项，缺项暂用中性 50 分");
-  if(record.criticalitySource==="default")gaps.push("节点核心瓶颈能力缺少可核对的 AI 评分，本轮暂用中性 50 分计算");
+  if(!mature&&(record.breadth==null||record.criticality==null))gaps.push("产业链能力存在缺项，缺项暂用中性 50 分");
+  if(!mature&&record.criticalitySource==="default")gaps.push("节点核心瓶颈能力缺少可核对的 AI 评分，本轮暂用中性 50 分计算");
   const stale=!!record.pricing && (today.getTime()-Date.parse(record.pricing.asOf))/86400000>7;
   if(stale)gaps.push("行情已超过 7 天，请重新分析");
   if(record.windowDays!==settings.windowDays)gaps.push("历史窗口已改变，请重新分析");
@@ -134,9 +144,9 @@ export function assessFactor(record: FactorRecord, settings: OpportunitySettings
   if(record.ruleChanged)gaps.push("分析规则已有更新；当前展示保存时的历史判断，重新分析后更新计算口径");
   const q=(record.stage||record.stageAssumption==="A")&&record.pricing?.industryExcess!=null&&!stale&&!record.contextChanged&&record.windowDays===settings.windowDays
     ?(1+record.pricing.industryExcess)/stage.factor-1:null;
-  const spaceKnown=record.importance!=null && record.breadth!=null && record.criticality!=null;
+  const spaceKnown=record.importance!=null && (mature || record.breadth!=null && record.criticality!=null);
   const zone=q==null||!spaceKnown?null:score>=60?(q>0?"赢家/等待区":"黄金机会区"):(q>0?"预期透支区":"潜伏观察区");
-  const confidence=zone==null?"不足":record.criticalitySource==="default"||record.stageAssumption==="A"&&!record.stage?"低":"有限";
+  const confidence=zone==null?"不足":(!mature&&record.criticalitySource==="default")||(!mature&&record.stageAssumption==="A"&&!record.stage)?"低":"有限";
   return {a:settings.expectation,b,c,stageReference:stage,score,q,zone,confidence,
     boundary:Math.abs(score-60)<=5||(q!=null&&Math.abs(q)<=0.05),gaps:[...new Set(gaps)]};
 }

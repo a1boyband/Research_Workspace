@@ -55,9 +55,10 @@ export async function analyzeFactorOpportunity(db: DatabaseSync, jobId: string, 
   const io={loadProfile,collect,askModel,refreshResearchRsshub,fetchFactorHistory,...overrides};
   const skill=loadOpportunitySkill();
   const input=opportunityInputs(db,profileId),{row}=input;
+  const mature=row.research_mode==="mature";
   const settings=getFactorSettings(db,String(row.technology_id));
   const startDateOverride=getFactorStartDate(db,profileId);
-  const selected=opportunityDirection(input.products);
+  const selected=opportunityDirection(input.products) || (mature ? {direction:{name:String(row.technology_name),item:{id:"mature-industry",title:String(row.technology_name),stage:"industry",sourceUrls:[]}},currentStage:null,stageAssumed:true,stageFromDisplay:false} as unknown as NonNullable<ReturnType<typeof opportunityDirection>> : null);
   const benchmarkSelection=selected?chooseIndustryBenchmarks(linkedIndustryIndices(db,String(row.technology_id)),selected.direction.name):null;
   if (!selected) {
     db.prepare("DELETE FROM stock_opportunity_results WHERE profile_id=?").run(profileId);
@@ -100,21 +101,22 @@ export async function analyzeFactorOpportunity(db: DatabaseSync, jobId: string, 
 按上述skill的JSON契约提取；未知保持null，不自行修改权重或计算行情。
 ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_name} 首次 日期 复合 增长 指数`)} `;
   progress(db,jobId,"机会研究 3/5 · 分析产品与核心瓶颈");
-  const raw=await io.askModel(db,profile,"stock-opportunity-factors",prompt,jobId,true,v=>
+  const raw:Row=mature?{}:await io.askModel(db,profile,"stock-opportunity-factors",prompt,jobId,v=>
     v!=null&&typeof v==="object"&&(Array.isArray(v.products)||v.association!=null));
   step();
   const discovered=verifiedAssociation(raw.association,sources);
   const association=[discovered,...previous.map(r=>r.association)].filter((a):a is Association=>!!a)
     .sort((a,b)=>a.date.localeCompare(b.date))[0]||null;
-  if(!association)gaps.push("未找到日期和内容均可追溯的实质性关联事件");
+  if(!association&&!mature)gaps.push("未找到日期和内容均可追溯的实质性关联事件");
   if(!benchmarkSelection)gaps.push("当前二级产业尚未关联产业指数，请在产业发现 → 产业指数中关联");
   progress(db,jobId,"机会研究 4/5 · 计算同窗口历史相对收益");
   let pricing:FactorRecord["pricing"]=null;
-  if(association) {
+  if(association||mature) {
     try {
       const secid=new URL(stockDataUrls(String(row.ticker)).historyUrl).searchParams.get("secid")!;
       const savedQuote=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(String(row.ticker)) as {payload_json:string}|undefined;
       const quoteAsOf=savedQuote?(JSON.parse(savedQuote.payload_json) as {asOf?:string}).asOf:undefined;
+      const anchorDate=mature?(quoteAsOf||new Date().toISOString().slice(0,10)):association!.date;
       const indexHistories:Awaited<ReturnType<typeof fetchFactorHistory>>[]=[];
       if(benchmarkSelection)for(const index of benchmarkSelection.indices) {
         try {
@@ -125,16 +127,16 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
         } catch(error) {assertJobActive();if(error instanceof MarketConnectionError)throw error;gaps.push(`${index.name} 行情不可用：${text(error,160)}`);break;}
       }
       const allAvailable=!!benchmarkSelection&&indexHistories.length===benchmarkSelection.indices.length;
-      const baselineDate=factorBaselineDate(association.date,settings.windowDays,
-        allAvailable?indexHistories.map(item=>item.bars[0]?.date||""):[],startDateOverride).startDate;
+      const baselineDate=factorBaselineDate(anchorDate,settings.windowDays,
+        allAvailable?indexHistories.map(item=>item.bars[0]?.date||""):[],startDateOverride,mature?"mature":"technology").startDate;
       const stock=await io.fetchFactorHistory(db,secid,false,quoteAsOf,baselineDate);
       const marketStart=!startDateOverride && stock.bars[0]?.date>baselineDate ? stock.bars[0].date : baselineDate;
       const market=await io.fetchFactorHistory(db,"1.000300",true,quoteAsOf,marketStart);
       if(stock.cacheFallback)gaps.push(`股票日线本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
       if(market.cacheFallback)gaps.push(`沪深300 本轮连接失败，沿用已存 ${quoteAsOf} 收盘价`);
-      pricing=priceComparison(stock.bars,market.bars,allAvailable?indexHistories.map(item=>item.bars):[],association.date,settings.windowDays,
+      pricing=priceComparison(stock.bars,market.bars,allAvailable?indexHistories.map(item=>item.bars):[],anchorDate,settings.windowDays,
         allAvailable?benchmarkSelection!.indices.map(item=>({id:item.id,name:item.name})):null,
-        [stock.url,stock.latestUrl,market.url,market.latestUrl,...indexHistories.map(item=>item.url)].filter((url):url is string=>!!url),new Date(),startDateOverride);
+        [stock.url,stock.latestUrl,market.url,market.latestUrl,...indexHistories.map(item=>item.url)].filter((url):url is string=>!!url),new Date(),startDateOverride,mature?"mature":"technology");
     }catch(error){assertJobActive();if(error instanceof StartDateBeforeIndustryError||error instanceof MarketConnectionError)throw error;gaps.push(text(error,240));}
   }
   step();
@@ -147,18 +149,18 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
       (Array.isArray(raw.products)?raw.products:[]).find((p:Row)=>p.name===product.name||p.name===product.item.title)||{};
     const cited=portraitCitations(detail,sources);
     const nodes=[product.item];
-    const breadth=input.nodes.length?Math.min(100,40+20*(new Set(input.nodes.map(n=>n.stage)).size-1)):null;
+    const breadth=mature?null:input.nodes.length?Math.min(100,40+20*(new Set(input.nodes.map(n=>n.stage)).size-1)):null;
     const modelCriticality=[0,25,50,75,100].includes(detail.criticality)&&!!text(detail.explanation)&&cited.length>0;
-    const criticality=modelCriticality?Number(detail.criticality):50;
+    const criticality=mature?null:modelCriticality?Number(detail.criticality):50;
     const productGaps=[...gaps];
     if(selected.stageFromDisplay)productGaps.push("C 阶段仅依据该具体产品的公开展示作工程样品推断；客户认证、订单及量产尚待核验");
-    if(selected.stageAssumed)productGaps.push("当前节点的产业化阶段尚未确认；投资机会计算暂用 A 档 y=1.00，不代表已达到 A 阶段");
-    if(!modelCriticality)productGaps.push("节点核心瓶颈能力缺少可核对的 AI 评分，本轮暂用中性 50 分计算");
-    const record:FactorRecord={version:FACTOR_VERSION,profileId,technologyId:String(row.technology_id),ticker:String(row.ticker),companyName:String(row.company_name),
-      product:product.name,stage:selected.currentStage,stageAssumption:selected.stageAssumed?"A":null,
-      importance:input.importance,breadth,criticality,criticalitySource:modelCriticality?"model":"default",
-      chainExplanation:modelCriticality?text(detail.explanation,1000):`节点归属与阶段复用产业链画像；AI 未返回有本轮原文依据的有效能力评分，暂用中性 50 分。`,chainNodes:nodes.map(n=>`${n.stage} · ${n.title}`),
-      association,pricing,stageReference:stageReference(selected.currentStage|| (selected.stageAssumed?"A":null)),gaps:productGaps,sourceUrls:[...new Set([...cited,...nodes.flatMap(n=>n.sourceUrls),...(association?[association.sourceUrl]:[])])],
+    if(selected.stageAssumed&&!mature)productGaps.push("当前节点的产业化阶段尚未确认；投资机会计算暂用 A 档 y=1.00，不代表已达到 A 阶段");
+    if(!mature&&!modelCriticality)productGaps.push("节点核心瓶颈能力缺少可核对的 AI 评分，本轮暂用中性 50 分计算");
+    const record:FactorRecord={version:FACTOR_VERSION,researchMode:mature?"mature":"technology",profileId,technologyId:String(row.technology_id),ticker:String(row.ticker),companyName:String(row.company_name),
+      product:product.name,stage:mature?null:selected.currentStage,stageAssumption:mature||selected.stageAssumed?"A":null,
+      importance:input.importance,breadth,criticality,criticalitySource:mature?undefined:modelCriticality?"model":"default",
+      chainExplanation:mature?"成熟行业按产业预期与企业重要性计算，不使用产业链能力因子。":modelCriticality?text(detail.explanation,1000):`节点归属与阶段复用产业链画像；AI 未返回有本轮原文依据的有效能力评分，暂用中性 50 分。`,chainNodes:mature?[]:nodes.map(n=>`${n.stage} · ${n.title}`),
+      association,pricing,stageReference:stageReference(mature?"A":selected.currentStage|| (selected.stageAssumed?"A":null)),gaps:productGaps,sourceUrls:[...new Set([...cited,...nodes.flatMap(n=>n.sourceUrls),...(association?[association.sourceUrl]:[])])],
       updatedAt:runAt,inputFingerprint:input.inputFingerprint,windowDays:settings.windowDays,startDateOverride,model:profile.model,skillHash:skill.hash};
     assertJobActive();
     db.exec("SAVEPOINT factor_batch");

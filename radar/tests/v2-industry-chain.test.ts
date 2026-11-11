@@ -22,7 +22,7 @@ test("scene graph uses sourced routes and leaves an unproven CPO chain empty", (
   assert.ok(scenes[2].items.every((item) => item.status === "to_verify" && item.sourceUrls.length === 0));
 });
 
-test("a company may occupy multiple chain stages and historical placement stays labeled", () => {
+test("a company may occupy multiple chain stages while source history remains internal", () => {
   const portrait = {
     routes: [{ id: "core", name: "玻璃芯基板", category: "方案级路径", description: "先进封装", sourceUrls: ["https://example.com/core"] }],
     actors: [

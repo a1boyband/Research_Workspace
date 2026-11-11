@@ -12,12 +12,14 @@ export class MarketConnectionError extends Error {
   }
 }
 import { factorSchema } from "./opportunity-factor-store";
-import { FACTOR_VERSION, validateStartDate, type DailyPrice, type FactorRecord } from "./opportunity-factor";
+import { compatibleFactorVersion, validateStartDate, type DailyPrice, type FactorRecord, type ResearchMode } from "./opportunity-factor";
 
 export type IndustryBenchmark = { id: string; name: string; reason: string };
 /** Reuse the first index whose price series was verified for this exact industry. */
 export function existingIndustryBenchmark(db: DatabaseSync, technologyId: string): IndustryBenchmark | null {
   factorSchema(db);
+  const technology=db.prepare("SELECT research_mode FROM technologies WHERE id=?").get(technologyId) as {research_mode?:string}|undefined;
+  const researchMode:ResearchMode=technology?.research_mode==="mature"?"mature":"technology";
   const rows=db.prepare(`SELECT h.payload_json FROM stock_opportunity_history h
     JOIN stock_profiles p ON p.id=h.profile_id WHERE p.technology_id=?
     AND json_extract(h.payload_json,'$.pricing.benchmarkId') IS NOT NULL
@@ -27,7 +29,7 @@ export function existingIndustryBenchmark(db: DatabaseSync, technologyId: string
     const result=JSON.parse(row.payload_json) as FactorRecord;
     const benchmark={id:result.pricing?.benchmarkId,name:result.pricing?.benchmarkName,
       reason:"同产业既有股票已核对的产业指数及日线行情"};
-    if(result.version===FACTOR_VERSION && validateBenchmark(benchmark))return benchmark;
+    if(compatibleFactorVersion(result.version,researchMode) && validateBenchmark(benchmark))return benchmark;
   }
   return null;
 }

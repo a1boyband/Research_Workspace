@@ -68,7 +68,7 @@ export function latestByCategory(db: DatabaseSync, now = new Date()) {
   const floor = retentionStart(now);
   const rows = db.prepare("SELECT category,max(published_at) AS latest FROM cls_telegrams GROUP BY category").all() as { category: string; latest: number }[];
   const latest = Object.fromEntries(rows.map((row) => [row.category, Number(row.latest)]));
-  return Object.fromEntries(["red", "announcement", "watch", "hk_us", "fund"].map((category) => [category, Math.max(floor, latest[category] || floor)]));
+  return Object.fromEntries(["red", "watch", "hk_us", "announcement", "fund"].map((category) => [category, Math.max(floor, latest[category] || floor)]));
 }
 export function saveTelegraphs(db: DatabaseSync, items: StoredTelegraph[]) {
   ensureTelegraphStore(db);
@@ -87,15 +87,15 @@ export function saveTelegraphs(db: DatabaseSync, items: StoredTelegraph[]) {
   return added;
 }
 function readRows(rows: Record<string, unknown>[]) {
+  const priority = ["red", "watch", "hk_us", "announcement", "fund"];
   const map = new Map<string, Omit<StoredTelegraph, "category"> & { categories: string[] }>();
-  for (const row of rows) {
+  for (const row of rows.sort((a, b) => priority.indexOf(String(a.category)) - priority.indexOf(String(b.category)))) {
     const id = String(row.id);
-    const existing = map.get(id);
-    if (existing) { existing.categories.push(String(row.category)); continue; }
+    if (map.has(id)) continue;
     map.set(id, { id, title: String(row.title), content: String(row.content), url: String(row.url), publishedAt: new Date(Number(row.published_at) * 1000).toISOString(), level: row.level === "A" || row.level === "B" ? row.level : null, images: JSON.parse(String(row.images_json || "[]")),
       subjects: JSON.parse(String(row.subjects_json || "[]")), categories: [String(row.category)] });
   }
-  return [...map.values()];
+  return [...map.values()].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 }
 export function telegraphById(db: DatabaseSync, id: string) {
   ensureTelegraphStore(db);
@@ -107,7 +107,7 @@ export function dateTelegraphs(db: DatabaseSync, date: string, now = new Date())
   const start = Math.floor(Date.parse(`${date}T00:00:00+08:00`) / 1000);
   const rows = db.prepare("SELECT * FROM cls_telegrams WHERE published_at>=? AND published_at<? ORDER BY published_at DESC").all(start, start + 86400) as Record<string, unknown>[];
   const items = readRows(rows);
-  const counts = Object.fromEntries(["red", "announcement", "watch", "hk_us", "fund"].map((category) => [category, items.filter((item) => item.categories.includes(category)).length]));
+  const counts = Object.fromEntries(["red", "watch", "hk_us", "announcement", "fund"].map((category) => [category, items.filter((item) => item.categories.includes(category)).length]));
   return { items, counts, date };
 }
 export function todayTelegraphs(db: DatabaseSync, now = new Date()) { return dateTelegraphs(db, day(now), now); }
@@ -115,7 +115,9 @@ export function searchTelegraphs(db: DatabaseSync, query: string, now = new Date
   ensureTelegraphStore(db);
   const q = query.trim().slice(0, 100).toLocaleLowerCase();
   if (!q) return [];
-  const rows = db.prepare("SELECT * FROM cls_telegrams WHERE published_at>=? AND (instr(lower(title),?)>0 OR instr(lower(content),?)>0 OR instr(lower(subjects_json),?)>0) ORDER BY published_at DESC")
-    .all(retentionStart(now), q, q, q) as Record<string, unknown>[];
+  const rows = db.prepare(`SELECT * FROM cls_telegrams WHERE published_at>=? AND id IN (
+    SELECT id FROM cls_telegrams WHERE published_at>=? AND (instr(lower(title),?)>0 OR instr(lower(content),?)>0 OR instr(lower(subjects_json),?)>0)
+  ) ORDER BY published_at DESC`)
+    .all(retentionStart(now), retentionStart(now), q, q, q) as Record<string, unknown>[];
   return readRows(rows);
 }

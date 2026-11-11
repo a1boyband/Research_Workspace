@@ -75,7 +75,7 @@ export function MarketJournalChart({bars,notes,showNotes,mode,showIndex,ma,selec
     volume?.setData(bars.flatMap((bar,i)=>bar.volume===null?[]:[{time:bar.date,value:bar.volume,color:(bar.open!==null?bar.close>=bar.open:i===0||bar.close>=bars[i-1].close)?"#d94f4f":"#18a06c"}]));
     if(volume){instance.panes()[0]?.setStretchFactor(4);instance.panes()[1]?.setStretchFactor(1);}
     const colors:Record<number,string>={5:"#f0a02f",10:"#3479e3",20:"#d64ac7",30:"#e65f39",60:"#25b779"};
-    const averages=ma.map(period=>{const series=instance.addSeries(LineSeries,{priceScaleId:"left",color:colors[period],lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,visible:showIndex});
+    const averages=ma.map(period=>{const series=instance.addSeries(LineSeries,{priceScaleId:"left",color:colors[period],lineWidth:1,priceLineVisible:false,lastValueVisible:true,title:`MA${period}`,crosshairMarkerVisible:false,visible:showIndex});
       series.setData(bars.flatMap((bar,i)=>{if(i+1<period)return [];const slice=bars.slice(i+1-period,i+1);return [{time:bar.date,value:slice.reduce((sum,item)=>sum+item.close,0)/period}];}));return series;});
     return()=>{if(chart.current!==instance)return;priceToY.current=null;for(const series of averages)instance.removeSeries(series);if(volume)instance.removeSeries(volume);instance.removeSeries(candle);instance.removeSeries(line);};
   },[bars,notes,showNotes,mode,showIndex,ma]);

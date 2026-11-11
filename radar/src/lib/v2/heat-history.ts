@@ -10,7 +10,9 @@ const shared=globalThis as typeof globalThis & {radarHeatService?:{
 const state=shared.radarHeatService??= {queue:new HeatQueue(8),json:new HeatCache(900_000,1200),history:new HeatCache<HeatHistory>(value=>value.priceAvailable&&value.flowAvailable?900_000:30_000,600)};
 export async function heatJson(url:URL,refresh=0):Promise<any>{
   return state.json.get(url.toString(),refresh,()=>state.queue.run(async()=>{
-    const response=await directFetch(url.toString(),{signal:AbortSignal.timeout(15000),cache:"no-store"});
+    let response:Response;
+    try { response=await directFetch(url.toString(),{signal:AbortSignal.timeout(15000),cache:"no-store"}); }
+    catch(error) { throw new Error(`东方财富连接失败：${error instanceof Error?error.message:String(error)}`); }
     if(!response.ok)throw new Error(`东方财富 HTTP ${response.status}`);
     const text=await response.text();
     if(text.length>2_000_000)throw new Error("行情响应过大");

@@ -18,7 +18,10 @@ export function classifyInformation(title: string): "important" | "catalyst" | "
 /** Auto-file sourced claims; monitoring events stay unread until the user opens them. */
 export function intakeInformation(db: DatabaseSync, article: Article, origin: "rsshub" | "ai" = "rsshub") {
   if (article.title.includes("\uFFFD")) return "skip";
-  const kind = classifyInformation(article.title);
+  // Mature industries still need source material for industry-chain research,
+  // but do not create catalyst or exit monitoring from automatic intake.
+  const mature = Boolean(db.prepare("SELECT 1 FROM technologies WHERE id=? AND research_mode='mature'").get(article.technologyId));
+  const kind = mature ? "important" : classifyInformation(article.title);
   if (kind === "skip") return kind;
   const urlKey = informationUrlKey(article.url);
   const evidenceId = addEvidence(db, {

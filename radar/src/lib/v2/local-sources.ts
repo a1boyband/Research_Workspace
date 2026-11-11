@@ -70,11 +70,12 @@ export async function collectLocalResearchSources(
       try {
         const page = await checkPublicInformationUrl(String(item.url));
         content = page.content;
+        if (page.publishedAt) item.published_at = page.publishedAt;
         title = page.title && !page.title.includes("\uFFFD") ? page.title : title;
         const table = "rsshub_articles";
         if (item.source_kind !== "legacy") db.prepare(
-          `UPDATE ${table} SET title=?,content_text=?,last_checked_at=?,last_error=NULL WHERE id=?`,
-        ).run(title.slice(0, 240), content, new Date().toISOString(), item.id);
+          `UPDATE ${table} SET title=?,content_text=?,published_at=COALESCE(?,published_at),last_checked_at=?,last_error=NULL WHERE id=?`,
+        ).run(title.slice(0, 240), content, page.publishedAt || null, new Date().toISOString(), item.id);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const table = "rsshub_articles";

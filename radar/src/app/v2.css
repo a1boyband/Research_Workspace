@@ -229,8 +229,8 @@
   min-width: 950px;
 }
 .v2-shell .v2-technology-grid {
-  grid-template-columns: minmax(200px, 1.25fr) 70px minmax(145px, .9fr) 75px minmax(220px, 1.7fr) minmax(220px, 1.4fr);
-  min-width: 1170px;
+  grid-template-columns: minmax(200px, 1.25fr) 95px 70px minmax(145px, .9fr) 75px minmax(220px, 1.7fr) minmax(220px, 1.4fr);
+  min-width: 1265px;
 }
 .v2-shell .v2-market-estimate { overflow-wrap: anywhere; }
 .v2-shell .v2-candidate-detail { padding: 4px 12px 14px; color: var(--app-muted); font-size: 12px; line-height: 1.65; }

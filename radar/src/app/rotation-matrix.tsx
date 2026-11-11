@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HeatPeriod } from "@/lib/v2/market-treemap";
 import { AppPagination } from "./app-pagination";
 import { loadHeatTrend } from "./heat-data";
+import { flowDisplayTotals } from "@/lib/v2/heat-chart-values";
 import { classifyRotation, type FlowPeriod, type RotationState } from "@/lib/v2/rotation-state";
 type Index={code:string;name:string;turnover:number|null};
 type Point={date:string;netFlow:number|null;turnover:number|null;close:number|null};
@@ -20,7 +21,7 @@ export function RotationMatrix({items,period,onPeriodChange,onSelect,refresh=0}:
  useEffect(()=>{if(!key){setHistory({});setLoading(false);setError("");return;}const c=new AbortController();setLoading(true);setError("");let cursor=0,failed=0;const next:Record<string,Point[]>={};Promise.all(Array.from({length:Math.min(6,requested.length)},async()=>{while(cursor<requested.length&&!c.signal.aborted){const x=requested[cursor++];try{const body=await loadHeatTrend("industry",x.code,refresh);next[x.code]=body.points as Point[];}catch{if(!c.signal.aborted)failed++;}}})).then(()=>{if(c.signal.aborted)return;setHistory(next);if(failed)setError(`${failed} 个产业指数历史数据未取得`);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,refresh]);
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
  const cutoff=bucket(today,period);
- const rows=useMemo(()=>display.map(index=>{const byPeriod=new Map<string,FlowPeriod>();for(const p of history[index.code]||[]){const b=bucket(p.date,period);const row=byPeriod.get(b)||{key:b,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(p.netFlow===null||p.turnover===null||p.close===null){row.complete=false;}else{row.netFlow+=p.netFlow;row.turnover+=p.turnover;}byPeriod.set(b,row);}const entries=[...byPeriod.values()].sort((a,b)=>a.key.localeCompare(b.key));const totals=new Map(entries.map(x=>[x.key,x.netFlow]));return {index,totals,result:classifyRotation(entries.filter(x=>x.key<cutoff),period)};}),[display,history,period,cutoff]);
+ const rows=useMemo(()=>display.map(index=>{const byPeriod=new Map<string,FlowPeriod>();for(const p of history[index.code]||[]){const b=bucket(p.date,period);const row=byPeriod.get(b)||{key:b,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(p.netFlow===null||p.turnover===null||p.close===null){row.complete=false;}else{row.netFlow+=p.netFlow;row.turnover+=p.turnover;}byPeriod.set(b,row);}const entries=[...byPeriod.values()].sort((a,b)=>a.key.localeCompare(b.key));const totals=flowDisplayTotals(history[index.code]||[],date=>bucket(date,period));return {index,totals,result:classifyRotation(entries.filter(x=>x.key<cutoff),period)};}),[display,history,period,cutoff]);
  const shown=mode==="discover"?rows.filter(r=>r.result.state===filter):rows;
  const buckets=[...new Set(shown.flatMap(r=>[...r.totals.keys()]))].sort().slice(-8);
  const strengths=shown.flatMap(r=>[...r.totals.values()].map(Math.abs)).filter(v=>v>0).sort((a,b)=>a-b);

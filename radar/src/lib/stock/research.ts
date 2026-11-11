@@ -14,6 +14,7 @@ import { collect, completeJobStep, enqueue, evidenceBlock, planJobSteps, portrai
 import { normalizeAShareTicker } from "./a-share";
 import { participantEvidenceHash, readIdentityCheck, saveIdentityCheck } from "./identity-cache";
 import { resolveStockIdentity, selectParticipantStocks, stockPortraitCompanyNames, type StockCandidate } from "./participant-selection";
+import { matureIdentityHints, selectMatureStocks } from "./mature-stock-candidates";
 import { parseStockMarketResponse, stockDataUrls, type StockQuote } from "./stock-market";
 import { MarketConnectionError } from "./opportunity-factor-market";
 import { parseWinnerFactors, reconcileWinnerFactors, scoreWinnerFactors, winnerFactorKeys, type WinnerFactors } from "./winner-scoring";
@@ -23,6 +24,14 @@ import { intakeInformation } from "../v2/information-intake";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
+export function saveMatureStockCandidate(db: DatabaseSync, technologyId: string, candidate: StockCandidate) {
+  const existing=db.prepare("SELECT id FROM stock_profiles WHERE technology_id=? AND ticker=?").get(technologyId,candidate.ticker) as {id:string}|undefined;
+  db.prepare(`INSERT INTO stock_profiles(id,technology_id,ticker,company_name,quadrant,x,y,summary,rationale,factors_json,source_urls_json,model,updated_at,active)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1) ON CONFLICT(technology_id,ticker) DO UPDATE SET company_name=excluded.company_name,active=1,
+    source_urls_json=CASE WHEN excluded.source_urls_json='[]' THEN stock_profiles.source_urls_json ELSE excluded.source_urls_json END,
+    updated_at=excluded.updated_at`)
+    .run(existing?.id||randomUUID(),technologyId,candidate.ticker,candidate.name,"低相关",0,0,"成熟行业股票候选","技术赢家四象限不适用","{}",JSON.stringify(candidate.identitySourceUrls||[]),"identity-only",now());
+}
 const compact = (value: unknown, max = 500) => String(value ?? "").trim().slice(0, max);
 const proofUrls = (value: Row, sources: Awaited<ReturnType<typeof collect>>) => portraitCitations(value, sources);
 
@@ -83,7 +92,7 @@ export async function ensureOpportunityQuote(db: DatabaseSync, ticker: string,
 }
 
 export function startStockQuoteRefresh(db: DatabaseSync) {
-  const tickers = (db.prepare("SELECT DISTINCT ticker FROM stock_profiles ORDER BY ticker").all() as Row[]).map((row) => String(row.ticker));
+  const tickers = (db.prepare("SELECT DISTINCT ticker FROM stock_profiles WHERE active=1 ORDER BY ticker").all() as Row[]).map((row) => String(row.ticker));
   if (!tickers.length) throw new Error("赢家地图暂无 A 股股票");
   return enqueue(db, "stock-quotes", "all", async (jobId) => {
     const failed: string[] = [];
@@ -206,6 +215,14 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
   const participants = stockPortraitCompanyNames(generatedParticipants, confirmed,
     confirmed ? participantAdditions(confirmed, actors).map((item) => item.company.name) : [], chain);
   if (!participants.length) throw new Error("当前产业画像尚无企业，请先补充产业参与者或产业链画像");
+  const manualCandidates=technology.research_mode==="mature"?matureIdentityHints(String(technology.name)):[];
+  if (technology.research_mode==="mature" && manualCandidates.length) {
+    // Make the user-supplied A-share pool available for selection immediately;
+    // a later search failure must not erase unanalysed candidates.
+    db.prepare("UPDATE stock_profiles SET active=0 WHERE technology_id=?").run(technologyId);
+    for (const candidate of selectMatureStocks(participants,manualCandidates,[],confirmed,actors))
+      saveMatureStockCandidate(db,technologyId,candidate);
+  }
   return enqueue(db, "stock-portrait", technologyId, async (jobId) => {
     await refreshResearchRsshub(db, technologyId);
     const profile = loadProfile(db);
@@ -216,8 +233,8 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
         catch { /* A malformed old row must not become an identity proof. */ }
         return { name: String(row.company_name), ticker: String(row.ticker), identitySourceUrls };
       });
-    const discovered: StockCandidate[] = [];
-    const knownNames = new Set(selectParticipantStocks(participants, [], current, participants.length).map((item) => item.name));
+    const discovered: StockCandidate[] = [...manualCandidates];
+    const knownNames = new Set(selectParticipantStocks(participants, manualCandidates, current, participants.length).map((item) => item.name));
     const unknown = participants.filter((name) => !knownNames.has(name));
     const needsScreen: string[] = [];
     for (const name of unknown) {
@@ -249,8 +266,11 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
       }
       completeJobStep(db, jobId);
     }
-    const selected = selectParticipantStocks(participants, discovered, current, 20);
+    const selected = technology.research_mode==="mature"
+      ? selectMatureStocks(participants,discovered,current,confirmed,actors)
+      : selectParticipantStocks(participants, discovered, current, 20);
     if (!selected.length) throw new Error("产业参与者及产业链节点中尚未核实 A 股上市公司，保留当前画像");
+    if (technology.research_mode==="mature") db.prepare("UPDATE stock_profiles SET active=0 WHERE technology_id=?").run(technologyId);
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length);
     completeJobStep(db, jobId);
     let updated = 0;
@@ -258,9 +278,14 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     for (const [index, candidate] of selected.entries()) {
       progress(db, jobId, `逐家公司核查 ${index + 1}/${selected.length}：${candidate.name}`);
       try {
-        const result = await analyzeCompany(db, jobId, technology, candidate.name, candidate.ticker, candidate.identitySourceUrls || []);
-        if (result.applied) updated++;
-        else skipped.push(`${candidate.name}（${result.reason}）`);
+        if (technology.research_mode === "mature") {
+          saveMatureStockCandidate(db,technologyId,candidate);
+          updated++;
+        } else {
+          const result = await analyzeCompany(db, jobId, technology, candidate.name, candidate.ticker, candidate.identitySourceUrls || []);
+          if (result.applied) updated++;
+          else skipped.push(`${candidate.name}（${result.reason}）`);
+        }
       } catch (error) {
         skipped.push(`${candidate.name}（${error instanceof Error ? error.message : String(error)}）`);
         console.error("股票画像核查失败", candidate.name, error);
@@ -271,7 +296,7 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     if (!updated) throw new Error(`本轮 ${selected.length} 家均未形成可入图画像：${skipped.slice(0, 6).join("；")}`);
     const selectedTickers = new Set(selected.map((item) => item.ticker));
     const eligible = (db.prepare(`SELECT p.id,p.ticker FROM stock_profiles p
-      WHERE p.technology_id=? ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
+      WHERE p.technology_id=? AND p.active=1 ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
       .filter((item) => selectedTickers.has(String(item.ticker))).slice(0, 20);
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length + eligible.length);
     for (const [index, item] of eligible.entries()) {
@@ -293,7 +318,7 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
 }
 
 export function startStockOpportunity(db: DatabaseSync, profileId: string) {
-  const target = db.prepare("SELECT ticker,technology_id FROM stock_profiles WHERE id=?").get(profileId) as Row | undefined;
+  const target = db.prepare("SELECT ticker,technology_id FROM stock_profiles WHERE id=? AND active=1").get(profileId) as Row | undefined;
   if (!target) throw new Error("公司画像不存在");
   return enqueue(db, "stock-opportunity", profileId, async (jobId) => {
     planJobSteps(db, jobId, 6);
@@ -311,7 +336,7 @@ export function validateStockOpportunityBatch(db: DatabaseSync, technologyId: st
     throw new Error("请选择 1 至 20 家股票进行投资机会分析");
   const ids = value.map((id: string) => id.trim());
   if (new Set(ids).size !== ids.length) throw new Error("同一股票不能重复选择");
-  const rows = db.prepare(`SELECT id,technology_id FROM stock_profiles WHERE id IN (${ids.map(() => "?").join(",")})`)
+  const rows = db.prepare(`SELECT id,technology_id FROM stock_profiles WHERE active=1 AND id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids) as Row[];
   if (rows.length !== ids.length || rows.some((row) => String(row.technology_id) !== technologyId))
     throw new Error("所选股票须属于当前产业的赢家画像");

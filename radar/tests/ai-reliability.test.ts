@@ -79,12 +79,12 @@ test("all successful request checkpoints survive a new job, and changed inputs r
   globalThis.fetch = async () => { attempts++; return Response.json({ status: "completed", output_text: '{"value":1}' }); };
   const profile = { id: "test", name: "test", baseUrl: "https://example.com/v1", model: "test", taskModel: "test", apiKey: "test" };
   try {
-    await askModel(db,profile,"company","company A","first",false,(value)=>value.value===1);
-    await askModel(db,profile,"company","company B","first",false,(value)=>value.value===1);
-    await askModel(db,profile,"company","company A","resumed",false,(value)=>value.value===1);
-    await askModel(db,profile,"company","company B","resumed",false,(value)=>value.value===1);
+    await askModel(db,profile,"company","company A","first",(value)=>value.value===1);
+    await askModel(db,profile,"company","company B","first",(value)=>value.value===1);
+    await askModel(db,profile,"company","company A","resumed",(value)=>value.value===1);
+    await askModel(db,profile,"company","company B","resumed",(value)=>value.value===1);
     assert.equal(attempts,2);
-    await askModel(db,profile,"company","company A updated evidence","resumed",false,(value)=>value.value===1);
+    await askModel(db,profile,"company","company A updated evidence","resumed",(value)=>value.value===1);
     assert.equal(attempts,3);
   } finally { globalThis.fetch = original; db.close(); }
 });

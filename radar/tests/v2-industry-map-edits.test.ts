@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDomain, createTechnology, openStore, saveIndustryMapEdit, snapshot } from "../src/lib/v2/store";
-import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedChain, mergeConfirmedDemand, participantAdditionKey, participantAdditions, validatedChainPlacements, validateChainLayout, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
+import { confirmedMapPrompt, defaultDemandLayout, defaultParticipantLayout, hydrateParticipantLayout, mergeConfirmedChain, mergeConfirmedDemand, participantAdditionKey, participantAdditions, unplacedChainCompanies, validatedChainPlacements, validateChainLayout, validateDemandLayout, validateParticipantLayout } from "../src/lib/v2/industry-map-edits";
 import { coalesceChainScenes, type ChainScene } from "../src/lib/v2/industry-chain";
 import { buildDemandMapView } from "../src/lib/v2/demand-map";
 import { buildParticipantTiers, type ParticipantTier } from "../src/lib/v2/industry-participants";
@@ -79,13 +79,45 @@ test("sourced discoveries preserve confirmed companies and keep importance indep
     { company: "无来源公司", segment: "模型", participantLevel: "L2", displayTier: 4, sourceUrls: [] },
     { company: "旧版企业", segment: "模型", participantLevel: "L2", sourceUrls: ["https://example.com/legacy"] },
   ]);
-  assert.equal(additions.length, 2);
+  assert.equal(additions.length, 3);
   assert.equal(additions.find((item) => item.company.name === "新模型公司")?.company.importance, "L1");
   assert.equal(additions.find((item) => item.company.name === "新模型公司")?.tierIndex, 3);
   assert.equal(additions.find((item) => item.company.name === "Figure AI")?.tierIndex, 2);
   assert.equal(additions.find((item) => item.company.name === "Figure AI")?.company.importance, "L2");
+  assert.equal(additions.find((item) => item.company.name === "旧版企业")?.tierIndex, null);
+  assert.equal(additions.find((item) => item.company.name === "旧版企业")?.company.importance, "L2");
   assert.equal(layout.tiers[0].companies[0].importance, "L2");
   assert.equal(layout.tiers[3].companies.length, 0);
+});
+
+test("a chain-only company remains visible for placement until its importance is reviewed", () => {
+  const layout = defaultParticipantLayout(buildParticipantTiers("具身智能", [], [], []));
+  const scenes: ChainScene[] = [{ id: "robot", title: "机器人", note: "", items: [{ id: "sensor", stage: "equipment", title: "传感器与感知模组", detail: "", companies: ["奥比中光"], sourceUrls: [], routeIds: [], status: "manual" }] }];
+  assert.deepEqual(unplacedChainCompanies(layout, [], scenes), ["奥比中光"]);
+  assert.deepEqual(unplacedChainCompanies(layout, [{ company: "奥比中光", participantLevel: "L2", displayTier: null, sourceUrls: ["https://example.com/actor"] }], scenes), []);
+  layout.dismissedAdditions = [participantAdditionKey("奥比中光", null)];
+  assert.deepEqual(unplacedChainCompanies(layout, [], scenes), []);
+});
+
+test("an already placed company is not repeated in the unplaced list", () => {
+  const layout = defaultParticipantLayout(buildParticipantTiers("具身智能", [], [], []));
+  layout.tiers[1].companies.push({ name: "ABB Robotics", role: "集成", scope: "", sourceUrls: [], status: "manual", importance: "L2" });
+  layout.tiers[2].companies.push({ name: "BMW Group", role: "应用", scope: "", sourceUrls: [], status: "manual", importance: "L1" });
+  const actors = [
+    { company: "ABB Robotics", participantLevel: "L4", displayTier: null, sourceUrls: ["https://example.com/abb"] },
+    { company: "BMW", participantLevel: "L4", displayTier: null, sourceUrls: ["https://example.com/bmw"] },
+  ];
+  assert.deepEqual(participantAdditions(layout, actors), []);
+});
+
+test("a company with both positioned and unpositioned historical actors is not pending", () => {
+  const layout = defaultParticipantLayout(buildParticipantTiers("具身智能", [], [], []));
+  layout.tiers.push({ level: "L4", title: "模型", focus: "", companies: [] });
+  const additions = participantAdditions(layout, [
+    { company: "乐聚", participantLevel: "L1", displayTier: null, sourceUrls: ["https://example.com/old"] },
+    { company: "乐聚", participantLevel: "L1", displayTier: 3, sourceUrls: ["https://example.com/current"] },
+  ]);
+  assert.deepEqual(additions.map((item) => item.tierIndex), [2]);
 });
 
 test("dismissed AI participant suggestions stay hidden after saving an unlocked layout", () => {

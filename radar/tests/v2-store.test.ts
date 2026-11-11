@@ -8,6 +8,20 @@ import { forecastEstimateUsable } from "../src/lib/v2/forecast";
 import { displayCoreLeaders } from "../src/lib/v2/candidate-summary";
 import { openStore, createDomain, renameDomain, saveDomain, addMediaTags, addCoreCompanyTags, deleteCoreCompanyTag, saveForecastInstitutionRule, deleteForecastInstitutionRule, applyForecastInstitutionResults, deleteDomain, createTechnology, deleteTechnology, recordDiscoveredTechnology, saveTechnology, applyTechnologyAiAssessment, applyCandidateL1Assessment, applyCandidateOutlook, addEvidence, evidenceStance, setEvidenceScope, addGate, review, verifyAllEvidence, snapshot } from "../src/lib/v2/store";
 
+test("mature industry keeps its introduction and core companies without a technology stage or market forecast", () => {
+  const db = openStore(":memory:");
+  const domainId = createDomain(db, "金融业");
+  const id = createTechnology(db, { domainId, name: "银行", researchMode: "mature" });
+  saveTechnology(db, { id, definition: "银行提供存贷款、支付结算与金融服务。", leaders: ["工商银行"] });
+  const row = db.prepare("SELECT research_mode,stage,definition,market_estimate_json,manual_core_leaders_json FROM technologies WHERE id=?").get(id) as Record<string, unknown>;
+  assert.equal(row.research_mode, "mature");
+  assert.equal(row.stage, null);
+  assert.equal(row.definition, "银行提供存贷款、支付结算与金融服务。");
+  assert.deepEqual(JSON.parse(String(row.manual_core_leaders_json)), ["工商银行"]);
+  assert.equal(row.market_estimate_json, "{}");
+  db.close();
+});
+
 test("renaming a domain preserves its technologies, media tags and core-company associations", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");

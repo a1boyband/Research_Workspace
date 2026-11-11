@@ -17,6 +17,6 @@ test("财联社原文补全正文和附图并更新同一电报的各分类", ()
   assert.equal(stored?.content, detail.content);
   assert.deepEqual(stored?.images, detail.images);
   assert.deepEqual([...telegraphImage(db, "123", 0)!.data], [137, 80, 78, 71]);
-  assert.deepEqual(stored?.categories, ["red", "hk_us"]);
+  assert.deepEqual(stored?.categories, ["red"]);
   db.close();
 });

@@ -32,7 +32,7 @@ import { researchExcerpt } from "./research-excerpt";
 import { TaskQueue } from "./task-queue";
 import { assertJobActive, withJobBudget, withJobBudgetSegment, metric } from "./ai-runtime";
 import { confirmedMapPrompt, parseMapEdit, validatedChainPlacements, type ChainLayout, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
-import { companyIdentityKey } from "./company-identity";
+import { companyIdentityKey, distinctCompanyNames } from "./company-identity";
 
 type Row = Record<string, any>;
 const now = () => new Date().toISOString();
@@ -286,6 +286,38 @@ export function startTechnologyResearch(
     if (!technology) throw new Error("技术不存在");
     const profile = loadProfile(db);
     const name = String(technology.name);
+    if (technology.research_mode === "mature") {
+      planJobSteps(db, jobId, 4);
+      const context = await refreshResearchRsshub(db, technologyId);
+      completeJobStep(db, jobId);
+      const local = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
+      completeJobStep(db, jobId);
+      const searched = await collect(db, profile, [
+        `${name} 行业主要企业 市场地位 官方资料`,
+        `${name} 行业定义 主要业务 产业结构 官方资料`,
+        ...context.coreCompanies.slice(0, 8).map((company) => `${name} ${company} 主营业务 市场地位`),
+      ], jobId);
+      completeJobStep(db, jobId);
+      const items = [...new Map([...local, ...searched].map((item) => [item.url, item])).values()].slice(0, 12);
+      if (!items.length) throw new Error("未取得成熟行业的可追溯资料，原有介绍与企业保留");
+      addCitedEvidence(db, technologyId, items, profile);
+      progress(db, jobId, "补充成熟行业介绍与核心企业");
+      const result = await askModel(db, profile, "mature-industry-profile",
+        `研究成熟行业「${name}」，所属领域「${technology.domain_name}」。只补充行业方向介绍与核心企业，不研判 A–K 技术阶段，不预测未来市场规模或市值。一级领域企业名单仅作检索线索：${context.coreCompanies.join("、") || "无"}。介绍说明行业业务范围、产业结构和主要作用，不把行业类别写成单项技术。核心企业须有本轮原文直接支持其行业角色，不能仅因出现在检索词中就列入。所有引用必须逐字匹配给定 URL；证据不足留空。返回 JSON：{"definition":"","definitionSourceUrls":[],"coreLeaders":[{"name":"","influence":"demand|architecture|specification|procurement|route_choice","scope":"在该行业的具体角色","basis":"资料支持的核心地位","sourceUrls":[]}]}。\n${evidenceBlock(items)}`, jobId);
+      const available = sourceUrls(items);
+      const definitionUrls = (Array.isArray(result.definitionSourceUrls) ? result.definitionSourceUrls : []).map(String).filter((url: string) => available.has(url));
+      const leaders = (Array.isArray(result.coreLeaders) ? result.coreLeaders : []).slice(0, 20)
+        .map((leader: Row) => ({ ...leader, sourceUrls: candidateL1SourceUrls(leader, items) }))
+        .filter((leader: Row) => leader.sourceUrls.length);
+      if (!definitionUrls.length && !leaders.length)
+        throw new Error("本轮未形成有原文依据的行业介绍或核心企业，原有结果保留");
+      applyTechnologyAiAssessment(db, { technologyId, definition: result.definition, definitionSourceUrls: definitionUrls,
+        leaderHints: leaders });
+      const coreCount = applyCandidateL1Assessment(db, technologyId, leaders);
+      completeJobStep(db, jobId);
+      audit(db, "technology", technologyId, "mature_industry_research", { definitionUrls, coreCount });
+      return;
+    }
     const contextBeforeRefresh = researchContext(db, technologyId);
     const historicalLeads = (() => { try { return JSON.parse(String(technology.leaders_json || "[]")) as string[]; } catch { return []; } })();
     const leaderBatches = Math.max(1, Math.ceil(new Set([...contextBeforeRefresh.coreCompanies, ...historicalLeads]).size / 4));
@@ -443,7 +475,7 @@ async function assessForecastInstitutions(db: DatabaseSync, technology: Row, pro
       try { return JSON.parse(String(rule.institutions_json || "[]")) as string[]; } catch { return []; }
     }))];
     if (allowed.length < 3) throw new Error("请先在标签管理中至少配置 3 家预测机构");
-    const selection = await askModel(db, profile, "technology-forecast-selection", `产业方向：${name}；一级领域：${technology.domain_name}。从下列已配置机构中选择最适合研究此方向市场空间的 3 家，不得增添名单外机构。可参考适用方向映射：${rules.map((rule) => `${JSON.parse(String(rule.topics_json || "[]")).join("/")}→${JSON.parse(String(rule.institutions_json || "[]")).join("、")}`).join("；")}。只输出 JSON：{"institutions":["机构1","机构2","机构3"]}。`, jobId, true);
+    const selection = await askModel(db, profile, "technology-forecast-selection", `产业方向：${name}；一级领域：${technology.domain_name}。从下列已配置机构中选择最适合研究此方向市场空间的 3 家，不得增添名单外机构。可参考适用方向映射：${rules.map((rule) => `${JSON.parse(String(rule.topics_json || "[]")).join("/")}→${JSON.parse(String(rule.institutions_json || "[]")).join("、")}`).join("；")}。只输出 JSON：{"institutions":["机构1","机构2","机构3"]}。`, jobId);
     const selected = Array.isArray(selection.institutions) ? selection.institutions.map(String).filter((item: string) => allowed.includes(item)) : [];
     institutions = [...new Set([...institutions, ...selected])].slice(0, 3);
     if (institutions.length < 3) throw new Error("AI 未能从预测机构标签中选出 3 家机构");
@@ -478,6 +510,7 @@ export function startForecastInstitutionResearch(db: DatabaseSync, technologyId:
     const technology = db.prepare("SELECT t.*,d.name AS domain_name FROM technologies t JOIN domains d ON d.id=t.domain_id WHERE t.id=?")
       .get(technologyId) as Row | undefined;
     if (!technology) throw new Error("产业方向不存在");
+    if (technology.research_mode === "mature") throw new Error("成熟行业不进行未来市场预估");
     await assessForecastInstitutions(db, technology, loadProfile(db), jobId);
   }, { operation: "forecast" });
 }
@@ -610,11 +643,16 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const chainNodeGuide = confirmedChainNodes.length ? `已人工确认的产业链节点（只能选择这些 sceneId/nodeId；产品或工艺有直接来源且符合节点内容时才挂载，同一企业可对应多个节点）：\n${confirmedChainNodes.map((node) =>
       `${node.sceneId} / ${node.nodeId}：${node.sceneTitle} → ${node.stage} / ${node.title}${node.detail ? `；${node.detail.slice(0, 100)}` : ""}`).join("\n")}` : "未人工确认产业链节点；chainPlacements 返回空数组。";
     const manualMapContext = [confirmedMapPrompt(confirmedDemand, confirmedParticipants), chainContext ? `人工已确认的产业链场景与环节（场景、环节和连线均不得新增或改动；只研究现有节点的新增参与企业）：\n${chainContext}` : ""].filter(Boolean).join("\n");
-    const participantLevelGuidance = "participantLevel 只能填 L1、L2 或 L3，分别表示核心、重要、生态参与企业的重要性；须依据企业对需求、技术路线及产业化的实际影响判断，不代表产业参与者画像中第几层。";
+    const participantLevelGuidance = "participantLevel 填 L1、L2、L3 或 L4，前三者分别表示核心、重要、生态参与企业的重要性；证据不足无法研判时填 L4。重要性不代表产业参与者画像中第几层。";
     const tierDefinitions = confirmedParticipants?.tiers.map((tier, index) => `第${index + 1}层=${tier.title}（${tier.focus || "无补充解释"}）`)
       || ["第1层=需求与应用方", "第2层=整机与集成商或产业化方", "第3层=关键零部件与生态参与方"];
     const manualTierGuidance = `产业参与者位置层：${tierDefinitions.join("；")}。AI 应独立判断 displayTier（1–${tierDefinitions.length}），表示企业所在的展示层；无法判断填 null。企业可在多个位置分别记录。displayTier 与重要性 participantLevel 独立判断；人工已确认的位置与重要性在界面保留，AI 新发现只作增量补充。`;
     const confirmedCompanyNames = [...new Map((confirmedParticipants?.tiers || []).flatMap((tier) => tier.companies.map((company) => [companyIdentityKey(company.name), company.name] as const))).values()];
+    const confirmedChainCompanyNames = distinctCompanyNames((confirmedChain?.scenes || []).flatMap((scene) => scene.items.flatMap((item) =>
+      item.companies.filter((company) => !(item.dismissedCompanies || []).some((removed) => companyIdentityKey(removed) === companyIdentityKey(company))))));
+    // A confirmed chain may contain more than twenty companies. Every current
+    // node company needs an independent importance and display-tier review.
+    const portraitCompanyLimit = Math.max(20, confirmedChainCompanyNames.length + confirmedCompanyNames.length);
     const physicalAi = /^物理\s*AI$/i.test(name);
     const humanoid = /^人形机器人$/.test(name);
     const physicalAiRouteGuidance = physicalAi ? "物理AI请分别研究模型/软件、机器人硬件、仿真/数据基础设施三条相互支撑的链；机器人基础模型、VLA、世界模型属于不同技术维度，不得写成互斥落地方案。下游应用必须是真实任务，机器人整机是产品，仿真训练和机器人开发是支撑流程。明确区分演示、试点、付费部署。" : "";
@@ -637,7 +675,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const manualLeaders = JSON.parse(String(technology.manual_core_leaders_json || "[]"));
     const aiLeaders = JSON.parse(String(technology.leaders_json || "[]"));
     // Setup, one company per model request, two commercial checks, synthesis, and final save.
-    planJobSteps(db, jobId, 9 + selectPortraitCompanies([...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, []).length);
+    planJobSteps(db, jobId, 9 + selectPortraitCompanies([...confirmedChainCompanyNames, ...confirmedCompanyNames, ...manualLeaders], aiLeaders, history, [], portraitCompanyLimit).length);
     const citedItems = new Map<string, ResearchItem>();
     const remember = (items: ResearchItem[]) => items.forEach((item) => citedItems.set(item.url, item));
     const localSources = await collectLocalResearchSources(db, profile, technologyId, name, jobId, 8);
@@ -693,10 +731,11 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
 
     const routes = mergePortraitRoutes(freshRoutes, priorRows);
     const candidates = selectPortraitCompanies(
-      [...confirmedCompanyNames, ...manualLeaders],
+      [...confirmedChainCompanyNames, ...confirmedCompanyNames, ...manualLeaders],
       aiLeaders,
       history,
       routeRaw.companies,
+      portraitCompanyLimit,
     );
     planJobSteps(db, jobId, 8 + candidates.length);
     const freshActors: Row[] = [];
@@ -710,10 +749,10 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
       db.prepare("INSERT INTO industry_portraits(id,technology_id,version,portrait_json,created_at) VALUES(?,?,?,?,?)")
         .run(id, technologyId, Number(latest.version) + 1, JSON.stringify({
           driver, bottlenecks, counterEvidence, routes, actors,
-          commercialNecessity: priorPortrait.commercialNecessity || {},
+          commercialNecessity: technology.research_mode === "mature" ? {} : priorPortrait.commercialNecessity || {},
           coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => companyIdentityKey(String(actor.company)))).size,
             companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => companyIdentityKey(String(actor.company)))).size,
-            companyLimitReached: candidates.length === 20, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
+            companyLimitReached: candidates.length === portraitCompanyLimit, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
           sourceStatus: "分批研究中；已核验结果已保存",
         }), now());
       audit(db, "industry_portrait", id, "batch_checkpoint", { technologyId, batch, actorCount: actors.length });
@@ -778,7 +817,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
                 const routeNames = Array.isArray(position.routeNames) ? position.routeNames.map((value: unknown) => portraitText(value, 120)) : [];
                 const chainPlacements = validatedChainPlacements(confirmedChain, position);
                 companyActors.push({ id: randomUUID(), company: item.company, segment: portraitText(position.segment, 100), role: portraitText(position.role, 120),
-                  participantLevel: ["L1", "L2", "L3"].includes(String(position.participantLevel)) ? position.participantLevel : null,
+                  participantLevel: ["L1", "L2", "L3"].includes(String(position.participantLevel)) ? position.participantLevel : "L4",
                   displayTier: Number.isInteger(Number(position.displayTier)) && Number(position.displayTier) >= 1 && Number(position.displayTier) <= (confirmedParticipants?.tiers.length || 3) ? Number(position.displayTier) : null,
                   chainStages: Array.isArray(position.chainStages) ? position.chainStages.filter((value: unknown) =>
                     ["material", "equipment", "process", "product", "application"].includes(String(value))) : [],
@@ -808,7 +847,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     // These two small, serial checks reuse material already fetched for the portrait.
     // Missing economic figures remain missing; a pilot or technical result is not profit.
     const comparisonSources = routeSources.slice(0, 4);
-    if (comparisonSources.length) {
+    if (technology.research_mode !== "mature" && comparisonSources.length) {
       try {
         progress(db, jobId, "核查新旧方案的可比指标");
         const raw = await askPortrait("industry-necessity-comparison",
@@ -823,7 +862,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
     const taskDeployment = humanoid || physicalAi;
     const economicSources = [...citedItems.values()].filter((item) =>
       /良率|成本|采购|订单|支付|量产|成功率|运行|故障|运维|yield|cost|purchase|order|uptime|deployment/i.test(`${item.title} ${item.content || item.summary}`)).slice(0, 4);
-    if (economicSources.length) {
+    if (technology.research_mode !== "mature" && economicSources.length) {
       try {
         progress(db, jobId, "核查量产经济性门禁");
         const raw = await askPortrait("industry-necessity-economics",
@@ -905,7 +944,6 @@ export function startLeaderScan(
       "leader-discovery",
       `一级领域：${leader.domain_name}；检索关键词企业：${leader.name}。媒体标签（仅作检索线索，不能当作证据）：${tagHints.join("、") || "无"}。仅发现会导致技术架构变革或产业链多个环节更新升级的大技术；单点工艺优化、参数提升、版本迭代、单一零部件改良、既有技术的正常演进都不要入池。不确定时返回空数组。企业名称只是检索词，不代表其已采用或牵头技术。definition 只描述技术原理、架构、解决的问题与应用，不要写新闻事实或订单。阶段定义：${stageGuide}。stageProposal 依据给定来源中的可观察进展直接研判整项技术，不能以单个公司或部署代替；缺少直接证据填 null。技术介绍与技术阶段会在对应来源有效时直接写入。leaderHints 仅列有来源明确显示牵头研发、主导架构或产业化的企业，不把一般客户、供应商或检索关键词自动当牵头企业；企业线索仍待人工核验。返回 JSON：{"candidates":[{"name":"","definition":"","isSystemic":true,"isRoutineIteration":false,"impactScope":"architecture|value_chain","affectedSegments":["",""],"impactRationale":"说明如何改变系统架构或升级产业链","stageProposal":"A-K或null","stageReason":"对应的可观察进展","stageSourceUrls":[],"leaderHints":[{"name":"","sourceUrls":[]}],"sourceUrls":[]}]}; sourceUrls、stageSourceUrls、leaderHints.sourceUrls 都只能取给定 URL，最多 3 项。缺少技术介绍、阶段或可核实牵头企业的候选不要返回。\n${evidenceBlock(items)}`,
       jobId,
-      true,
     );
     const available = sourceUrls(items);
     for (const candidate of Array.isArray(result.candidates)
@@ -994,7 +1032,7 @@ export async function enrichDiscoveredTechnology(db: DatabaseSync, technologyId:
     const items = [...new Map([...known, ...additional].map((item) => [item.url, item])).values()].slice(0, 8);
     if (!items.length) throw new Error("尚无可用于补充初步资料的来源");
     progress(db, jobId, "判断技术介绍、阶段与牵头企业");
-    const response = await askModel(db, profile, "discovery-profile", `技术：${technology.name}；领域：${technology.domain_name}。只依据以下资料，为候选池补充技术介绍、阶段和牵头企业；缺少依据时留空，不能推测。definition 只写技术原理、架构、解决的问题和应用。阶段定义：${stageGuide}。stageProposal 只依据整项技术的直接证据研判，不能以单个公司或部署代替；技术介绍与阶段在有对应来源时直接写入。leaderHints 只列来源直接显示牵头研发、主导架构或产业化的企业，不能把提及的公司直接视作牵头企业。返回 JSON：{"definition":"","stageProposal":"A-K或null","stageReason":"","stageSourceUrls":[],"leaderHints":[{"name":"","sourceUrls":[]}]}。引用只能来自给定 URL。\n${evidenceBlock(items)}`, jobId, true);
+    const response = await askModel(db, profile, "discovery-profile", `技术：${technology.name}；领域：${technology.domain_name}。只依据以下资料，为候选池补充技术介绍、阶段和牵头企业；缺少依据时留空，不能推测。definition 只写技术原理、架构、解决的问题和应用。阶段定义：${stageGuide}。stageProposal 只依据整项技术的直接证据研判，不能以单个公司或部署代替；技术介绍与阶段在有对应来源时直接写入。leaderHints 只列来源直接显示牵头研发、主导架构或产业化的企业，不能把提及的公司直接视作牵头企业。返回 JSON：{"definition":"","stageProposal":"A-K或null","stageReason":"","stageSourceUrls":[],"leaderHints":[{"name":"","sourceUrls":[]}]}。引用只能来自给定 URL。\n${evidenceBlock(items)}`, jobId);
     const preview = discoveryCandidateProfile(response, sourceUrls(items), true);
     if (!preview) throw new Error("已入库来源不足以确认技术介绍和牵头企业，未补写未知信息");
     saveDiscoveryProfile(db, {

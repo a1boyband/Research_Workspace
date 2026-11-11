@@ -42,7 +42,7 @@ export function defaultParticipantLayout(tiers: ParticipantTier[]): ParticipantL
 
 export function hydrateParticipantLayout(layout: ParticipantLayout): ParticipantLayout {
   return { ...layout, tiers: layout.tiers.map((tier) => ({ ...tier, companies: tier.companies.map((company) => ({ ...company,
-    importance: company.importance || (["L1", "L2", "L3"].includes(tier.level) ? tier.level as Participant["importance"] : "L3"),
+    importance: company.importance || (["L1", "L2", "L3"].includes(tier.level) ? tier.level as Participant["importance"] : "L4"),
   })) })) };
 }
 
@@ -57,12 +57,12 @@ export function participantImportance(layout: ParticipantLayout, actors: Portrai
   const target = companyKey(name);
   if (!target) return null;
   const manual = new Map(layout.tiers.flatMap((tier) => tier.companies
-    .filter((company) => ["L1", "L2", "L3"].includes(String(company.importance)))
+    .filter((company) => ["L1", "L2", "L3", "L4"].includes(String(company.importance)))
     .map((company) => [companyKey(company.name), company.importance] as const))).get(target);
   if (manual) return manual;
   const matching = actors.filter((actor) => companyKey(String(actor.company || "")) === target);
   const levels = (rows: PortraitActor[]) => rows.map((actor) => String(actor.participantLevel))
-    .filter((level): level is NonNullable<Participant["importance"]> => ["L1", "L2", "L3"].includes(level))
+    .filter((level): level is NonNullable<Participant["importance"]> => ["L1", "L2", "L3", "L4"].includes(level))
     .sort();
   return levels(matching.filter((actor) => actor.reviewState !== "carried_forward"))[0]
     || levels(matching)[0] || null;
@@ -72,6 +72,10 @@ export function participantImportance(layout: ParticipantLayout, actors: Portrai
 export function participantAdditions(layout: ParticipantLayout, actors: PortraitActor[]): ParticipantAddition[] {
   const dismissed = new Set(layout.dismissedAdditions || []);
   const existing = new Set(layout.tiers.flatMap((tier, index) => tier.companies.map((company) => `${companyKey(company.name)}:${index}`)));
+  const placed = new Set(layout.tiers.flatMap((tier) => tier.companies.map((company) => companyKey(company.name))));
+  const positioned = new Set(actors.filter((actor) => actor.displayTier != null && Number.isInteger(Number(actor.displayTier)) &&
+    Number(actor.displayTier) >= 1 && Number(actor.displayTier) <= layout.tiers.length)
+    .map((actor) => companyKey(String(actor.company || ""))));
   const preferredNames = new Map(layout.tiers.flatMap((tier) => tier.companies.map((company) => [companyKey(company.name), company.name] as const)));
   const grouped = new Map<string, { rows: PortraitActor[]; tierIndex: number | null }>();
   for (const actor of actors) {
@@ -79,13 +83,12 @@ export function participantAdditions(layout: ParticipantLayout, actors: Portrait
     const sourceUrls = Array.isArray(actor.sourceUrls) ? actor.sourceUrls : [];
     const key = companyKey(name);
     const displayTier = Number(actor.displayTier);
-    // Portraits created before independent position/importance judgments have
-    // no displayTier. Keep their research history, but never label those rows
-    // as new discoveries in the manually confirmed participant map.
-    if (!key || !["L1", "L2", "L3"].includes(String(actor.participantLevel)) ||
-      !Number.isInteger(displayTier) || displayTier < 1 || displayTier > layout.tiers.length ||
+    if (!key ||
       !sourceUrls.some((url) => typeof url === "string" && /^https:\/\//i.test(url))) continue;
-    const tierIndex = displayTier - 1;
+    // Importance can be sourced even when the position in a custom layout is unknown.
+    const tierIndex = actor.displayTier != null && Number.isInteger(displayTier) && displayTier >= 1 && displayTier <= layout.tiers.length
+      ? displayTier - 1 : null;
+    if (tierIndex === null && (placed.has(key) || positioned.has(key))) continue;
     if (existing.has(`${key}:${tierIndex}`)) continue;
     if (dismissed.has(participantAdditionKey(name, tierIndex))) continue;
     const groupKey = `${key}:${tierIndex}`;
@@ -95,12 +98,22 @@ export function participantAdditions(layout: ParticipantLayout, actors: Portrait
   return [...grouped.values()].map(({ rows, tierIndex }) => {
     const current = rows.find((row) => row.reviewState !== "carried_forward") || rows[0];
     const importance = participantImportance(layout, actors, String(current.company)) ||
-      (current.participantLevel === "L1" || current.participantLevel === "L2" ? current.participantLevel : "L3");
+      (["L1", "L2", "L3"].includes(String(current.participantLevel)) ? current.participantLevel as Participant["importance"] : "L4");
     const company: Participant = { name: preferredNames.get(companyKey(String(current.company))) || String(current.company), role: String(current.role || "AI 发现"), scope: String(current.segment || "产业位置待归类"),
       sourceUrls: unique(rows.flatMap((row) => Array.isArray(row.sourceUrls) ? row.sourceUrls.filter((url): url is string => typeof url === "string" && /^https:\/\//i.test(url)) : [])),
       status: rows.some((row) => row.reviewState !== "carried_forward") ? "sourced" : "carried_forward", importance };
     return { company, tierIndex };
   });
+}
+
+/** Companies in current chain nodes remain visible even before a sourced importance review exists. */
+export function unplacedChainCompanies(layout: ParticipantLayout, actors: PortraitActor[], scenes: ChainScene[]): string[] {
+  const placed = new Set(layout.tiers.flatMap((tier) => tier.companies.map((company) => companyKey(company.name))));
+  const reviewed = new Set(participantAdditions(layout, actors).map((item) => companyKey(item.company.name)));
+  const dismissed = new Set(layout.dismissedAdditions || []);
+  return distinctCompanyNames(scenes.flatMap((scene) => scene.items.flatMap((item) =>
+    item.companies.filter((company) => !(item.dismissedCompanies || []).some((removed) => companyKey(removed) === companyKey(company))))))
+    .filter((name) => !placed.has(companyKey(name)) && !reviewed.has(companyKey(name)) && !dismissed.has(participantAdditionKey(name, null)));
 }
 
 export function parseMapEdit<T>(row: MapEditRow | undefined): T | null {
@@ -254,7 +267,7 @@ export function validateParticipantLayout(value: unknown): ParticipantLayout {
       if (!name || names.has(key)) throw new Error("同一层级不能有重复企业");
       names.add(key);
       return { name, role: trimmed(company?.role, 160), scope: trimmed(company?.scope, 300),
-        importance: company?.importance === "L1" || company?.importance === "L2" || company?.importance === "L3" ? company.importance : tier.level === "L1" || tier.level === "L2" || tier.level === "L3" ? tier.level : "L3",
+        importance: ["L1", "L2", "L3", "L4"].includes(String(company?.importance)) ? company.importance : ["L1", "L2", "L3"].includes(tier.level) ? tier.level as Participant["importance"] : "L4",
         sourceUrls: unique((Array.isArray(company?.sourceUrls) ? company.sourceUrls : []).filter((url): url is string => typeof url === "string" && /^https:\/\//i.test(url))).slice(0, 8),
         status: (["sourced", "manual", "candidate", "carried_forward"] as const).includes(company?.status) ? company.status : "manual" };
     });
@@ -264,7 +277,7 @@ export function validateParticipantLayout(value: unknown): ParticipantLayout {
 
 export function confirmedMapPrompt(demand: DemandLayout | null, participants: ParticipantLayout | null) {
   const demandLines = demand?.layers.map((layer) => `${layer.title}：${layer.nodes.map((node) => `${node.title}${node.note ? `（${node.note.slice(0, 50)}）` : ""}`).join("、") || "空"}`) || [];
-  const participantLines = participants?.tiers.map((tier, index) => `第${index + 1}层 ${tier.title}（${tier.focus}）：${tier.companies.map((item) => `${item.name}（重要性${item.importance || (["L1", "L2", "L3"].includes(tier.level) ? tier.level : "L3")}${item.role ? `，${item.role.slice(0, 40)}` : ""}）`).join("、") || "空"}`) || [];
+  const participantLines = participants?.tiers.map((tier, index) => `第${index + 1}层 ${tier.title}（${tier.focus}）：${tier.companies.map((item) => `${item.name}（重要性${item.importance || "L4"}${item.role ? `，${item.role.slice(0, 40)}` : ""}）`).join("、") || "空"}`) || [];
   return [demandLines.length ? `人工已确认的产业逻辑（不得新增或改动层级与节点，只给现有节点补充事实和来源；不重新核验这些人工定义）：${demandLines.join("；")}` : "",
     participantLines.length ? `人工已确认的产业参与者（不得新增或改动层级，只能在现有层级补充有来源的企业；保持人工指定的企业重要性与位置）：${participantLines.join("；")}` : ""]
     .filter(Boolean).join("\n").slice(0, 3500);

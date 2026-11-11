@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HeatPeriod } from "@/lib/v2/market-treemap";
 import { classifyRotation, type FlowPeriod, type RotationState } from "@/lib/v2/rotation-state";
 import { loadHeatTrend } from "./heat-data";
+import { flowDisplayTotals } from "@/lib/v2/heat-chart-values";
 
 type Stock = { code: string; name: string; turnover: number | null };
 type Day = { date: string; close: number | null; netFlow: number | null; turnover: number | null };
@@ -29,7 +30,7 @@ export function StockRotationMatrix({items,period,onPeriodChange,onSelect,refres
     return()=>controller.abort();},[key,refresh]);
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const cutoff=bucket(today,period);
-  const rows=useMemo(()=>candidates.map(item=>{const periods=new Map<string,FlowPeriod>();for(const point of history[item.code]||[]){const label=bucket(point.date,period);const row=periods.get(label)||{key:label,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(point.netFlow===null||point.turnover===null||point.close===null)row.complete=false;else{row.netFlow+=point.netFlow;row.turnover+=point.turnover;}periods.set(label,row);}const entries=[...periods.values()].sort((a,b)=>a.key.localeCompare(b.key));return {item,totals:new Map(entries.map(row=>[row.key,row.netFlow])),result:classifyRotation(entries.filter(row=>row.key<cutoff),period)};}),[candidates,history,period,cutoff]);
+  const rows=useMemo(()=>candidates.map(item=>{const periods=new Map<string,FlowPeriod>();for(const point of history[item.code]||[]){const label=bucket(point.date,period);const row=periods.get(label)||{key:label,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(point.netFlow===null||point.turnover===null||point.close===null)row.complete=false;else{row.netFlow+=point.netFlow;row.turnover+=point.turnover;}periods.set(label,row);}const entries=[...periods.values()].sort((a,b)=>a.key.localeCompare(b.key));return {item,totals:flowDisplayTotals(history[item.code]||[],date=>bucket(date,period)),result:classifyRotation(entries.filter(row=>row.key<cutoff),period)};}),[candidates,history,period,cutoff]);
   const filtered=filter?rows.filter(row=>row.result.state===filter):rows;
   const shown=filtered;
   const buckets=[...new Set(shown.flatMap(row=>[...row.totals.keys()]))].sort().slice(-8);

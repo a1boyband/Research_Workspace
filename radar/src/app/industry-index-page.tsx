@@ -7,14 +7,15 @@ import "./industry-index-page.css";
 
 type Industry = {id:string;name:string;domain_id:string};
 type Domain = {id:string;name:string};
-type Index = {id:string;name:string;kind:"concept"|"industry";fetchedAt:string};
-type Result = {items:Index[];total:number;latest:string|null;page:number;pageSize:number;
+type Index = {id:string;name:string;kind:"concept"|"industry";firstSeenAt:string};
+type Result = {items:Index[];total:number;allTotal:number;linkedTotal:number;lastRun:{status:"success";mode:"full";count:number;added:number;finishedAt:string}|null;page:number;pageSize:number;
   links:{technologyId:string;indexId:string}[];error?:string};
 
 export function IndustryIndexPage({technologies,domains}:{technologies:Industry[];domains:Domain[]}) {
   const [result,setResult]=useState<Result|null>(null);
   const [page,setPage]=useState(1);
   const [kind,setKind]=useState("all");
+  const [scope,setScope]=useState<"linked"|"all">("linked");
   const [draft,setDraft]=useState("");
   const [search,setSearch]=useState("");
   const [industryId,setIndustryId]=useState("");
@@ -25,14 +26,14 @@ export function IndustryIndexPage({technologies,domains}:{technologies:Industry[
   const load=useCallback(async()=>{
     request.current?.abort();const controller=new AbortController();request.current=controller;setLoading(true);
     try {
-      const query=new URLSearchParams({page:String(page),kind,search});
+      const query=new URLSearchParams({page:String(page),kind,scope,search});
       const response=await fetch(`/api/v2/industry-indices?${query}`,{cache:"no-store",signal:controller.signal});
       const body=await response.json() as Result;
       if(!response.ok)throw new Error(body.error||"读取产业指数失败");
       if(!controller.signal.aborted){setResult(body);setError("");}
     } catch(cause) {if(!controller.signal.aborted){setResult(null);setError(cause instanceof Error?cause.message:"读取产业指数失败");}}
     finally{if(!controller.signal.aborted)setLoading(false);}
-  },[page,kind,search]);
+  },[page,kind,scope,search]);
   useEffect(()=>{void load();return ()=>request.current?.abort();},[load]);
   const post=async(body:Record<string,unknown>)=>{
     const response=await fetch("/api/v2/industry-indices",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -46,8 +47,9 @@ export function IndustryIndexPage({technologies,domains}:{technologies:Industry[
         setBusy("refresh");setError("");try{await post({action:"refresh"});if(page===1)await load();else setPage(1);}catch(cause){setError(cause instanceof Error?cause.message:"更新失败");}finally{setBusy("");}
       }}><RefreshCw size={15} aria-hidden="true" />{busy==="refresh"?"抓取中…":"抓取全部指数"}</button></div>
     {error&&<p className="notice error-banner" role="alert">{error} <button type="button" disabled={loading} onClick={()=>void load()}>重新读取</button></p>}
-    <p className="topic-sync-status">已收录 {result?.total??0} 个指数{result?.latest?` · 最近抓取 ${new Date(result.latest).toLocaleString("zh-CN")}`:" · 尚未抓取"}</p>
+    <p className="topic-sync-status">{result?.lastRun?`最近更新：成功 · 全量 · 成功 ${result.lastRun.count} 个 · 新增 ${result.lastRun.added} 个 · ${new Date(result.lastRun.finishedAt).toLocaleString("zh-CN")}`:"最近更新：暂无可核对的更新统计；下次抓取后显示成功数与新增数"}</p>
     <div className="topic-plaza-controls">
+      <div className="topic-filter-switch" role="group" aria-label="指数范围"><button type="button" className={scope==="linked"?"active":""} aria-pressed={scope==="linked"} onClick={()=>{setScope("linked");setPage(1);}}>已关联指数 {result?.linkedTotal??0}</button><button type="button" className={scope==="all"?"active":""} aria-pressed={scope==="all"} onClick={()=>{setScope("all");setPage(1);}}>全部指数 {result?.allTotal??0}</button></div>
       <label className="topic-plaza-sort">类别<select value={kind} onChange={e=>{setKind(e.target.value);setPage(1);}}><option value="all">全部指数</option><option value="concept">概念板块</option><option value="industry">行业板块</option></select></label>
       <label className="topic-plaza-sort">关联到二级产业<select value={industryId} onChange={e=>setIndustryId(e.target.value)}><option value="">选择产业方向</option>{domains.map(domain=><optgroup key={domain.id} label={domain.name}>{technologies.filter(t=>t.domain_id===domain.id).map(t=><option value={t.id} key={t.id}>{t.name}</option>)}</optgroup>)}</select></label>
       <form className="topic-plaza-search" onSubmit={e=>{e.preventDefault();setPage(1);setSearch(draft.trim());}}><input aria-label="搜索指数名称或代码" placeholder="搜索指数名称或代码" value={draft} onChange={e=>setDraft(e.target.value)} /><button type="submit">查询</button></form>
@@ -59,7 +61,7 @@ export function IndustryIndexPage({technologies,domains}:{technologies:Industry[
       return <article className={`topic-cloud-card topic-cloud-tone-${index%5} industry-index-card`} key={item.id}>
         <div className="topic-cloud-top"><span className="topic-cloud-name">{item.name}</span></div>
         <small>{item.kind==="concept"?"概念板块":"行业板块"} · {item.id}</small>
-        <small>最近收录 {new Date(item.fetchedAt).toLocaleDateString("zh-CN")}</small>
+        <small>首次入库 {new Date(item.firstSeenAt).toLocaleDateString("zh-CN")}</small>
         <div className="industry-index-tags" aria-label={`${item.name}已关联的产业方向`}>
           {linkedNames.length ? linkedNames.map(name=><span className="topic-plate-label" key={name}>产业：{name}</span>) : <span className="industry-index-unlinked">尚未关联产业</span>}
         </div>

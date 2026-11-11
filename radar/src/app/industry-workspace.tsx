@@ -89,7 +89,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
     catch { return []; }
   }, [technology?.core_leaders_json]);
   const participantTiers = useMemo(() => buildParticipantTiers(String(technology?.name || ""), summary.leaders, aiLeaders, actors), [technology?.name, technology?.leaders_json, technology?.manual_core_leaders_json, technology?.core_leaders_json, portrait.actors]);
-  const commercialNecessity = buildCommercialNecessity(portrait, summary.leaders, String(technology?.name || ""));
+  const commercialNecessity = technology?.research_mode === "mature" ? null : buildCommercialNecessity(portrait, summary.leaders, String(technology?.name || ""));
   const knownEvidence = evidence.filter((item) => item.technology_id === technology?.id);
   const demandMap = useMemo(() => buildDemandMapView(String(technology?.name || ""), portrait, knownEvidence), [technology?.name, portrait, evidence]);
   const chainScenes = useMemo(() => buildIndustryChainScenes(String(technology?.name || ""), portrait, demandMap), [technology?.name, portrait, demandMap]);
@@ -132,20 +132,24 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
       {!activeJob && ["error", "interrupted", "partial"].includes(String(latestJob?.status)) && <div className="research-alert error" role="alert">{latestJob?.status === "partial" ? "上次画像部分完成" : "上次画像未完成"}：{latestJob?.error || "请查看 AI 运行日志"}。已有成果保留；重新生成会复用有效检查点。</div>}
       <div className="research-metrics" aria-label="产业研究速览">
         <article className="research-metric-card">
-          <div className="research-metric-title"><h4>未来市场预估</h4><span>{summary.market.sourceCount} 条来源</span></div>
+          <div className="research-metric-title"><h4>未来市场预估</h4><span>{technology.research_mode === "mature" ? "成熟行业" : `${summary.market.sourceCount} 条来源`}</span></div>
           <strong>{summary.market.headline}</strong>
+          {technology.research_mode === "mature" ? <small>成熟行业不做未来市场规模预估。</small> : <>
           {(summary.market.scope || summary.market.period) && <p>{[summary.market.scope, summary.market.period].filter(Boolean).join(" · ")}</p>}
           {summary.market.institutions.length > 0 && <small>机构：{summary.market.institutions.slice(0, 2).join(" / ")}{summary.market.institutions.length > 2 ? ` 等 ${summary.market.institutions.length} 家` : ""}</small>}
           <small>{summary.market.note || "暂无连续三年同口径数据，不绘制趋势图"}</small>
           {cite(summary.market.sources)}
+          </>}
         </article>
         <article className="research-metric-card">
-          <div className="research-metric-title"><h4>产业技术阶段</h4><span>A–K</span></div>
-          <strong>{summary.stage ? `${summary.stage} · ${stageName(summary.stage)}` : "阶段待判断"}</strong>
+          <div className="research-metric-title"><h4>研究口径</h4><span>{technology.research_mode === "mature" ? "成熟行业" : "新技术方向"}</span></div>
+          <strong>{technology.research_mode === "mature" ? "成熟行业" : "新技术方向"}</strong>
+          {technology.research_mode === "mature" ? <small>A–K 用于具体技术路线，不用于成熟行业整体。</small> : <>
           <div className="research-stage-rail" role="img" aria-label={summary.stage ? `产业阶段研判 ${summary.stage}，${stageName(summary.stage)}` : "产业阶段尚待判断"}>
             {STAGES.map((stage) => <span key={stage} className={stage === summary.stage ? "active" : ""} title={`${stage} · ${stageName(stage)}`}>{stage}</span>)}
           </div>
-          <small>产业整体研判：{summary.stage || "待核验"} · 广泛采用阶段：待独立研判</small>
+          <small>产业技术阶段：{summary.stage ? `${summary.stage} · ${stageName(summary.stage)}` : "待核验"}</small>
+          </>}
         </article>
         <article className="research-metric-card">
           <div className="research-metric-title"><h4>核心企业</h4><span>{summary.leaders.length} 家</span></div>
@@ -159,7 +163,7 @@ export function IndustryWorkspace({ technologies, domains, portraits, industryIn
       </div>
 
       <div className="research-section" id="research-demand-map"><h3>01 / 产业需求地图</h3><small>点击节点，查看商业假设、反证与原始来源</small></div>
-      <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} actors={actors} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><CommercialNecessityPanel name={technology.name} view={commercialNecessity} /></div>
+      <div className="research-grid3"><DemandMapPanel key={`demand-${technology.id}`} view={demandMap} portraitVersion={Number(saved?.version || 0)} edit={demandEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} /><ParticipantMapPanel key={`participants-${technology.id}`} initialTiers={participantTiers} actors={actors} chainScenes={displayedChainScenes} edit={participantEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} />{commercialNecessity ? <CommercialNecessityPanel name={technology.name} view={commercialNecessity} /> : <article className="research-card"><div className="research-card-head"><h4>商业必要性验证</h4><span className="research-necessity-badge not-applicable">不适用</span></div><p>成熟行业不进行新技术商业必要性验证。</p></article>}</div>
       <IndustryChainFlow key={technology.id} scenes={displayedChainScenes} portraitVersion={Number(saved?.version || 0)} edit={chainEdit} busy={busy} onSave={(panel, layout, confirmed) => onSaveMap(technology.id, panel, layout, confirmed)} />
       <div className="research-footer">{saved ? `画像 v${saved.version} · ${new Date(saved.created_at).toLocaleString("zh-CN")} · ` : "尚未生成画像 · "}{portrait.sourceStatus || "正向资料自动入库；反向线索待人工核验"}。</div>
     </>}

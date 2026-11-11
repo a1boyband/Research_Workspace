@@ -30,7 +30,8 @@ test("签名由参数顺序无关的固定值产生", () => {
   assert.equal(signClsParams({ b: "2", a: "1" }), signClsParams({ a: "1", b: "2" }));
 });
 
-test("五类电报都使用各自的服务端分类参数", async () => {
+test("五类电报使用各自的服务端分类参数", async () => {
+  assert.deepEqual(clsCategories, ["red", "watch", "hk_us", "announcement", "fund"]);
   for (const category of clsCategories) {
     let requested;
     await fetchClsPage(1234, category, async (url) => {

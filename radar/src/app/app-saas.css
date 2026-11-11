@@ -3651,6 +3651,36 @@
   stroke: var(--app-accent);
   stroke-width: 2;
 }
+.saas-shell .app-winner-map-svg .winner-map-company-point,
+.saas-shell .app-winner-map-svg .winner-map-name-label,
+.saas-shell .app-winner-map-svg .winner-map-leader-line {
+  transition: opacity 180ms ease;
+}
+.saas-shell .app-winner-map-svg.has-selection .is-dimmed {
+  opacity: 0.18;
+}
+.saas-shell .app-winner-map-svg.has-selection .winner-map-company-point.is-dimmed:hover,
+.saas-shell .app-winner-map-svg.has-selection .winner-map-company-point.is-dimmed:focus-visible,
+.saas-shell .app-winner-map-svg.has-selection .winner-map-name-label.is-dimmed:hover,
+.saas-shell .app-winner-map-svg.has-selection .winner-map-name-label.is-dimmed:focus-visible {
+  opacity: 0.72;
+}
+.saas-shell .app-winner-map-svg .winner-map-company-point.is-selected .winner-map-point {
+  stroke: var(--app-text);
+  stroke-width: 4;
+  filter: drop-shadow(0 0 7px #17352a99);
+}
+.saas-shell .app-winner-map-svg .winner-map-name-label.is-selected rect {
+  stroke: var(--app-text);
+  stroke-width: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .saas-shell .app-winner-map-svg .winner-map-company-point,
+  .saas-shell .app-winner-map-svg .winner-map-name-label,
+  .saas-shell .app-winner-map-svg .winner-map-leader-line {
+    transition: none;
+  }
+}
 .saas-shell .winner-map-tooltip {
   pointer-events: none;
 }

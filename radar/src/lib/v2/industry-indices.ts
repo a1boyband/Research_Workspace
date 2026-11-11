@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
 import { requestSignal } from "./ai-runtime";
 
-export type IndustryIndex = { id: string; name: string; kind: "concept" | "industry"; fetchedAt: string };
+export type IndustryIndex = { id: string; name: string; kind: "concept" | "industry"; fetchedAt: string; firstSeenAt?: string };
 export type LinkedIndustryIndex = IndustryIndex & { technologyId: string };
 
 /** Reject catalog labels that describe reports, broad baskets, regions or catch-all sectors. */
@@ -21,7 +21,11 @@ export function industryIndexSchema(db: DatabaseSync) {
     technology_id TEXT NOT NULL REFERENCES technologies(id) ON DELETE CASCADE,
     index_id TEXT NOT NULL REFERENCES industry_index_catalog(id) ON DELETE CASCADE,
     linked_at TEXT NOT NULL,PRIMARY KEY(technology_id,index_id));
-    CREATE INDEX IF NOT EXISTS technology_industry_indices_index ON technology_industry_indices(index_id);`);
+    CREATE INDEX IF NOT EXISTS technology_industry_indices_index ON technology_industry_indices(index_id);
+    CREATE TABLE IF NOT EXISTS industry_index_first_seen(index_id TEXT PRIMARY KEY REFERENCES industry_index_catalog(id) ON DELETE CASCADE,first_seen_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS industry_index_refresh_log(id INTEGER PRIMARY KEY CHECK(id=1),count INTEGER NOT NULL,added INTEGER NOT NULL,finished_at TEXT NOT NULL);`);
+  // Older catalogs only retained the last fetch date; use that as the earliest recoverable date.
+  db.exec("INSERT OR IGNORE INTO industry_index_first_seen(index_id,first_seen_at) SELECT id,fetched_at FROM industry_index_catalog");
 }
 
 export function pruneExcludedIndustryIndices(db: DatabaseSync) {
@@ -34,8 +38,9 @@ export function pruneExcludedIndustryIndices(db: DatabaseSync) {
 
 export function linkedIndustryIndices(db: DatabaseSync, technologyId: string): LinkedIndustryIndex[] {
   industryIndexSchema(db);
-  return db.prepare(`SELECT c.id,c.name,c.kind,c.fetched_at AS fetchedAt,l.technology_id AS technologyId
+  return db.prepare(`SELECT c.id,c.name,c.kind,c.fetched_at AS fetchedAt,coalesce(s.first_seen_at,c.fetched_at) AS firstSeenAt,l.technology_id AS technologyId
     FROM technology_industry_indices l JOIN industry_index_catalog c ON c.id=l.index_id
+    LEFT JOIN industry_index_first_seen s ON s.index_id=c.id
     WHERE l.technology_id=? ORDER BY c.kind,c.name`).all(technologyId) as LinkedIndustryIndex[];
 }
 
@@ -44,17 +49,21 @@ export function industryIndexLinks(db: DatabaseSync) {
   return db.prepare("SELECT technology_id AS technologyId,index_id AS indexId FROM technology_industry_indices ORDER BY linked_at").all() as {technologyId:string;indexId:string}[];
 }
 
-export function listIndustryIndices(db: DatabaseSync, search = "", page = 1, kind = "all") {
+export function listIndustryIndices(db: DatabaseSync, search = "", page = 1, kind = "all", scope = "linked") {
   industryIndexSchema(db);
   const query = `%${search.trim().slice(0,80).replace(/[\\%_]/g,"\\$&")}%`;
   const category = kind === "concept" || kind === "industry" ? kind : "all";
-  const where = `WHERE (name LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\') AND (?='all' OR kind=?)`;
-  const args = [query,query,category,category];
-  const total = (db.prepare(`SELECT count(*) AS n FROM industry_index_catalog ${where}`).get(...args) as {n:number}).n;
-  const items = db.prepare(`SELECT id,name,kind,fetched_at AS fetchedAt FROM industry_index_catalog ${where}
-    ORDER BY kind,name LIMIT 40 OFFSET ?`).all(...args,(Math.max(1,page)-1)*40) as IndustryIndex[];
+  const where = `WHERE (c.name LIKE ? ESCAPE '\\' OR c.id LIKE ? ESCAPE '\\') AND (?='all' OR c.kind=?) AND (?='all' OR EXISTS(SELECT 1 FROM technology_industry_indices l WHERE l.index_id=c.id))`;
+  const args = [query,query,category,category,scope === "all" ? "all" : "linked"];
+  const total = (db.prepare(`SELECT count(*) AS n FROM industry_index_catalog c ${where}`).get(...args) as {n:number}).n;
+  const items = db.prepare(`SELECT c.id,c.name,c.kind,c.fetched_at AS fetchedAt,coalesce(s.first_seen_at,c.fetched_at) AS firstSeenAt
+    FROM industry_index_catalog c LEFT JOIN industry_index_first_seen s ON s.index_id=c.id ${where}
+    ORDER BY firstSeenAt DESC,c.id DESC LIMIT 40 OFFSET ?`).all(...args,(Math.max(1,page)-1)*40) as IndustryIndex[];
   const latest = (db.prepare("SELECT max(fetched_at) AS fetchedAt FROM industry_index_catalog").get() as {fetchedAt:string|null}).fetchedAt;
-  return {items,total,latest,page:Math.max(1,page),pageSize:40};
+  const counts=db.prepare(`SELECT count(*) AS allTotal,count(DISTINCT l.index_id) AS linkedTotal
+    FROM industry_index_catalog c LEFT JOIN technology_industry_indices l ON l.index_id=c.id`).get() as {allTotal:number;linkedTotal:number};
+  const run=db.prepare("SELECT count,added,finished_at AS finishedAt FROM industry_index_refresh_log WHERE id=1").get() as {count:number;added:number;finishedAt:string}|undefined;
+  return {items,total,latest,...counts,lastRun:run?{status:"success" as const,mode:"full" as const,...run}:null,page:Math.max(1,page),pageSize:40};
 }
 
 export function setIndustryIndexLink(db: DatabaseSync, technologyId: string, indexId: string, linked: boolean) {
@@ -96,19 +105,27 @@ export async function fetchIndustryIndexCatalog(fetcher: typeof directFetch = di
   return [...new Map(all.map(item=>[item.id,item])).values()];
 }
 
-let refreshInFlight: Promise<number> | null = null;
-export function refreshIndustryIndices(db: DatabaseSync) {
+let refreshInFlight: Promise<{count:number;added:number;finishedAt:string}> | null = null;
+export function refreshIndustryIndices(db: DatabaseSync, fetcher: typeof directFetch = directFetch) {
   if(refreshInFlight) return refreshInFlight;
   refreshInFlight=(async()=>{
-    const catalog=await fetchIndustryIndexCatalog();
+    const catalog=await fetchIndustryIndexCatalog(fetcher);
     industryIndexSchema(db);
     const statement=db.prepare(`INSERT INTO industry_index_catalog VALUES(?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,fetched_at=excluded.fetched_at`);
+    const seen=db.prepare("SELECT 1 FROM industry_index_first_seen WHERE index_id=?");
+    const recordFirstSeen=db.prepare("INSERT OR IGNORE INTO industry_index_first_seen(index_id,first_seen_at) VALUES(?,?)");
     const now=new Date().toISOString();
     db.exec("SAVEPOINT industry_index_refresh");
-    try { for(const item of catalog) statement.run(item.id,item.name,item.kind,now); pruneExcludedIndustryIndices(db); db.exec("RELEASE industry_index_refresh"); }
+    let added=0;
+    try { for(const item of catalog) { if(!seen.get(item.id))added++;
+      statement.run(item.id,item.name,item.kind,now); recordFirstSeen.run(item.id,now); }
+      pruneExcludedIndustryIndices(db);
+      db.prepare(`INSERT INTO industry_index_refresh_log(id,count,added,finished_at) VALUES(1,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET count=excluded.count,added=excluded.added,finished_at=excluded.finished_at`).run(catalog.length,added,now);
+      db.exec("RELEASE industry_index_refresh"); }
     catch(error) {db.exec("ROLLBACK TO industry_index_refresh; RELEASE industry_index_refresh");throw error;}
-    return catalog.length;
+    return {count:catalog.length,added,finishedAt:now};
   })();
   return refreshInFlight.finally(()=>{refreshInFlight=null;});
 }

@@ -10,7 +10,7 @@ import { linkedIndustryIndices } from "../v2/industry-indices";
 type Row=Record<string,any>;
 const parse=<T>(value:unknown,fallback:T):T=>{try{return JSON.parse(String(value)) as T;}catch{return fallback;}};
 export function opportunityInputs(db: DatabaseSync, profileId: string) {
-  const row=db.prepare(`SELECT p.*,t.name AS technology_name,t.domain_id FROM stock_profiles p JOIN technologies t ON t.id=p.technology_id WHERE p.id=?`).get(profileId) as Row|undefined;
+  const row=db.prepare(`SELECT p.*,t.name AS technology_name,t.domain_id,t.research_mode FROM stock_profiles p JOIN technologies t ON t.id=p.technology_id WHERE p.id=?`).get(profileId) as Row|undefined;
   if(!row)throw new Error("公司画像不存在");
   const saved=db.prepare("SELECT portrait_json,version FROM industry_portraits WHERE technology_id=? ORDER BY version DESC LIMIT 1").get(row.technology_id) as Row|undefined;
   const portrait=withCompanyStages(parse<Row>(saved?.portrait_json,{}),
@@ -21,11 +21,19 @@ export function opportunityInputs(db: DatabaseSync, profileId: string) {
   const chainEdit=db.prepare("SELECT data_json FROM industry_chain_edits WHERE technology_id=? AND confirmed=1").get(row.technology_id) as Row|undefined;
   const generated=buildIndustryChainScenes(row.technology_name,portrait,demand);
   const chain=chainEdit?mergeConfirmedChain(parse<ChainLayout>(chainEdit.data_json,{scenes:[]}),generated,portraitActors):generated;
-  const industryCompany=resolveChainCompanyName(chain,String(row.company_name),portraitActors);
+  // The winner profile can carry the legal name while confirmed chain nodes use
+  // the participant name. Reuse the ticker's verified screening name and quote
+  // display name as aliases before checking actual node membership.
+  const screenedNames=(db.prepare("SELECT name FROM stock_identity_checks WHERE technology_id=? AND ticker=? AND status='confirmed'")
+    .all(row.technology_id,row.ticker) as {name:string}[]).map(item=>item.name);
+  const quoteRow=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(row.ticker) as {payload_json:string}|undefined;
+  const quoteName=parse<{name?:string}>(quoteRow?.payload_json,{}).name;
+  const industryCompany=resolveChainCompanyName(chain,String(row.company_name),portraitActors,
+    [...screenedNames,...(quoteName?[quoteName]:[])]);
   const actors=portraitActors.filter(a=>chainCompanyKey(a.company)===chainCompanyKey(industryCompany));
   const edit=db.prepare("SELECT * FROM industry_map_edits WHERE technology_id=? AND panel='participants' AND confirmed=1").get(row.technology_id) as Row|undefined;
   const layout=parse<ParticipantLayout>(edit?.data_json,{tiers:[]});
-  const importance=participantImportance(layout,portraitActors,String(industryCompany)) as FactorRecord["importance"];
+  const importance=(participantImportance(layout,portraitActors,String(industryCompany)) || "L4") as FactorRecord["importance"];
   const nodes=[...new Map(chain.flatMap(s=>s.items).filter(n=>
     !(n.dismissedCompanies || []).some(c=>chainCompanyKey(c)===chainCompanyKey(industryCompany)) &&
     [...n.companies,...(n.historicalCompanies || [])].some(c=>chainCompanyKey(c)===chainCompanyKey(industryCompany)))

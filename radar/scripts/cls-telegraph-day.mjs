@@ -17,7 +17,7 @@ export function shanghaiDayStart(date = new Date()) {
   return Math.floor(Date.parse(`${shanghaiDay(date)}T00:00:00+08:00`) / 1000);
 }
 
-export const clsCategories = ["red", "announcement", "watch", "hk_us", "fund"];
+export const clsCategories = ["red", "watch", "hk_us", "announcement", "fund"];
 export async function fetchClsPage(cursor, category = "red", fetcher = fetch) {
   if (!clsCategories.includes(category)) throw new Error("不支持的财联社电报分类");
   const params = { app: "CailianpressWeb", category, last_time: String(cursor), os: "web", refresh_type: "1", rn: "50", sv: "8.4.6" };

@@ -158,9 +158,11 @@
 .research-participant-chip.manual { border-style: dashed; border-color: #ccd7d1; background: #ffffff; color: #53685d; }
 .research-participant-chip.candidate { border-style: dashed; border-color: #ccd7d1; background: #ffffff; color: #53685d; }
 .research-participant-chip.carried_forward { border-color: #e5d1a9; background: #fff8e9; color: #865b1c; }
+.research-participant-chip.importance-unknown { border: 1px dashed #aebbb5; background: #fff; color: #52635b; }
 .research-participant-legend .importance-l1,.research-participant-chip.importance-l1 { border: 1px solid #8cc9ac; background: #e5f5ec; color: #165f42; }
 .research-participant-legend .importance-l2,.research-participant-chip.importance-l2 { border: 1px solid #a8c4e5; background: #eaf3ff; color: #245783; }
 .research-participant-legend .importance-l3,.research-participant-chip.importance-l3 { border: 1px solid #dfc29b; background: #fff4e4; color: #82521a; }
+.research-participant-legend .importance-l4,.research-participant-chip.importance-l4 { border: 1px dashed #abb8b2; background: #f1f4f2; color: #4f6258; }
 .research-participant-chip.active,.research-participant-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .research-participant-chip:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
 .research-discovered-companies { display: grid; gap: 7px; margin-top: 12px; padding: 10px; border: 1px solid #dae5df; border-radius: 9px; background: #f8faf9; font-size: 12px; }
@@ -176,6 +178,7 @@
 .research-participant-detail small { color: #53685d; }
 .research-necessity .research-card-head { align-items: flex-start; }
 .research-necessity-badge { flex: none; padding: 4px 9px; border-radius: 30px; background: #fff3e5; color: #9a5d20; font-size: 12px; white-space: nowrap; }
+.research-necessity-badge.not-applicable { background: #eef3f0; color: #405b4e; }
 .research-necessity-badge.supported { background: #e8f3ee; color: #267861; }
 .research-necessity-badge.negative { background: #fff0f0; color: #b0464d; }
 .research-necessity-dimensions { display: grid; gap: 11px; }

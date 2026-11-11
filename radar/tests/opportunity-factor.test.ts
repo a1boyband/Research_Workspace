@@ -26,6 +26,18 @@ const pricing=()=>priceComparison(bars(10,18),bars(100,115),bars(100,160),"2026-
 const record=(overrides:Partial<FactorRecord>={}):FactorRecord=>({version:FACTOR_VERSION,profileId:"p",technologyId:"t",ticker:"603773",companyName:"测试股份",product:"测试产品",stage:"E",importance:"L1",breadth:80,criticality:75,chainExplanation:"直接解决瓶颈",chainNodes:["工艺"],association:{date:"2026-09-21",description:"研发",sourceUrl:"https://example.com/source",quote:"公司启动测试产品研发"},pricing:pricing(),stageReference:{...neutralStage},gaps:[],sourceUrls:[],updatedAt:today.toISOString(),inputFingerprint:"f",windowDays:20,model:"test",...overrides});
 const settings={...defaultOpportunitySettings("t"),windowDays:20,expectation:80};
 
+test("mature industry uses a and b only and starts from the same date two years ago",()=>{
+  const mature=defaultOpportunitySettings("bank","mature");
+  assert.equal(mature.expectation,30);
+  assert.equal(mature.windowDays,730);
+  assert.equal(factorBaselineDate("2026-11-10",mature.windowDays,[],null,"mature").startDate,"2024-11-10");
+  assert.equal(factorBaselineDate("2026-02-28",mature.windowDays,[],null,"mature").startDate,"2024-02-28");
+  assert.equal(factorBaselineDate("2024-02-29",mature.windowDays,[],null,"mature").startDate,"2022-02-28");
+  const outcome=assessFactor(record({researchMode:"mature",stage:null,stageAssumption:"A",breadth:null,criticality:null,importance:"L1"}),mature,today);
+  assert.equal(outcome.score,54);
+  assert.ok(!outcome.gaps.some(gap=>gap.includes("产业链能力")));
+});
+
 test("linked indices choose a unique product match or average ambiguous benchmarks",()=>{
   const indices=[{id:"90.BK1001",name:"人形机器人",kind:"concept" as const,fetchedAt:"",technologyId:"t"},
     {id:"90.BK1002",name:"机器人执行器",kind:"concept" as const,fetchedAt:"",technologyId:"t"}];
@@ -36,6 +48,13 @@ test("linked indices choose a unique product match or average ambiguous benchmar
   assert.ok(Math.abs(compared.industryReturn!-.4)<1e-10);
   assert.equal(compared.benchmarkMode,"average");
   assert.deepEqual(compared.benchmarkIds,["90.BK1001","90.BK1002"]);
+});
+
+test("unclassified L4 importance receives a fixed score and remains placeable",()=>{
+  const result=assessFactor(record({importance:"L4"}),settings,today);
+  assert.equal(result.b,25);
+  assert.ok(result.zone);
+  assert.ok(result.gaps.some(gap=>gap.includes("L4")));
 });
 
 test("relative price comparison removes industry co-movement without double subtracting the market",()=>{
@@ -258,6 +277,19 @@ test("a rule or skill update keeps another company's saved quadrant visible as a
     assert.match(assessFactor(saved,settings,today).gaps.join("；"),/历史判断/);
   }finally{db.close();}
 });
+test("the mature-industry version bump does not mark V6.5 technology results as old",()=>{
+  const {db,technologyId}=fixture();
+  try {
+    const input=opportunityInputs(db,"p");
+    saveFactorRecord(db,record({technologyId,inputFingerprint:input.inputFingerprint,
+      version:"opportunity-factor-v6.5" as typeof FACTOR_VERSION}));
+    assert.equal(stockSnapshot(db).opportunityResults[0].ruleChanged,false);
+    assert.equal(existingIndustryBenchmark(db,technologyId)?.id,"90.BK0001");
+    db.prepare("UPDATE technologies SET research_mode='mature' WHERE id=?").run(technologyId);
+    assert.equal(stockSnapshot(db).opportunityResults[0].ruleChanged,true);
+    assert.equal(existingIndustryBenchmark(db,technologyId),null);
+  }finally{db.close();}
+});
 test("A-share display suffix and a shared product alias retain the company's cited stage",()=>{
   const {db,technologyId}=fixture();
   try {
@@ -368,6 +400,33 @@ test("end-to-end opportunity research saves and displays results without any fin
     assert.match(prompt,/不得由 L1\/L2\/L3 企业角色换算/);
     assert.ok(Math.abs(result.pricing!.industryExcess!-.125)<1e-10);
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='stock_valuation_models'").get()?.n,0);
+  }finally{db.close();}
+});
+test("mature industry opportunity skips capability AI and uses a two-year price baseline",async()=>{
+  const {db,technologyId}=fixture();
+  try {
+    db.prepare("UPDATE technologies SET research_mode='mature' WHERE id=?").run(technologyId);
+    linkTestIndex(db,technologyId);
+    const asOf=new Date().toISOString().slice(0,10);
+    const baseline=factorBaselineDate(asOf,730,[],null,"mature").startDate;
+    const requested:string[]=[];
+    const success=await analyzeFactorOpportunity(db,"test-job","p",false,[],{
+      loadProfile:()=>({id:"test",name:"test",baseUrl:"https://example.com",model:"test",taskModel:"test",apiKey:"test"}),
+      collect:async()=>[],askModel:async()=>{throw new Error("mature industries must not request capability scores");},
+      fetchFactorHistory:async(_db,secid,_force,_asOf,startDate)=>{
+        if(startDate)requested.push(startDate);
+        return {bars:[{date:baseline,close:secid==="1.603773"?10:100},{date:asOf,close:secid==="1.603773"?18:secid==="1.000300"?115:160}],
+          name:secid==="90.BK0001"?"测试产业":"行情",url:`https://example.com/${secid}`};
+      },
+    });
+    assert.equal(success,true);
+    assert.ok(requested.includes(baseline));
+    const result=stockSnapshot(db).opportunityResults[0];
+    assert.equal(result.researchMode,"mature");
+    assert.equal(result.stageReference.factor,1);
+    assert.equal(result.criticality,null);
+    assert.equal(result.pricing?.requestedStartDate,baseline);
+    assert.equal(assessFactor(result,getFactorSettings(db,technologyId)).score,54);
   }finally{db.close();}
 });
 test("a temporary market disconnect leaves the prior opportunity result intact",async()=>{

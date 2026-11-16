@@ -57,8 +57,7 @@ export async function POST(request: Request) {
       const file = form.get("file");
       if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".rds")) throw new Error("请选择 .rds 加密数据文件");
       if (file.size < 53 || file.size > 1_073_741_824) throw new Error("文件大小无效或超过 1GB");
-      const current = await config();
-      const password = String(form.get("password") || "") || (current.passwordCipher ? decrypt(current.passwordCipher) : "");
+      const password = String(form.get("password") || "");
       if (password.length < 12) throw new Error("请输入导出时使用的密码（至少 12 个字符）");
       if (form.get("confirm") !== "yes") throw new Error("请确认导入会覆盖本机数据");
       const active = getStore().prepare("SELECT count(*) AS n FROM ai_jobs WHERE status IN ('queued','running')").get() as { n: number };

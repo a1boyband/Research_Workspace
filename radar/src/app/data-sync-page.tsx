@@ -7,6 +7,7 @@ type Status = { hasPassword: boolean; importStatus?: { state: string; detail: st
 export function DataSyncPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [password, setPassword] = useState("");
+  const [importPassword, setImportPassword] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState("");
@@ -30,8 +31,9 @@ export function DataSyncPage() {
       let response: Response;
       if (action === "import") {
         if (!file) throw new Error("请选择 .rds 文件");
+        if (importPassword.length < 12) throw new Error("请输入导出时使用的密码（至少 12 个字符）");
         const form = new FormData();
-        form.set("action", "import"); form.set("file", file); form.set("password", password); form.set("confirm", confirmed ? "yes" : "no");
+        form.set("action", "import"); form.set("file", file); form.set("password", importPassword); form.set("confirm", confirmed ? "yes" : "no");
         response = await fetch("/api/v2/data-sync", { method: "POST", body: form });
       } else {
         response = await fetch("/api/v2/data-sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, password }) });
@@ -50,7 +52,8 @@ export function DataSyncPage() {
         setMessage(result.message || "密码已保存");
         if (action === "configure") setStatus((old) => old ? { ...old, hasPassword: true } : { hasPassword: true });
       }
-      if (action !== "import") setPassword("");
+      if (action === "import") setImportPassword("");
+      else setPassword("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
     finally { setBusy(""); }
   };
@@ -72,8 +75,12 @@ export function DataSyncPage() {
         <label htmlFor="data-sync-file" className="data-sync-file-button"><Upload size={16} aria-hidden="true" />选择 .rds 文件</label>
         <span id="data-sync-file-name" role="status" title={file?.name}>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : "尚未选择文件"}</span>
       </div>
+      <div className="data-sync-fields">
+        <label htmlFor="data-sync-import-password">导入密码</label>
+        <input id="data-sync-import-password" type="password" autoComplete="off" value={importPassword} onChange={event => setImportPassword(event.target.value)} placeholder="输入导出文件时使用的密码" />
+      </div>
       <label className="data-sync-force"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />确认用所选文件覆盖本机现有数据</label>
-      <button type="button" className="app-update-button" disabled={Boolean(busy) || !file || !confirmed || (!status?.hasPassword && password.length < 12)} onClick={() => void submit("import")}>{busy === "import" ? "导入中" : "导入数据"}</button>
+      <button type="button" className="app-update-button" disabled={Boolean(busy) || !file || !confirmed || importPassword.length < 12} onClick={() => void submit("import")}>{busy === "import" ? "导入中" : "导入数据"}</button>
     </div>
     {status?.importStatus && <p role="status">最近导入：{status.importStatus.state === "success" ? "成功" : status.importStatus.state === "error" ? "失败" : "进行中"} · {status.importStatus.detail}</p>}
     {message && <p role="status">{message}</p>}{error && <p className="notice error-banner" role="alert">{error}</p>}

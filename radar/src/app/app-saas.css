@@ -4479,6 +4479,11 @@
 .saas-shell .data-sync-card h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.5; }
 .saas-shell .data-sync-fields { display: grid; grid-template-columns: minmax(280px, 420px); gap: 12px; }
 .saas-shell .data-sync-fields input { min-height: 38px; padding: 8px 10px; border: 1px solid var(--app-line); border-radius: 8px; font: inherit; }
+.saas-shell .data-sync-password-control { position: relative; width: 100%; }
+.saas-shell .data-sync-password-control input { width: 100%; padding-right: 46px; }
+.saas-shell .data-sync-password-control button { position: absolute; top: 50%; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 7px; background: transparent; color: #4d675e; cursor: pointer; }
+.saas-shell .data-sync-password-control button:hover { background: #eaf5f0; color: #17634e; }
+.saas-shell .data-sync-password-control button:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
 .saas-shell .data-sync-actions { display: flex; align-items: center; gap: 10px; }
 .saas-shell .data-sync-actions button { min-width: 112px; min-height: 38px; }
 .saas-shell .data-sync-force { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }

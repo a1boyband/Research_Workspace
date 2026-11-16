@@ -1,3 +1,5 @@
+import type { ArticleDateRule } from "./article-date-rules";
+
 export type PublicationDate = { date: string; source: string; status: "found" | "conflict" | "unknown" };
 
 function normalizeDate(value: unknown): string {
@@ -105,8 +107,8 @@ function metadataDates(html: string, names: RegExp, jsonProperty: string): strin
   return [...new Set(dates)];
 }
 
-export function extractArticleDates(input: { html?: string; content?: string; url?: string; summary?: string }) {
-  const publication = extractArticlePublicationDate(input);
+export function extractArticleDates(input: { html?: string; content?: string; url?: string; summary?: string }, rules: ArticleDateRule[] = []) {
+  const publication = extractArticlePublicationDate(input, rules);
   const content = input.content || (input.html || "").replace(/<[^>]+>/g, " ");
   const updates = metadataDates(input.html || "", /^(article:modified_time|datemodified|lastmod|last_modified|dc\.date\.modified)$/i, "dateModified");
   const visibleUpdate = markedDate(content, /(?:更新时间|最后更新|最后修改|Updated(?:\s+on)?|Last\s+modified)\s*[:：]?\s*((?:19|20)\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}(?:日)?)/iu);
@@ -127,7 +129,7 @@ export function extractArticleDates(input: { html?: string; content?: string; ur
 }
 
 /** Only an explicit article publication marker can set disclosed_at; event and update dates are excluded. */
-export function extractArticlePublicationDate(input: { html?: string; content?: string; url?: string }): PublicationDate {
+export function extractArticlePublicationDate(input: { html?: string; content?: string; url?: string }, rules: ArticleDateRule[] = []): PublicationDate {
   const html = input.html || "";
   const structured = [...new Set(structuredDates(html))];
   const meta = [...new Set(metaDates(html))];
@@ -137,12 +139,31 @@ export function extractArticlePublicationDate(input: { html?: string; content?: 
   const cls = /^https:\/\/api3\.cls\.cn\/share\/article\//i.test(input.url || "")
     ? normalizeDate(/责编[^\n]{0,80}?((?:19|20)\d{2}-\d{1,2}-\d{1,2})/u.exec(content.slice(0, 1000))?.[1])
     : "";
-  const all = [...new Set([...structured, ...meta, ...time, ...(visible ? [visible] : []), ...(cls ? [cls] : [])])];
+  const host = (() => { try { return new URL(input.url || "").hostname.toLowerCase(); } catch { return ""; } })();
+  const siteDate = host.endsWith("caixuntong.pro")
+    ? normalizeDate(/\b((?:19|20)\d{2}-\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?\s+来源/u.exec(content.slice(0, 1500))?.[1])
+    : host.endsWith("donews.com")
+      ? normalizeDate(/\b((?:19|20)\d{2}-\d{1,2}-\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?\s+\d+\s+分享到/u.exec(content.slice(0, 1500))?.[1])
+      : host.endsWith("itbear.com.cn")
+        ? normalizeDate(/(?:^|\s)时间\s*[:：]\s*((?:19|20)\d{2}-\d{1,2}-\d{1,2})/u.exec(content.slice(0, 1500))?.[1])
+        : host === "pdf.dfcfw.com"
+          ? normalizeDate(/证券研究报告\s*[|｜]\s*((?:19|20)\d{2}年\d{1,2}月\d{1,2}\s*日)/u.exec(content.slice(0, 1000))?.[1]?.replace(/\s+/g, ""))
+          : "";
+  const customDates = rules.filter((rule) => rule.enabled && (!rule.host || host === rule.host || host.endsWith(`.${rule.host}`)))
+    .map((rule) => {
+      try {
+        const source = rule.source === "html" ? html.slice(0, 20_000) : content.slice(0, 20_000).replace(/\s+/g, " ");
+        return { date: normalizeDate(new RegExp(rule.pattern, "iu").exec(source)?.[1]), name: rule.name };
+      } catch { return { date: "", name: rule.name }; }
+    }).filter((item) => item.date);
+  const all = [...new Set([...structured, ...meta, ...time, ...(visible ? [visible] : []), ...(cls ? [cls] : []), ...(siteDate ? [siteDate] : []), ...customDates.map((item) => item.date)])];
   if (all.length > 1) return { date: "", source: "conflicting-publication-markers", status: "conflict" };
   if (structured.length) return { date: structured[0], source: "json-ld.datePublished", status: "found" };
   if (meta.length) return { date: meta[0], source: "meta.published", status: "found" };
   if (time.length) return { date: time[0], source: "time.pubdate", status: "found" };
   if (visible) return { date: visible, source: "visible-publication-label", status: "found" };
   if (cls) return { date: cls, source: "cls-editor-date", status: "found" };
+  if (siteDate) return { date: siteDate, source: "site-article-header", status: "found" };
+  if (customDates.length) return { date: customDates[0].date, source: `custom:${customDates[0].name}`, status: "found" };
   return { date: "", source: "", status: "unknown" };
 }

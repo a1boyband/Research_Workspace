@@ -1,4 +1,5 @@
 import { checkAccess } from "@/lib/server/access";
+import { saveArticleDateRule, deleteArticleDateRule } from "@/lib/v2/article-date-rules";
 import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
 import { startCompanyStageResearch } from "@/lib/v2/company-stage-research";
 import { aiLogDayStart } from "@/lib/v2/ai-log-retention";
@@ -44,6 +45,7 @@ import {
   setEvidenceScope,
   setRead,
   setLegacyAlertRead,
+  setInformationRead,
   snapshot,
   verifyAllEvidence,
 } from "@/lib/v2/store";
@@ -238,6 +240,15 @@ export async function POST(request: Request) {
         break;
       case "legacyAlert.read":
         setLegacyAlertRead(db, String(payload.id), Boolean(payload.read));
+        break;
+      case "information.read":
+        setInformationRead(db, String(payload.technologyId), String(payload.url), Boolean(payload.read));
+        break;
+      case "articleDateRule.save":
+        result = saveArticleDateRule(db, payload);
+        break;
+      case "articleDateRule.delete":
+        deleteArticleDateRule(db, String(payload.id));
         break;
       case "leader.scan":
         result = startLeaderScan(

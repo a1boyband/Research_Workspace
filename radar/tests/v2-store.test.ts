@@ -37,7 +37,7 @@ test("renaming a domain preserves its technologies, media tags and core-company 
   db.close();
 });
 
-test("positive evidence enters automatically while reverse evidence alerts and awaits review", () => {
+test("positive and reverse evidence enter one library while reverse evidence awaits review", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");
   const first = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
@@ -48,7 +48,7 @@ test("positive evidence enters automatically while reverse evidence alerts and a
   const rejected = addEvidence(db, { technologyId: second, title: "项目终止", url: "https://example.com/rejected" });
   assert.equal((db.prepare("SELECT review_state FROM evidence WHERE id=?").get(positive) as { review_state: string }).review_state, "auto_accepted");
   assert.throws(() => review(db, "evidence", positive, "verified", "不需要"), /无需人工核验/);
-  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE kind='reverse-evidence' AND read_at IS NULL").get() as { n: number }).n, 3);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE kind='reverse-evidence' AND read_at IS NULL").get() as { n: number }).n, 0);
   review(db, "evidence", rejected, "rejected", "原文不支持");
   assert.equal(verifyAllEvidence(db), 2);
   assert.equal(verifyAllEvidence(db), 0);
@@ -71,11 +71,11 @@ test("a newly identified reverse claim reopens a previously accepted source", ()
   const row = db.prepare("SELECT stance,review_state FROM evidence WHERE id=?").get(id) as { stance: string; review_state: string };
   assert.equal(row.stance, "contradicts");
   assert.equal(row.review_state, "unreviewed");
-  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE evidence_id=? AND kind='reverse-evidence'").get(id) as { n: number }).n, 1);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE evidence_id=? AND kind='reverse-evidence'").get(id) as { n: number }).n, 0);
   db.close();
 });
 
-test("catalyst events and evidence accumulate independently of portrait membership", () => {
+test("candidate research keeps cited evidence without generating separate monitoring alerts", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "AI");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
@@ -93,8 +93,7 @@ test("catalyst events and evidence accumulate independently of portrait membersh
     JSON.stringify({ actors: [] }), new Date().toISOString());
   const state = snapshot(db);
   assert.equal(state.evidence.filter((item) => item.technology_id === technologyId).length, 2);
-  assert.deepEqual(state.events.map((item) => item.kind).sort(), ["catalyst", "catalyst", "reassessment-gate"]);
-  assert.ok(state.events.every((item) => item.evidence_url));
+  assert.equal(state.events.length, 0);
   db.close();
 });
 import { activeDomainScanJobs, candidateL1SourceUrls, discoveryCandidateProfile, isSystemicTechnologyCandidate, matchingForecastInstitutions, portraitCitations, startIndustryPortrait } from "../src/lib/v2/research";

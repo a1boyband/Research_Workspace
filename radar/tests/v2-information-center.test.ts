@@ -10,6 +10,7 @@ import {
   deleteTechnology,
   snapshot,
   setRead,
+  setInformationRead,
 } from "../src/lib/v2/store";
 import { mergedInformation, mergedMonitoringRows } from "../src/app/information-center";
 import { articleMatchesIndustry, recordRsshubCandidate, saveRoute, deleteRoute } from "../src/lib/v2/rsshub";
@@ -38,7 +39,7 @@ test("the three information pages show source dates and leave missing publicatio
   assert.equal(library.find((item) => item.title === "客户认证")?.date, "2026-05-21");
   assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.value, "2026-05-21");
   assert.equal(alerts.find((item) => item.id === "event-catalyst")?.information_date.origin, "published");
-  assert.equal(informationDateLabel(alerts.find((item) => item.kind === "reverse-evidence")?.information_date), "—");
+  assert.equal(informationDateLabel({ value: library.find((item) => item.title === "项目延期")?.date || "", origin: "unknown" }), "—");
   assert.equal(library.find((item) => item.title === "项目延期")?.dateOrigin, "unknown");
   assert.equal(library.find((item) => item.title === "客户认证")?.dateOrigin, "published");
   db.close();
@@ -114,10 +115,7 @@ test("legacy important information merges with V2 evidence for active industries
   );
   const merged = mergedInformation(snapshot(db));
   assert.equal(merged.length, 2);
-  assert.equal(
-    merged.find((row) => row.technologyName === "玻璃基板/TGV")?.relevance,
-    88,
-  );
+  assert.equal(merged.find((row) => row.technologyName === "玻璃基板/TGV")?.stockNames.length, 0);
   assert.equal(
     merged.find((row) => row.technologyName === "HBM")?.title,
     "历史资料",
@@ -139,7 +137,7 @@ test("deleted industry legacy information remains archived but disappears from c
   db.close();
 });
 
-test("RSSHub association validates domain and monitoring content needs reading", () => {
+test("RSSHub association validates domain and files negative news in one library", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "芯片半导体");
   const otherDomain = createDomain(db, "物理AI");
@@ -149,9 +147,10 @@ test("RSSHub association validates domain and monitoring content needs reading",
   assert.equal((db.prepare("SELECT technology_id FROM rsshub_routes WHERE id=?").get(id) as { technology_id: string }).technology_id, technologyId);
   assert.equal(articleMatchesIndustry("玻璃基板/TGV", "海目星 TGV 量产"), true);
   assert.equal(articleMatchesIndustry("玻璃基板/TGV", "OpenAI 安全诉讼"), false);
-  assert.equal(classifyInformation("玻璃基板业务受阻 客户认证失败"), "exit");
+  assert.equal(classifyInformation("玻璃基板业务受阻 客户认证失败"), "important");
   intakeInformation(db, { technologyId, title: "玻璃基板业务受阻 客户认证失败", url: "https://example.com/negative" });
-  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE technology_id=? AND read_at IS NULL").get(technologyId) as { n: number }).n, 1);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM events WHERE technology_id=?").get(technologyId) as { n: number }).n, 0);
+  assert.equal(mergedInformation(snapshot(db)).length, 1);
   assert.equal((db.prepare("SELECT review_state FROM evidence WHERE url=?").get("https://example.com/negative") as { review_state: string }).review_state, "unreviewed");
   db.close();
 });
@@ -169,7 +168,7 @@ test("mature-industry research retains sources in the information library withou
   db.close();
 });
 
-test("same industry URL reuses one article, displays its publication date and one monitoring alert", () => {
+test("same industry URL reuses one article and displays its publication date", () => {
   const db = openStore(":memory:");
   const domainId = createDomain(db, "芯片半导体");
   const technologyId = createTechnology(db, { domainId, name: "玻璃基板/TGV" });
@@ -187,11 +186,8 @@ test("same industry URL reuses one article, displays its publication date and on
 
   intakeInformation(db, { technologyId, title: "玻璃基板量产交付", url, publishedAt: "2026-10-20" });
   intakeInformation(db, { technologyId, title: "玻璃基板量产交付", url: `${url}#new`, publishedAt: "2026-10-20" });
-  assert.equal((db.prepare("SELECT count(*) n FROM events WHERE technology_id=? AND kind='catalyst'").get(technologyId) as {n:number}).n, 1);
-  const event = mergedMonitoringRows(snapshot(db)).find(item => item.kind === "catalyst");
-  assert.ok(event);
-  setRead(db, event.id, true);
-  assert.equal(mergedMonitoringRows(snapshot(db)).find(item => item.kind === "catalyst")?.read_at !== null, true);
+  assert.equal((db.prepare("SELECT count(*) n FROM events WHERE technology_id=?").get(technologyId) as {n:number}).n, 0);
+  assert.equal(mergedInformation(snapshot(db)).length, 1);
   db.close();
 });
 
@@ -206,8 +202,12 @@ test("historical same-URL monitoring entries show once and share read state", ()
   db.prepare(`INSERT INTO events(id,technology_id,evidence_id,kind,title,created_at) VALUES(?,?,?,?,?,?)`)
     .run("event-2", technologyId, evidenceId, "catalyst", "交付进展", "2026-10-21");
   assert.equal(mergedMonitoringRows(snapshot(db)).filter(item => item.kind === "catalyst").length, 1);
+  assert.equal(mergedInformation(snapshot(db)).filter(item => item.url === url).length, 1);
   setRead(db, "event-1", true);
   assert.equal((db.prepare("SELECT count(*) n FROM events WHERE kind='catalyst' AND read_at IS NULL").get() as {n:number}).n, 0);
+  assert.ok(mergedInformation(snapshot(db)).find(item => item.url === url)?.readAt);
+  setInformationRead(db, technologyId, url, false);
+  assert.equal(mergedInformation(snapshot(db)).find(item => item.url === url)?.readAt, null);
   db.close();
 });
 

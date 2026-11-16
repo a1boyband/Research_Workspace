@@ -1725,6 +1725,33 @@
 .saas-shell .info-table td:first-child {
   overflow-wrap: anywhere;
 }
+.saas-shell .v2-information-center .info-table { min-width: 1080px; }
+.saas-shell .v2-information-center .info-table th:first-child { width: 32%; }
+.saas-shell .v2-information-center .info-table th:nth-child(2) { width: 16%; }
+.saas-shell .v2-information-center .info-table th:nth-child(3) { width: 19%; }
+.saas-shell .v2-information-center .info-table th:nth-child(4) { width: 10%; }
+.saas-shell .v2-information-center .info-table th:nth-child(5) { width: 11%; }
+.saas-shell .v2-information-center .info-table th:nth-child(6) { width: 12%; }
+.saas-shell .v2-information-center .info-table th:nth-child(2) .app-multi-filter,
+.saas-shell .v2-information-center .info-table th:nth-child(3) .app-multi-filter,
+.saas-shell .v2-information-center .info-table th:nth-child(5) .app-multi-filter { min-width: 0; max-width: 100%; }
+.saas-shell .v2-information-center .info-table td:last-child .app-action-button { white-space: nowrap; }
+.saas-shell .article-date-rules-page { display: grid; gap: 16px; }
+.saas-shell .article-date-rules-page h3 { margin: 8px 0 0; }
+.saas-shell .article-date-rules-page .info-table { min-width: 920px; }
+.saas-shell .article-date-rules-page .info-table th:first-child { width: 17%; }
+.saas-shell .article-date-rules-page .info-table th:nth-child(2) { width: 15%; }
+.saas-shell .article-date-rules-page .info-table th:nth-child(3) { width: 52%; }
+.saas-shell .article-date-rules-page .info-table th:nth-child(4) { width: 16%; }
+.saas-shell .article-date-rules-page .info-table code { overflow-wrap: anywhere; white-space: normal; }
+.saas-shell .article-date-rule-form { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--app-line); border-radius: 10px; }
+.saas-shell .article-date-rule-form label { display: grid; gap: 6px; min-width: 0; }
+.saas-shell .article-date-rule-form input,
+.saas-shell .article-date-rule-form select,
+.saas-shell .article-date-rule-form textarea { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--app-line); border-radius: 7px; background: var(--app-surface); color: var(--app-text); }
+.saas-shell .article-date-rule-fields { display: grid; grid-template-columns: 1fr 1fr minmax(130px, .6fr); gap: 12px; }
+.saas-shell .article-date-rule-form .card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 760px) { .saas-shell .article-date-rule-fields { grid-template-columns: 1fr; } }
 .saas-shell .app-information-center {
   display: grid;
   gap: 14px;

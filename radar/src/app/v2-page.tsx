@@ -32,7 +32,8 @@ import { ClsTelegraphPage } from "./cls-telegraph-page";
 import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
-import { InformationLibrary, InformationSources, mergedMonitoringRows } from "./information-center";
+import { InformationLibrary, InformationSources } from "./information-center";
+import { ArticleDateRulesPage } from "./article-date-rules-page";
 import { V2Overview } from "./v2-overview";
 import { forecastEstimateUsable } from "@/lib/v2/forecast";
 import { displayCoreLeaders } from "@/lib/v2/candidate-summary";
@@ -56,6 +57,9 @@ type Data = {
   evidence: Row[];
   legacyInformation: Row[];
   legacyDecisionAlerts: Row[];
+  informationReadStates: Row[];
+  informationStockLinks: Row[];
+  articleDateRules: Row[];
   gates: Row[];
   events: Row[];
   routes: Row[];
@@ -83,6 +87,9 @@ const empty: Data = {
   evidence: [],
   legacyInformation: [],
   legacyDecisionAlerts: [],
+  informationReadStates: [],
+  informationStockLinks: [],
+  articleDateRules: [],
   gates: [],
   events: [],
   routes: [],
@@ -114,9 +121,9 @@ const sections = [
   {
     label: "信息中心",
     icon: Database,
-    children: ["信息库", "催化剂监控", "退出与再评估"],
+    children: ["信息库"],
   },
-  { label: "系统配置", icon: Settings, children: ["待办管理", "AI 服务配置", "RSSHub路由", "任务日志"] },
+  { label: "系统配置", icon: Settings, children: ["待办管理", "AI 服务配置", "RSSHub路由", "文章时间规则", "任务日志"] },
 ] as const;
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
@@ -316,11 +323,6 @@ export default function V2Page() {
     profileId === "__new__"
       ? undefined
       : data.profiles.find((item) => item.id === profileId) || data.profiles[0];
-  const unreadMonitoring = mergedMonitoringRows(data).filter((item) => !item.read_at);
-  const unreadCounts = {
-    "催化剂监控": unreadMonitoring.filter((item) => item.kind === "catalyst").length,
-    "退出与再评估": unreadMonitoring.filter((item) => item.kind !== "catalyst").length,
-  };
   const watched = data.technologies.filter(
     (item) => item.watch_state === "watched",
   );
@@ -338,10 +340,10 @@ export default function V2Page() {
     const saved = url.searchParams.get("view") || window.sessionStorage.getItem("radar-v2-current-view");
     if(url.searchParams.get("industry"))setSelectedId(url.searchParams.get("industry")!);
     if (saved === "产业研究工作台") updateView("产业链研究");
-    else if (saved === "证据库" || saved === "事件监控") updateView("信息库");
+    else if (["证据库", "事件监控", "催化剂监控", "退出与再评估"].includes(saved || "")) updateView("信息库");
     else if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) updateView(saved);
     setViewRestored(true);
-    const restore=()=>{const u=new URL(window.location.href);const v=u.searchParams.get("view")||"总览";if(sections.some(g=>(g.children as readonly string[]).includes(v)))updateView(v);setSelectedId(u.searchParams.get("industry")||"");};
+    const restore=()=>{const u=new URL(window.location.href);const v=u.searchParams.get("view")||"总览";if(["催化剂监控","退出与再评估"].includes(v))updateView("信息库");else if(sections.some(g=>(g.children as readonly string[]).includes(v)))updateView(v);setSelectedId(u.searchParams.get("industry")||"");};
     window.addEventListener("popstate",restore);
     return ()=>window.removeEventListener("popstate",restore);
   }, []);
@@ -559,7 +561,6 @@ export default function V2Page() {
                         onClick={() => setView(child)}
                       >
                         {child}
-                        {(child === "催化剂监控" || child === "退出与再评估") && <em>{unreadCounts[child]}</em>}
                       </button>
                     ))}
                   </div>
@@ -990,8 +991,9 @@ export default function V2Page() {
           )}
           {view === "股票研究" && <StockResearchPage technologies={data.technologies} domains={data.domains} jobs={data.jobs} portraitRuns={data.portraitRuns} portraits={data.industryPortraits} mapEdits={data.industryMapEdits} evidence={data.evidence} stockCache={stockCache} onStockData={onStockData}
             selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
-          {["信息库", "催化剂监控", "退出与再评估"].includes(view) &&
+          {view === "信息库" &&
             <InformationLibrary key={view} section={view} data={data} busy={Boolean(busy)} onAction={run} />}
+          {view === "文章时间规则" && <ArticleDateRulesPage rules={data.articleDateRules as any} busy={Boolean(busy)} onAction={run} />}
           {view === "RSSHub路由" && <InformationSources data={data} busy={Boolean(busy)} onAction={run} />}
           {view === "AI 服务配置" && (
             <Panel

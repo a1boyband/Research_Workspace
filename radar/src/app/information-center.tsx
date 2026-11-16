@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { RefreshCw, Rss } from "lucide-react";
 import { TableMultiSelectFilter } from "./table-multi-select-filter";
 import { AppPagination } from "./app-pagination";
-import { eventDisplayTitle, informationSourceType, INFORMATION_SOURCE_TYPES } from "@/lib/v2/information-display";
+import { eventDisplayTitle, informationSourceType } from "@/lib/v2/information-display";
 import { informationUrlKey } from "@/lib/v2/information-url";
 import { informationDate, informationDateLabel, type InformationDate } from "@/lib/v2/information-date";
 
@@ -16,6 +16,8 @@ type Data = {
   legacyInformation: Row[];
   events: Row[];
   legacyDecisionAlerts: Row[];
+  informationReadStates: Row[];
+  informationStockLinks: Row[];
   routes: Row[];
   rsshubArticles: Row[];
   rsshubPublicationDates?: Row[];
@@ -29,14 +31,17 @@ type InformationRow = {
   title: string;
   url: string;
   technologyName: string;
+  technologyId: string;
+  stockNames: string[];
   sourceType: string;
   publisher: string;
   summary: string;
   stageImpact: string;
-  relevance: number | null;
   date: string;
   dateOrigin: InformationDate["origin"];
   evidence?: Row;
+  readAt?: string | null;
+  readAction?: { action: string; id: string };
 };
 const shortDate = (value: unknown) =>
   value ? String(value).slice(0, 10) : "未知";
@@ -87,7 +92,7 @@ export function mergedMonitoringRows(data: Pick<Data, "events" | "legacyDecision
 }
 
 export function mergedInformation(
-  data: Pick<Data, "technologies" | "evidence" | "legacyInformation"> & Partial<Pick<Data, "rsshubArticles" | "rsshubPublicationDates">>,
+  data: Pick<Data, "technologies" | "evidence" | "legacyInformation"> & Partial<Pick<Data, "rsshubArticles" | "rsshubPublicationDates" | "events" | "legacyDecisionAlerts" | "informationReadStates" | "informationStockLinks">>,
 ): InformationRow[] {
   const technologyName = new Map(
     data.technologies.map((item) => [String(item.id), String(item.name)]),
@@ -98,6 +103,8 @@ export function mergedInformation(
       String(item.name),
     ]),
   );
+  const activeIds = new Map(data.technologies.map((item) => [String(item.name).normalize("NFKC").trim().toLocaleLowerCase(), String(item.id)]));
+  const resolvedTechnologyId = (item: Row, name: string) => String(item.technology_id || activeIds.get(name.normalize("NFKC").trim().toLocaleLowerCase()) || "");
   const currentName = (item: Row) =>
     technologyName.get(String(item.technology_id)) ||
     activeNames.get(String(item.technology_name).normalize("NFKC").trim().toLocaleLowerCase());
@@ -113,7 +120,12 @@ export function mergedInformation(
   const matched = new Set<string>();
   const rows: InformationRow[] = [];
   const shown = new Set<string>();
-  for (const item of data.evidence.filter((item) => !["rsshub_event", "ai_event", "cls_telegram_event"].includes(String(item.source_kind)))) {
+  const readStates = new Map((data.informationReadStates || []).map((item) => [`${item.technology_id}|${item.url_key}`, item.read_at]));
+  const monitored = [...(data.events || []), ...(data.legacyDecisionAlerts || [])];
+  const previousReads = new Map(monitored.filter((item) => item.read_at).map((item) => [`${resolvedTechnologyId(item, currentName(item) || "")}|${informationUrlKey(item.source_url || item.evidence_url)}`, item.read_at]));
+  const readAt = (technologyId: string, url: string) => readStates.has(`${technologyId}|${informationUrlKey(url)}`)
+    ? readStates.get(`${technologyId}|${informationUrlKey(url)}`) : previousReads.get(`${technologyId}|${informationUrlKey(url)}`);
+  for (const item of data.evidence) {
     const name = technologyName.get(String(item.technology_id)) || "未知产业";
     const lookup = key(name, String(item.url), String(item.id));
     const old = legacy.get(lookup);
@@ -131,14 +143,16 @@ export function mergedInformation(
       title: String(item.title || old?.title || "未命名资料"),
       url: String(item.url || ""),
       technologyName: name,
+      technologyId: String(item.technology_id),
       sourceType: informationSourceType(old?.source_type || item.source_kind),
       publisher: String(item.publisher || old?.publisher || ""),
       summary: String(item.claim || item.content_excerpt || old?.summary || ""),
       stageImpact: String(old?.stage_impact || ""),
-      relevance: old?.relevance == null ? null : Number(old.relevance),
+      stockNames: [],
       date: resolvedDate.value,
       dateOrigin: resolvedDate.origin,
       evidence: item,
+      readAt: readAt(String(item.technology_id), String(item.url)),
     });
   }
   for (const item of activeLegacy) {
@@ -153,15 +167,36 @@ export function mergedInformation(
       title: String(item.title),
       url: String(item.url),
       technologyName: name,
+      technologyId: resolvedTechnologyId(item, name),
       sourceType: informationSourceType(item.source_type),
       publisher: String(item.publisher || ""),
       summary: String(item.summary || ""),
       stageImpact: String(item.stage_impact || ""),
-      relevance: item.relevance == null ? null : Number(item.relevance),
+      stockNames: [],
       date: resolvedDate.value,
       dateOrigin: resolvedDate.origin,
+      readAt: readAt(resolvedTechnologyId(item, name), String(item.url)),
     });
   }
+  for (const item of monitored) {
+    const name = currentName(item);
+    if (!name) continue;
+    const url = String(item.source_url || item.evidence_url || "");
+    const lookup = key(name, url, String(item.id));
+    if (shown.has(lookup)) continue;
+    shown.add(lookup);
+    const resolvedDate = informationDate({ legacyPublishedAt: item.source_date, ingestedAt: item.created_at });
+    const technologyId = resolvedTechnologyId(item, name);
+    rows.push({ id: `monitor:${item.id}`, title: eventDisplayTitle(item.title), url,
+      technologyName: name, technologyId,
+      sourceType: "研究线索", publisher: "", summary: String(item.impact || ""), stageImpact: "", stockNames: [],
+      date: resolvedDate.value, dateOrigin: resolvedDate.origin,
+      readAt: url ? readAt(technologyId, url) : item.read_at,
+      readAction: url ? undefined : { action: item.source_url !== undefined ? "legacyAlert.read" : "event.read", id: String(item.id) },
+    });
+  }
+  const stockLinks = new Map((data.informationStockLinks || []).map((item) => [`${item.technology_id}|${item.url_key}`, item.stock_names as string[]]));
+  for (const row of rows) row.stockNames = stockLinks.get(`${row.technologyId}|${informationUrlKey(row.url)}`) || [];
   return rows;
 }
 
@@ -174,7 +209,7 @@ function Paging({
   count: number;
   onPage: (page: number) => void;
 }) {
-  return <AppPagination page={page} count={count} pageSize={20} onPage={onPage} label="重要论证信息分页" />;
+  return <AppPagination page={page} count={count} pageSize={20} onPage={onPage} label="信息库分页" />;
 }
 
 export function InformationLibrary({
@@ -191,29 +226,26 @@ export function InformationLibrary({
   const tab = section === "信息库" ? "重要论证信息" : section;
   const [filter, setFilter] = useState("");
   const [technology, setTechnology] = useState<string[]>([]);
-  const [sourceType, setSourceType] = useState<string[]>([]);
-  const [sort, setSort] = useState<"date" | "relevance">("date");
+  const [stockFilter, setStockFilter] = useState("");
+  const [readFilter, setReadFilter] = useState<string[]>([]);
   const [descending, setDescending] = useState(true);
   const [page, setPage] = useState(1);
   const rows = useMemo(() => mergedInformation(data), [data]);
   const technologies = [
     ...new Set(rows.map((item) => item.technologyName)),
   ].sort();
+  const stockQuery = stockFilter.trim().toLocaleLowerCase();
   const filtered = rows
     .filter(
       (item) =>
-        `${item.title} ${item.publisher} ${item.summary}`
+        `${item.title} ${item.publisher} ${item.summary} ${item.stockNames.join(" ")}`
           .toLocaleLowerCase()
           .includes(filter.toLocaleLowerCase()) &&
         (!technology.length || technology.includes(item.technologyName)) &&
-        (!sourceType.length || sourceType.includes(item.sourceType)),
+        (!stockQuery || item.stockNames.some((name) => name.toLocaleLowerCase().includes(stockQuery))) &&
+        (!readFilter.length || readFilter.includes(item.readAt ? "已读" : "未读")),
     )
     .sort((a, b) => {
-      if (sort === "relevance")
-        return (
-          (descending ? 1 : -1) * ((b.relevance ?? -1) - (a.relevance ?? -1)) ||
-          b.date.localeCompare(a.date)
-        );
       const aPublished = a.dateOrigin === "published" || a.dateOrigin === "event";
       const bPublished = b.dateOrigin === "published" || b.dateOrigin === "event";
       if (aPublished !== bPublished) return aPublished ? -1 : 1;
@@ -234,10 +266,9 @@ export function InformationLibrary({
         <section className="panel v2-panel">
           <div className="panel-title">
             <div>
-              <h2>重要论证信息</h2>
+              <h2>信息库</h2>
               <p>
-                产业研究、RSSHub 与 v1.0
-                历史资料合并展示；原始证据和复核状态保留。
+                产业研究、RSSHub、历史资料与旧监控消息合并展示；阅读状态不影响证据复核。
               </p>
             </div>
           </div>
@@ -246,9 +277,9 @@ export function InformationLibrary({
               <thead>
                 <tr>
                   <th>
-                    <span>重要信息</span>
+                    <span>信息</span>
                     <input
-                      aria-label="筛选重要信息"
+                      aria-label="筛选信息"
                       placeholder="标题、发布方或摘要…"
                       value={filter}
                       onChange={(event) => {
@@ -270,90 +301,60 @@ export function InformationLibrary({
                     />
                   </th>
                   <th>
-                    <span>类型</span>
-                    <TableMultiSelectFilter
-                      label="筛选类型"
-                      values={[...INFORMATION_SOURCE_TYPES]}
-                      selected={sourceType}
-                      onChange={(values) => {
-                        setSourceType(values);
+                    <span>关联股票</span>
+                    <input
+                      type="search"
+                      aria-label="按关联股票名称模糊筛选"
+                      placeholder="输入股票名称…"
+                      value={stockFilter}
+                      onChange={(event) => {
+                        setStockFilter(event.target.value);
                         setPage(1);
                       }}
                     />
                   </th>
                   <th
-                    aria-sort={
-                      sort === "relevance"
-                        ? descending
-                          ? "descending"
-                          : "ascending"
-                        : "none"
-                    }
+                    aria-sort={descending ? "descending" : "ascending"}
                   >
                     <button
                       type="button"
                       className="app-sort-button"
-                      onClick={() => {
-                        setDescending(
-                          sort === "relevance" ? !descending : true,
-                        );
-                        setSort("relevance");
-                      }}
+                      onClick={() => setDescending(!descending)}
                     >
-                      相关度{" "}
-                      {sort === "relevance" ? (descending ? "↓" : "↑") : "↕"}
+                      日期 {descending ? "↓" : "↑"}
                     </button>
                   </th>
-                  <th
-                    aria-sort={
-                      sort === "date"
-                        ? descending
-                          ? "descending"
-                          : "ascending"
-                        : "none"
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="app-sort-button"
-                      onClick={() => {
-                        setDescending(sort === "date" ? !descending : true);
-                        setSort("date");
-                      }}
-                    >
-                      日期 {sort === "date" ? (descending ? "↓" : "↑") : "↕"}
-                    </button>
-                  </th>
+                  <th><span>阅读状态</span><TableMultiSelectFilter label="筛选阅读状态" values={["未读", "已读"]} selected={readFilter} onChange={(values) => { setReadFilter(values); setPage(1); }} /></th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered
                   .slice((currentPage - 1) * 20, currentPage * 20)
                   .map((item) => (
-                    <tr key={item.id}>
+                    <tr key={item.id} data-read={Boolean(item.readAt)}>
                       <td>
-                        <a
+                        {item.url ? <a
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
                         >
                           <strong>{item.title}</strong> ↗
-                        </a>
+                        </a> : <strong>{item.title}</strong>}
                       </td>
                       <td>{item.technologyName}</td>
-                      <td>
-                        <span className="tag">{item.sourceType}</span>
-                      </td>
-                      <td>
-                        {item.relevance == null ? "未评分" : `${item.relevance}%`}
-                      </td>
+                      <td>{item.stockNames.length ? item.stockNames.join("、") : "-"}</td>
                       <td>{informationDateLabel({ value: item.date, origin: item.dateOrigin })}</td>
+                      <td>{item.readAt ? "已读" : "未读"}</td>
+                      <td><button type="button" className="app-action-button" disabled={busy} onClick={() => void onAction(item.readAction?.action || "information.read", item.readAction
+                        ? { id: item.readAction.id, read: !item.readAt }
+                        : { technologyId: item.technologyId, url: item.url, read: !item.readAt }, item.readAt ? "已设为未读" : "已标记已读")}>{item.readAt ? "设为未读" : "标记已读"}</button></td>
                     </tr>
                   ))}
               </tbody>
             </table>
             {!filtered.length && (
-              <p className="empty">没有符合筛选条件的重要论证信息。</p>
+              <p className="empty">没有符合筛选条件的信息。</p>
             )}
           </div>
           <Paging page={currentPage} count={filtered.length} onPage={setPage} />

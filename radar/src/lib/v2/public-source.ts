@@ -4,6 +4,8 @@ import { isIP } from "node:net";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { assertJobActive, jobSignal } from "./ai-runtime";
 import { extractArticleDates } from "./article-publication-date";
+import { getStore } from "./store";
+import { listArticleDateRules } from "./article-date-rules";
 
 const MAX_HTML_BYTES = 2_000_000;
 const MAX_PDF_BYTES = 15_000_000;
@@ -186,7 +188,7 @@ function fetchPublicInformationUrl(url: URL, redirects: number, includeHtml: boo
             const bytes = Buffer.concat(chunks);
             if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") { reject(new Error("URL 未返回有效 PDF")); return; }
             extractPdfText(bytes).then((content) => {
-              const dates = extractArticleDates({ content, url: url.toString() });
+              const dates = extractArticleDates({ content, url: url.toString() }, listArticleDateRules(getStore()));
               resolve({ title: "", content, ...(dates.publication.date ? { publishedAt: dates.publication.date } : {}) });
             }, reject);
             return;
@@ -214,7 +216,7 @@ function fetchPublicInformationUrl(url: URL, redirects: number, includeHtml: boo
             reject(new Error("未取得可用正文"));
             return;
           }
-          const dates = extractArticleDates({ html, content, url: url.toString() });
+          const dates = extractArticleDates({ html, content, url: url.toString() }, listArticleDateRules(getStore()));
           const result = { title, content, ...(dates.publication.date ? { publishedAt: dates.publication.date } : {}) };
           resolve(includeHtml ? { ...result, html } : result);
         });

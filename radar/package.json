@@ -12,6 +12,7 @@
     "test": "node --require ./scripts/node-os-userinfo-shim.cjs --import tsx --test tests/*.test.ts",
     "backup": "tsx scripts/backup.ts",
     "dates:backfill": "node --import tsx scripts/backfill-publication-dates.ts --apply --network",
+    "stocks:catalog": "node --import tsx scripts/refresh-a-share-name-catalog.ts",
     "format": "prettier --write src scripts tests next.config.ts",
     "format:check": "prettier --check src scripts tests next.config.ts"
   },

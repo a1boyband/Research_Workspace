@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { informationUrlKey } from "./information-url";
+import { informationStockLinks } from "./information-stock-links";
 import { companyStageNodes, companyStageRows, stageReviewScope, stageScopeNodes, withCompanyStages } from "./company-stage";
 import { type Stage } from "./domain";
 import { validateChainLayout, validateConfirmedChainAdditions, validateDemandLayout, validateParticipantLayout, type ChainLayout, type MapPanel } from "./industry-map-edits";
@@ -59,6 +60,9 @@ export function openStore(file: string) {
     CREATE TABLE IF NOT EXISTS cls_topic_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_profiles(id TEXT PRIMARY KEY,name TEXT NOT NULL,base_url TEXT NOT NULL,model TEXT NOT NULL,task_model TEXT NOT NULL DEFAULT '',api_key_cipher TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS information_read_state(technology_id TEXT NOT NULL,url_key TEXT NOT NULL,read_at TEXT,PRIMARY KEY(technology_id,url_key));
+    CREATE TABLE IF NOT EXISTS a_share_name_catalog(code TEXT PRIMARY KEY,name TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS article_date_rules(id TEXT PRIMARY KEY,name TEXT NOT NULL,host TEXT NOT NULL DEFAULT '',source TEXT NOT NULL CHECK(source IN ('content','html')),pattern TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_jobs(id TEXT PRIMARY KEY,kind TEXT NOT NULL,subject_id TEXT NOT NULL,status TEXT NOT NULL,progress TEXT NOT NULL DEFAULT '',error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_job_steps(job_id TEXT PRIMARY KEY REFERENCES ai_jobs(id) ON DELETE CASCADE,completed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,CHECK(completed>=0 AND total>=completed));
     CREATE TABLE IF NOT EXISTS leader_watch(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,region TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL);
@@ -304,6 +308,9 @@ export function snapshot(db = getStore()) {
     ),
     legacyInformation: all("SELECT * FROM legacy_information ORDER BY published_at DESC,created_at DESC"),
     legacyDecisionAlerts: all("SELECT * FROM legacy_decision_alerts ORDER BY created_at DESC"),
+    informationReadStates: all("SELECT * FROM information_read_state"),
+    informationStockLinks: informationStockLinks(db),
+    articleDateRules: all("SELECT * FROM article_date_rules ORDER BY created_at"),
     gates: all("SELECT * FROM gates ORDER BY created_at DESC"),
     events: all("SELECT ev.*,e.url AS evidence_url FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC"),
     routes: all("SELECT * FROM rsshub_routes ORDER BY created_at DESC"),
@@ -330,6 +337,14 @@ export function snapshot(db = getStore()) {
       "SELECT * FROM configuration_errors ORDER BY created_at DESC LIMIT 100",
     ),
   };
+}
+
+export function setInformationRead(db: DatabaseSync, technologyId: string, url: string, read: boolean) {
+  const urlKey = informationUrlKey(url);
+  if (!technologyId || !urlKey) throw new Error("缺少文章所属产业或原文链接");
+  db.prepare(`INSERT INTO information_read_state(technology_id,url_key,read_at) VALUES(?,?,?)
+    ON CONFLICT(technology_id,url_key) DO UPDATE SET read_at=excluded.read_at`)
+    .run(technologyId, urlKey, read ? stamp() : null);
 }
 
 export function saveIndustryMapEdit(db: DatabaseSync, technologyId: unknown, panelValue: unknown, value: unknown, confirmedValue: unknown) {
@@ -793,18 +808,6 @@ export function applyCandidateOutlook(db: DatabaseSync, technologyId: string, in
   };
   db.prepare("UPDATE technologies SET market_estimate_json=?,candidate_outlook_json=?,updated_at=? WHERE id=?")
     .run(JSON.stringify(nextMarket), JSON.stringify(nextOutlook), stamp(), technologyId);
-  const appendEvent = (kind: string, title: string, sourceUrls: string[], action: string) => {
-    if (!sourceUrls.length || db.prepare(`SELECT 1 FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id
-      WHERE ev.technology_id=? AND ev.kind=? AND (ev.title=? OR e.url=?) LIMIT 1`)
-      .get(technologyId, kind, title, sourceUrls[0])) return;
-    const source = db.prepare("SELECT id FROM evidence WHERE technology_id=? AND url=? ORDER BY collected_at DESC LIMIT 1")
-      .get(technologyId, sourceUrls[0]) as Row | undefined;
-    db.prepare("INSERT INTO events(id,technology_id,evidence_id,kind,title,impact,suggested_action,created_at) VALUES(?,?,?,?,?,?,?,?)")
-      .run(randomUUID(), technologyId, source?.id || null, kind, title, "有来源的研究线索；实际结果尚待验证", action, stamp());
-  };
-  for (const catalyst of catalysts) appendEvent("catalyst", `关键催化：${catalyst.title}`, catalyst.sourceUrls, "关注实际进展，发生变化时重新评估");
-  if (clean(gate.criterion, 220) && gateUrls.length)
-    appendEvent("reassessment-gate", `下一验证门禁：${clean(gate.criterion, 220)}`, gateUrls, "门禁达成或失败时重新评估产业方向");
   audit(db, "technology", technologyId, "candidate_outlook", { market: nextMarket, outlook: nextOutlook });
 }
 
@@ -857,15 +860,6 @@ export function evidenceStance(input: { stance?: unknown; title?: unknown; conte
   return input.stance === "supports" ? "supports" : "neutral";
 }
 
-function remindReverseEvidence(db: DatabaseSync, id: string, technologyId: string, title: string, excerpt: string) {
-  if (db.prepare("SELECT 1 FROM technologies WHERE id=? AND research_mode='mature'").get(technologyId)) return;
-  if (db.prepare(`SELECT 1 FROM events ev JOIN evidence source ON source.id=ev.evidence_id
-    JOIN evidence current ON current.id=? WHERE ev.technology_id=? AND ev.kind='reverse-evidence' AND source.url=current.url LIMIT 1`)
-    .get(id, technologyId)) return;
-  db.prepare("INSERT INTO events(id,technology_id,evidence_id,kind,title,impact,suggested_action,created_at) VALUES(?,?,?,?,?,?,?,?)")
-    .run(randomUUID(), technologyId, id, "reverse-evidence", `反向证据待核验：${title}`, excerpt.slice(0, 500), "请核对原文，判断产业或企业进展是否需要重新评估", stamp());
-}
-
 export function addEvidence(db: DatabaseSync, input: Row) {
   if (String(input.title || "").includes("\uFFFD")) throw new Error("标题包含解码乱码，未入库");
   const technologyId = required(input.technologyId, "技术ID", 100);
@@ -904,7 +898,6 @@ export function addEvidence(db: DatabaseSync, input: Row) {
     if (stance === "contradicts" && existing.review_state !== "rejected" &&
       (!(existing.review_state === "verified" && existing.stance === "contradicts") || combinedExcerpt !== previousExcerpt || combinedClaim !== previousClaim)) {
       db.prepare("UPDATE evidence SET stance='contradicts',review_state='unreviewed',review_note='发现反向线索，待人工核验' WHERE id=?").run(existing.id);
-      remindReverseEvidence(db, String(existing.id), technologyId, required(input.title, "标题", 300), excerpt);
     }
     return String(existing.id);
   }
@@ -934,7 +927,6 @@ export function addEvidence(db: DatabaseSync, input: Row) {
   );
   db.prepare("UPDATE evidence SET review_state=?,review_note=? WHERE id=?")
     .run(stance === "contradicts" ? "unreviewed" : "auto_accepted", stance === "contradicts" ? "发现反向线索，待人工核验" : "非反向证据自动入库；未经人工核验", id);
-  if (stance === "contradicts") remindReverseEvidence(db, id, technologyId, required(input.title, "标题", 300), excerpt);
   audit(db, "evidence", id, "create", { technologyId, url });
   return id;
 }

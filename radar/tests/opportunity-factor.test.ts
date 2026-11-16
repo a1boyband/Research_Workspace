@@ -12,6 +12,7 @@ import { loadOpportunitySkill } from "../src/lib/stock/opportunity-skill";
 import { validateStockOpportunityBatch } from "../src/lib/stock/research";
 import { setIndustryIndexLink, industryIndexSchema } from "../src/lib/v2/industry-indices";
 import { chooseIndustryBenchmarks } from "../src/lib/stock/industry-benchmark-selection";
+import { akshareEastmoneyUrl } from "../src/lib/server/direct-fetch";
 
 const linkTestIndex=(db:ReturnType<typeof openStore>,technologyId:string)=>{
   industryIndexSchema(db);
@@ -469,7 +470,7 @@ test("opportunity point history fetches only two bounded ranges and reuses the c
     const first=await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
     assert.equal(requests.length,2);
     assert.deepEqual(first.bars.map(bar=>bar.close),[10,20]);
-    assert.equal(first.latestUrl,requests[1]);
+    assert.equal(akshareEastmoneyUrl(first.latestUrl!),requests[1]);
     await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
     assert.equal(requests.length,2);
     assert.equal(db.prepare("SELECT count(*) AS n FROM stock_opportunity_market_cache WHERE cache_key='qfq-price-v1:1.603773'").get()?.n,0);

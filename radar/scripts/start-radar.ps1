@@ -74,9 +74,23 @@ function Start-LocalRssHub {
 
 Set-Location -LiteralPath $projectRoot
 # Only this launcher process and its child services are affected; user-level
-# proxy settings remain untouched. All radar network requests use direct paths.
+# proxy settings remain untouched. Eastmoney alone can fall back to a proxy.
 foreach ($proxyName in @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'PROXY_URI', 'PROXY_URIS', 'PROXY_PROTOCOL', 'PROXY_HOST', 'PROXY_PORT', 'PROXY_AUTH', 'PROXY_URL_REGEX', 'PROXY_STRATEGY', 'PROXY_FAILOVER_TIMEOUT', 'PROXY_HEALTH_CHECK_INTERVAL', 'PAC_URI', 'PAC_SCRIPT', 'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'NODE_USE_ENV_PROXY')) {
   Remove-Item -LiteralPath "Env:$proxyName" -ErrorAction SilentlyContinue
+}
+$localEnv = Join-Path $projectRoot '.env.local'
+$explicitEastmoneyProxy = (Test-Path -LiteralPath $localEnv) -and [bool](Select-String -LiteralPath $localEnv -Pattern '^\s*RADAR_EASTMONEY_PROXY_URL\s*=\s*\S+' -Quiet)
+if (-not $env:RADAR_EASTMONEY_PROXY_URL -and -not $explicitEastmoneyProxy) {
+  $internetSettings = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+  if ($internetSettings.ProxyEnable -eq 1 -and $internetSettings.ProxyServer) {
+    $proxyEntry = [string]$internetSettings.ProxyServer
+    if ($proxyEntry.Contains(';')) {
+      $proxyEntry = @($proxyEntry.Split(';') | Where-Object { $_ -like 'https=*' } | Select-Object -First 1) -replace '^https=', ''
+    }
+    if ($proxyEntry -match '^(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\]):\d{1,5}$') {
+      $env:RADAR_EASTMONEY_PROXY_URL = "http://$proxyEntry"
+    }
+  }
 }
 Start-LocalRssHub
 $state = $null

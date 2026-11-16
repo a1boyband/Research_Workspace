@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { withEastmoneyBudget } from "../src/lib/server/eastmoney-gateway.mjs";
+import { Agent } from "undici";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -20,22 +22,22 @@ async function page(kind, index, ymd) {
   const [path, sort] = paths[kind];
   const url = new URL(`https://push2ex.eastmoney.com/${path}`);
   Object.entries({ ut: "7eea3edcaed734bea9cbfc24409ed989", dpt: "wz.ztzt", Pageindex: String(index), pagesize: "100", sort, date: ymd }).forEach(([key, value]) => url.searchParams.set(key, value));
-  let lastError;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { Referer: "https://quote.eastmoney.com/ztb/" } });
+  try {
+      const response = await withEastmoneyBudget(async () => {
+        const dispatcher = new Agent();
+        try {
+          const result = await fetch(url, { signal: AbortSignal.timeout(20000), dispatcher,
+            headers: { Referer: "https://quote.eastmoney.com/ztb/" } });
+          return new Response(await result.arrayBuffer(), { status: result.status, headers: result.headers });
+        } finally { await dispatcher.close(); }
+      });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       const data = payload?.data;
       if (payload?.rc !== 0 || !data || !Array.isArray(data.pool) || !Number.isInteger(data.tc)) throw new Error("响应结构异常");
       if (ymd === today().replaceAll("-", "") && String(data.qdate) !== ymd) throw new Error(`返回交易日 ${data.qdate}，预期 ${ymd}`);
       return data;
-    } catch (error) {
-      lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)));
-    }
-  }
-  throw new Error(`${kind} 第 ${index + 1} 页失败：${lastError?.message}`);
+    } catch (error) { throw new Error(`${kind} 第 ${index + 1} 页失败：${error?.message}`); }
 }
 
 async function pool(kind, ymd) {

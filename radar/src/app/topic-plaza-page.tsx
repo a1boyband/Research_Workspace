@@ -113,7 +113,7 @@ export function TopicPlazaPage({
           </p>
         </div>
         <button
-          className="app-action-button"
+          className="app-update-button"
           disabled={updating}
           onClick={async () => {
             setUpdating(true);
@@ -134,7 +134,7 @@ export function TopicPlazaPage({
           }}
         >
           <RefreshCw size={15} />
-          {updating ? "更新中…" : "更新最新话题"}
+          {updating ? "更新中" : "更新数据"}
         </button>
       </div>
       {error && (
@@ -293,7 +293,7 @@ export function TopicPlazaPage({
             ? "没有找到匹配的话题。"
             : result?.lastRun
               ? "尚未收录话题。"
-              : "尚未收录话题，点击“更新最新话题”建立历史库。"}
+              : "尚未收录话题，点击“更新数据”建立历史库。"}
         </p>
       )}
       <AppPagination page={page} count={result?.total || 0} pageSize={result?.pageSize || 20} onPage={setPage} label="话题广场分页" />

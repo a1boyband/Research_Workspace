@@ -11,3 +11,5 @@
 .industry-index-page .topic-cloud-actions button.linked { background: #e8f3ee; border-color: #88b8a1; }
 .industry-index-page .topic-cloud-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .industry-index-page .topic-cloud-actions button:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
+.industry-index-current-links { display: grid; gap: 6px; margin-top: 10px; }
+.industry-index-current-links > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

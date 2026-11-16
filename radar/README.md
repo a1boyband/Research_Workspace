@@ -14,4 +14,6 @@
 
 需要 Node.js 24。首次运行 `npm ci`，之后双击上级目录的 `打开雷达.cmd`；也可以分别运行 `npm run rsshub:start`、`npm run dev`。网页启动不会自动拉取公网资料；候选池 AI 分析、产业链画像和赢家地图画像各自在任务开始时拉取一次所属领域的 RSSHub。当前数据库为 `data/radar-v2.db`，此目录由 Git 忽略；需要手动备份时运行 `npm run backup`。
 
+在另一台家用电脑部署及交接数据，参见 [HOME_DEPLOY.md](HOME_DEPLOY.md)。项目根目录 `ResearchWorkspace` 提供 `部署新电脑.cmd`、`打开雷达.cmd`、`停止雷达.cmd`；在“系统配置 → 数据同步”中导入和导出加密文件，文件传输方式由用户决定。
+
 本地验证：`npm test`、`npm run typecheck`、`npm run build`。自动检查通过后无需额外打开浏览器核对页面。

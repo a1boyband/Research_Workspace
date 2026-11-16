@@ -291,7 +291,7 @@ export function InformationLibrary({
                   <th>
                     <span>产业方向</span>
                     <TableMultiSelectFilter
-                      label="筛选产业方向"
+                      label="产业方向"
                       values={technologies}
                       selected={technology}
                       onChange={(values) => {
@@ -324,7 +324,7 @@ export function InformationLibrary({
                       日期 {descending ? "↓" : "↑"}
                     </button>
                   </th>
-                  <th><span>阅读状态</span><TableMultiSelectFilter label="筛选阅读状态" values={["未读", "已读"]} selected={readFilter} onChange={(values) => { setReadFilter(values); setPage(1); }} /></th>
+                  <th><span>阅读状态</span><TableMultiSelectFilter label="阅读状态" values={["未读", "已读"]} selected={readFilter} onChange={(values) => { setReadFilter(values); setPage(1); }} /></th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -506,7 +506,7 @@ export function InformationSources({ data, busy, onAction }: { data: Data; busy:
               <span>{data.routes.length} 条路径</span>
               <button
                 type="button"
-                className="app-action-button"
+                className="app-update-button"
                 disabled={busy || !data.routes.some((item) => item.enabled)}
                 onClick={async () => {
                   const result = await onAction(
@@ -521,7 +521,7 @@ export function InformationSources({ data, busy, onAction }: { data: Data; busy:
                 }}
               >
                 <RefreshCw size={15} />
-                {busy ? "执行中…" : "一键拉取本机 RSSHub"}
+                {busy ? "更新中" : "更新数据"}
               </button>
             </div>
           </div>

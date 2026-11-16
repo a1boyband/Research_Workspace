@@ -54,8 +54,8 @@ export async function getHeatHistory(secid:string,refresh=0):Promise<HeatHistory
     }
     const price=new URL("https://push2his.eastmoney.com/api/qt/stock/kline/get");
     Object.entries({secid,klt:"101",fqt:"0",beg:start.toISOString().slice(0,10).replaceAll("-",""),end:"20500101",lmt:"520",fields1:"f1,f2,f3,f4,f5,f6",fields2:"f51,f52,f53,f54,f55,f56,f57"}).forEach(([k,v])=>price.searchParams.set(k,v));
-    const flow=new URL("https://push2his.eastmoney.com/api/qt/stock/fflow/kline/get");
-    Object.entries({secid,klt:"101",lmt:"520",fields1:"f1,f2,f3,f7",fields2:"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63"}).forEach(([k,v])=>flow.searchParams.set(k,v));
+    const flow=new URL("https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get");
+    Object.entries({secid,klt:"101",lmt:"520",fields1:"f1,f2,f3,f7",fields2:"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"}).forEach(([k,v])=>flow.searchParams.set(k,v));
     const read=async(url:URL)=>{const b=await heatJson(url,refresh);if(!Array.isArray(b.data.klines)||!b.data.klines.length)throw new Error("历史行情为空");return b.data.klines as string[];};
     const [p,f]=await Promise.allSettled([read(price),read(flow)]);
     const points=mergeHeatDays(old,p.status==="fulfilled"?p.value:[],f.status==="fulfilled"?f.value:[]);

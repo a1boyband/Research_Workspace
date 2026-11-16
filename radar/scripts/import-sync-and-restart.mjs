@@ -1,0 +1,37 @@
+import { execFile } from "node:child_process";
+import { createCipheriv, randomBytes } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const root = resolve(import.meta.dirname, "..");
+const statusPath = join(root, "data", "sync-import-status.json");
+const script = (name) => join(root, "scripts", name);
+const status = async (state, detail) => writeFile(statusPath, JSON.stringify({ state, detail, at: new Date().toISOString() }));
+await new Promise((done) => setTimeout(done, 1500));
+try {
+  await status("running", "正在停止服务并导入数据");
+  await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("stop-radar.ps1")], { cwd: root, windowsHide: true });
+  await run(process.execPath, [script("sync-data.mjs"), "import-file"], { cwd: root, windowsHide: true, env: process.env });
+  const configPath = join(root, "data", "sync-ui.json");
+  try {
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    const key = await readFile(process.env.RADAR_AI_KEY_FILE || join(root, "data", ".ai-key"));
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const data = Buffer.concat([cipher.update(process.env.RADAR_SYNC_PASSWORD || "", "utf8"), cipher.final()]);
+    config.passwordCipher = [iv, cipher.getAuthTag(), data].map((part) => part.toString("base64url")).join(".");
+    await writeFile(configPath, JSON.stringify(config));
+  } catch { /* Import itself succeeded; password can be entered again. */ }
+  await status("success", "数据已导入，正在重启服务");
+} catch (error) {
+  await status("error", error instanceof Error ? error.message.slice(0, 500) : "导入失败");
+} finally {
+  if (process.env.RADAR_SYNC_FILE) await rm(process.env.RADAR_SYNC_FILE, { force: true });
+  try {
+    await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("start-radar.ps1"), "-NoBrowser"], { cwd: root, windowsHide: true });
+  } catch (error) {
+    await status("error", `服务重启失败：${error instanceof Error ? error.message.slice(0, 300) : "未知错误"}`);
+  }
+}

@@ -57,7 +57,7 @@ export function InvestmentCalendarPage() {
   const shown = visible.slice((currentPage-1)*pageSize,currentPage*pageSize);
   const today = todayInChina();
   return <section className="panel investment-calendar-page">
-    <div className="panel-title"><div><h2>投资日历</h2><p>查看未来已知事件与经济数据；事件日期和采集时间分别记录。</p></div><button type="button" className="app-winner-refresh-button calendar-refresh" onClick={() => void load("POST")} disabled={loading}><RefreshCw size={15} aria-hidden="true" />{loading?"更新中…":"更新日历"}</button></div>
+    <div className="panel-title"><div><h2>投资日历</h2><p>查看未来已知事件与经济数据；事件日期和采集时间分别记录。</p></div><button type="button" className="app-update-button" onClick={() => void load("POST")} disabled={loading}><RefreshCw size={15} aria-hidden="true" />{loading?"更新中":"更新数据"}</button></div>
     <div className="calendar-summary"><span>来源：财联社投资日历</span><span>{data?.lastSyncAt?`最近同步：${new Date(data.lastSyncAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}`:"尚未同步"}</span>{data?.changes&&<span>本轮新增 {data.changes.added} 条 · 变更 {data.changes.changed} 条</span>}<a href="https://www.cls.cn/investkalendar" target="_blank" rel="noopener noreferrer">查看来源 <ExternalLink size={13} /></a></div>
     {data?.warning&&<p className="calendar-notice" role="status">本轮同步未成功，当前显示已保存的日历：{data.warning}</p>}
     {error&&<p className="calendar-notice error" role="alert">{error}</p>}

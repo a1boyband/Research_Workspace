@@ -53,7 +53,7 @@ test("history service coalesces chart consumers, persists stock history and refr
   let requests=0,fail=false;
   t.mock.method(globalThis,"fetch",async(input:unknown)=>{
     requests++;
-    if(fail)throw Error("offline");
+    if(fail)return new Response(JSON.stringify({rc:0,data:null}));
     const flow=String(input).includes("/fflow/");
     return new Response(JSON.stringify({rc:0,data:{klines:flow?["2026-11-04,30","2026-11-05,-10"]:["2026-11-04,100,101,0,0,0,600","2026-11-05,101,105,0,0,0,700"]}}),{status:200});
   });

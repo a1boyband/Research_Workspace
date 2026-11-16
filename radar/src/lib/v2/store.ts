@@ -62,7 +62,6 @@ export function openStore(file: string) {
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS information_read_state(technology_id TEXT NOT NULL,url_key TEXT NOT NULL,read_at TEXT,PRIMARY KEY(technology_id,url_key));
     CREATE TABLE IF NOT EXISTS a_share_name_catalog(code TEXT PRIMARY KEY,name TEXT NOT NULL,updated_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS article_date_rules(id TEXT PRIMARY KEY,name TEXT NOT NULL,host TEXT NOT NULL DEFAULT '',source TEXT NOT NULL CHECK(source IN ('content','html')),pattern TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_jobs(id TEXT PRIMARY KEY,kind TEXT NOT NULL,subject_id TEXT NOT NULL,status TEXT NOT NULL,progress TEXT NOT NULL DEFAULT '',error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_job_steps(job_id TEXT PRIMARY KEY REFERENCES ai_jobs(id) ON DELETE CASCADE,completed INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0,CHECK(completed>=0 AND total>=completed));
     CREATE TABLE IF NOT EXISTS leader_watch(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,region TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL);
@@ -310,7 +309,6 @@ export function snapshot(db = getStore()) {
     legacyDecisionAlerts: all("SELECT * FROM legacy_decision_alerts ORDER BY created_at DESC"),
     informationReadStates: all("SELECT * FROM information_read_state"),
     informationStockLinks: informationStockLinks(db),
-    articleDateRules: all("SELECT * FROM article_date_rules ORDER BY created_at"),
     gates: all("SELECT * FROM gates ORDER BY created_at DESC"),
     events: all("SELECT ev.*,e.url AS evidence_url FROM events ev LEFT JOIN evidence e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC"),
     routes: all("SELECT * FROM rsshub_routes ORDER BY created_at DESC"),

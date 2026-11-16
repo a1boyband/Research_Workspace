@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClsTelegraphReader, activeTelegraphId, browseTelegraphWhileReading } from "./cls-telegraph-reader";
+import { RefreshCw } from "lucide-react";
 import "./cls-telegraph.css";
 
 type Subject = { id: number; name: string };
@@ -220,7 +221,7 @@ export function ClsTelegraphPage({ domains, technologies, journalIndustries, rou
   };
   return <section className="cls-console" aria-label="财联社电报">
     <header className="cls-top">
-      <div className="cls-top-row"><div><div className="cls-eyebrow">MARKET INTELLIGENCE / NEWS MONITOR</div><h2>电报资讯监控台 <span className="cls-live-dot" aria-hidden="true">●</span></h2><p>财联社 · 多分类电报 · 原文阅读</p></div><button type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "读取中…" : "↻ 刷新电报"}</button></div>
+      <div className="cls-top-row"><div><div className="cls-eyebrow">MARKET INTELLIGENCE / NEWS MONITOR</div><h2>电报资讯监控台 <span className="cls-live-dot" aria-hidden="true">●</span></h2><p>财联社 · 多分类电报 · 原文阅读</p></div><button className="app-update-button" type="button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={15} aria-hidden="true" />{loading ? "更新中" : "更新数据"}</button></div>
       <div className="cls-metrics" role="group" aria-label="电报分类">{tabs.map(([key, label]) => <button key={key} type="button" className={filter === key ? "active" : ""} onClick={() => setFilter(key)} aria-pressed={filter === key}><span>{label}</span><strong>{key === "saved" ? saved.length : key === "followed" ? followedItems.length : counts[key] ?? 0}</strong><small>{key === "saved" ? "长期保留" : key === "followed" ? feedDate || "北京时间今日" : categoryErrors[key] ? "读取失败" : feedDate || "北京时间今日"}</small></button>)}</div>
     </header>
     <div className="cls-days" role="group" aria-label="选择近7天电报日期"><button type="button" disabled={!dates.length || dates[0].date <= oldestDate} onClick={() => setWeekOffset(value => value - 1)} aria-label="上一周">‹ 上周</button><strong>{weekOffset === 0 ? "本周电报" : "上周电报"}</strong>{dates.map(({date,name}) => <button key={date} type="button" disabled={date > todayDate || date < oldestDate} aria-pressed={date === (selectedDate || todayDate)} onClick={() => { setQuery(""); setSelectedId(""); setSelectedDate(date); }}><span>{name}</span><small>{date.slice(5)}</small></button>)}<button type="button" disabled={weekOffset === 0} onClick={() => setWeekOffset(value => value + 1)} aria-label="下一周">下周 ›</button></div>

@@ -9,6 +9,7 @@ import { HeatChart } from "./capital-flow-page";
 import { TopicTags } from "./cls-telegraph-page";
 import { OverviewTelegraphActions } from "./overview-telegraph-actions";
 import { OverviewIndexChart } from "./overview-index-chart";
+import { RefreshCw } from "lucide-react";
 import { loadHeatResult } from "./heat-data";
 import "./cls-telegraph.css";
 import "./overview-a.css";
@@ -57,7 +58,7 @@ export function V2Overview({data,onNavigate,journalIndustries,onAddTopics}:{data
  useEffect(()=>{if(!selectedTelegraph)return;const controller=new AbortController();setDetailLoading(true);setDetailError("");void fetch(`/api/v2/cls-telegraph?mode=detail&id=${encodeURIComponent(selectedTelegraph.id)}`,{signal:controller.signal,cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"详情读取失败");return d.item as Telegraph;}).then(item=>{if(!controller.signal.aborted)setSelectedTelegraph(item);}).catch(e=>{if(!controller.signal.aborted)setDetailError(e instanceof Error?e.message:String(e));}).finally(()=>{if(!controller.signal.aborted)setDetailLoading(false);});return()=>controller.abort();},[selectedTelegraph?.id]);
  useEffect(()=>{if(!selectedTelegraph)return;const key=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!document.querySelector(".oa-action-backdrop,.cls-journal-backdrop"))setSelectedTelegraph(null);};document.addEventListener("keydown",key);return()=>document.removeEventListener("keydown",key);},[selectedTelegraph?.id]);
  return <div className="v2-overview oa-page">
-  <header className="oa-header"><div><span>MARKET OVERVIEW</span><h2>市场全景</h2><p>每日先看市场，再安排研究任务</p></div><button type="button" onClick={()=>setRefresh(Date.now())}>刷新行情 ↻</button></header>
+  <header className="oa-header"><div><span>MARKET OVERVIEW</span><h2>市场全景</h2><p>每日先看市场，再安排研究任务</p></div><button className="app-update-button" type="button" disabled={busy} onClick={()=>setRefresh(Date.now())}><RefreshCw size={15} aria-hidden="true" />{busy?"更新中":"更新数据"}</button></header>
   <div className="oa-metrics">{[["上证指数",sh],["创业板指",cy]].map(([title,row])=>{const v=row as ReturnType<typeof index>;return <article className="oa-metric" key={String(title)}><span>{title as string}</span><div className="oa-metric-values"><strong>{num(v.last?.close)}</strong><strong className={Number(v.change)>=0?"oa-rise":"oa-fall"}>{pct(v.change)}</strong></div><small>{v.last?.date||"行情待更新"}</small></article>;})}
    <button className="oa-metric" type="button" onClick={()=>onNavigate("市场情绪")}><span>涨停 / 跌停</span><strong>{emotion?`${emotion.limitUp} / ${emotion.limitDown}`:"—"}</strong><small>{emotion?.date||"暂无记录"}</small></button>
    <button className="oa-metric" type="button" onClick={()=>onNavigate("市场情绪")}><span>最高连板</span><strong>{emotion?.maxStreak??"—"}</strong><small>炸板 {emotion?.failedLimit??"—"} 家</small></button>

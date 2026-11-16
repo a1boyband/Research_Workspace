@@ -34,6 +34,7 @@ import { IndustryWorkspace } from "./industry-workspace";
 import { StockResearchPage, type StockData } from "./stock-research-page";
 import { InformationLibrary, InformationSources } from "./information-center";
 import { ArticleDateRulesPage } from "./article-date-rules-page";
+import { DataSyncPage } from "./data-sync-page";
 import { V2Overview } from "./v2-overview";
 import { forecastEstimateUsable } from "@/lib/v2/forecast";
 import { displayCoreLeaders } from "@/lib/v2/candidate-summary";
@@ -59,7 +60,6 @@ type Data = {
   legacyDecisionAlerts: Row[];
   informationReadStates: Row[];
   informationStockLinks: Row[];
-  articleDateRules: Row[];
   gates: Row[];
   events: Row[];
   routes: Row[];
@@ -89,7 +89,6 @@ const empty: Data = {
   legacyDecisionAlerts: [],
   informationReadStates: [],
   informationStockLinks: [],
-  articleDateRules: [],
   gates: [],
   events: [],
   routes: [],
@@ -123,7 +122,7 @@ const sections = [
     icon: Database,
     children: ["信息库"],
   },
-  { label: "系统配置", icon: Settings, children: ["待办管理", "AI 服务配置", "RSSHub路由", "文章时间规则", "任务日志"] },
+  { label: "系统配置", icon: Settings, children: ["待办管理", "AI配置", "RSSHub路由", "文章规则", "数据同步"] },
 ] as const;
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
@@ -307,7 +306,7 @@ export default function V2Page() {
     return () => window.clearTimeout(timer);
   }, [notice]);
   const [profileId, setProfileId] = useState("");
-  const [logTab, setLogTab] = useUrlTab("logTab","ai",["ai","configuration"] as const);
+  const [aiConfigTab, setAiConfigTab] = useUrlTab("aiConfigTab","server",["server","logs"] as const);
   const [logPage, setLogPage] = useState(1);
   const [logs, setLogs] = useState<{
     items: Row[];
@@ -436,8 +435,8 @@ export default function V2Page() {
     };
   }, [load]);
   useEffect(() => {
-    if (view !== "任务日志") return;
-    fetch(`/api/v2?view=logs&kind=${logTab}&page=${logPage}`, {
+    if (view !== "AI配置" || aiConfigTab !== "logs") return;
+    fetch(`/api/v2?view=logs&kind=ai&page=${logPage}`, {
       cache: "no-store",
     })
       .then((r) => r.json())
@@ -445,10 +444,9 @@ export default function V2Page() {
       .catch((cause) => setError(errorText(cause)));
   }, [
     view,
-    logTab,
+    aiConfigTab,
     logPage,
     data.aiRuns.length,
-    data.configurationErrors.length,
   ]);
   async function run(action: string, payload: Row = {}, success = "已保存") {
     setBusy(action);
@@ -993,9 +991,12 @@ export default function V2Page() {
             selectedIndustryId={selected?.id || ""} onIndustrySelect={setSelectedId} onJobsRefresh={load} />}
           {view === "信息库" &&
             <InformationLibrary key={view} section={view} data={data} busy={Boolean(busy)} onAction={run} />}
-          {view === "文章时间规则" && <ArticleDateRulesPage rules={data.articleDateRules as any} busy={Boolean(busy)} onAction={run} />}
+          {view === "文章规则" && <ArticleDateRulesPage />}
+          {view === "数据同步" && <DataSyncPage />}
           {view === "RSSHub路由" && <InformationSources data={data} busy={Boolean(busy)} onAction={run} />}
-          {view === "AI 服务配置" && (
+          {view === "AI配置" && <AccessibleTabBar className="v2-tabs" label="AI配置模块" panelId="ai-config-panel"><button className={aiConfigTab === "server" ? "active" : ""} onClick={() => setAiConfigTab("server")}>AI服务配置</button><button className={aiConfigTab === "logs" ? "active" : ""} onClick={() => setAiConfigTab("logs")}>AI运行日志</button></AccessibleTabBar>}
+          {view === "AI配置" && aiConfigTab === "server" && (
+            <div id="ai-config-panel" role="tabpanel" aria-label="AI服务配置" tabIndex={0}>
             <Panel
               title="AI 服务配置"
               description="右侧选择配置进行编辑；保存不会切换后台模型，点击“使用此模型”后新任务才生效。"
@@ -1151,33 +1152,14 @@ export default function V2Page() {
                 </aside>
               </div>
             </Panel>
+            </div>
           )}
-          {view === "任务日志" && (
+          {view === "AI配置" && aiConfigTab === "logs" && (
             <Panel
-              title="任务日志"
+              title="AI运行日志"
               description="AI 请求和响应全文仅保存在后台；页面按时间显示摘要，每页 10 条。"
             >
-              <AccessibleTabBar className="v2-tabs" label="任务日志模块" panelId="log-panel">
-                <button
-                  className={logTab === "ai" ? "active" : ""}
-                  onClick={() => {
-                    setLogTab("ai");
-                    setLogPage(1);
-                  }}
-                >
-                  AI 运行日志
-                </button>
-                <button
-                  className={logTab === "configuration" ? "active" : ""}
-                  onClick={() => {
-                    setLogTab("configuration");
-                    setLogPage(1);
-                  }}
-                >
-                  配置错误日志
-                </button>
-              </AccessibleTabBar><div id="log-panel" role="tabpanel" aria-label="任务日志模块" tabIndex={0}>
-              {logTab === "ai" ? (
+              <div id="ai-config-panel" role="tabpanel" aria-label="AI运行日志" tabIndex={0}>
                 <div className="v2-log-scroll">
                   <table className="v2-log-table">
                     <colgroup><col className="v2-log-time" /><col className="v2-log-task" /><col className="v2-log-result" /><col /></colgroup>
@@ -1195,19 +1177,7 @@ export default function V2Page() {
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <div className="v2-list">
-                  {logs.items.map((item) => (
-                    <div className="v2-list-row" key={item.id}>
-                      <strong>{item.area}</strong>
-                      <span>{item.subject} · {item.detail || "未记录错误详情"}</span>
-                      <small>{displayDate(item.created_at)}</small>
-                    </div>
-                  ))}
-                  {!logs.items.length && <p className="empty">暂无配置错误日志</p>}
-                </div>
-              )}
-              <AppPagination page={logPage} count={logs.total} pageSize={10} onPage={setLogPage} label={logTab === "ai" ? "AI 运行日志分页" : "配置错误日志分页"} />
+              <AppPagination page={logPage} count={logs.total} pageSize={10} onPage={setLogPage} label="AI 运行日志分页" />
             </div></Panel>
           )}
         </div>

@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { extractArticlePublicationDate, extractArticleDates } from "../src/lib/v2/article-publication-date";
-import { openStore } from "../src/lib/v2/store";
-import { saveArticleDateRule, listArticleDateRules } from "../src/lib/v2/article-date-rules";
 
 test("article publication date prefers explicit structured publication markers", () => {
   const result = extractArticlePublicationDate({
@@ -47,13 +45,7 @@ test("known site headers and report cover dates are publication markers", () => 
     assert.equal(extractArticleDates({ url, content }).publication.date, expected);
 });
 
-test("saved date regex is applied to matching domains and rejects conflicting publication markers", () => {
-  const db = openStore(":memory:");
-  saveArticleDateRule(db, { name: "新闻头部日期", host: "example.com", source: "content", pattern: "发稿于\\s*((?:19|20)\\d{2}-\\d{2}-\\d{2})" });
-  const rules = listArticleDateRules(db);
-  assert.equal(extractArticleDates({ url: "https://news.example.com/a", content: "发稿于 2026-11-10" }, rules).publication.date, "2026-11-10");
-  assert.equal(extractArticleDates({ url: "https://other.test/a", content: "发稿于 2026-11-10" }, rules).publication.status, "unknown");
-  assert.equal(extractArticleDates({ url: "https://example.com/a", content: "发稿于 2026-11-10 发布时间：2026-11-11" }, rules).publication.status, "conflict");
-  assert.throws(() => saveArticleDateRule(db, { name: "坏规则", pattern: "(" }), /语法/);
-  db.close();
+test("publication patterns apply across domains and reject conflicting markers", () => {
+  assert.equal(extractArticleDates({ url: "https://other.test/a", content: "2026-11-10 10:43 来源 文章" }).publication.date, "2026-11-10");
+  assert.equal(extractArticleDates({ url: "https://example.com/a", content: "2026-11-10 10:43 来源 发布时间：2026-11-11" }).publication.status, "conflict");
 });

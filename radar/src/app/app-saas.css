@@ -1735,14 +1735,13 @@
 .saas-shell .v2-information-center .info-table th:nth-child(2) .app-multi-filter,
 .saas-shell .v2-information-center .info-table th:nth-child(3) .app-multi-filter,
 .saas-shell .v2-information-center .info-table th:nth-child(5) .app-multi-filter { min-width: 0; max-width: 100%; }
+.saas-shell .v2-information-center .info-table th:nth-child(2) .app-multi-filter { width: min(100%, 150px); }
+.saas-shell .v2-information-center .info-table th:nth-child(3) input { width: min(100%, 190px); }
+.saas-shell .v2-information-center .info-table th:nth-child(5) .app-multi-filter { width: min(100%, 125px); }
 .saas-shell .v2-information-center .info-table td:last-child .app-action-button { white-space: nowrap; }
 .saas-shell .article-date-rules-page { display: grid; gap: 16px; }
 .saas-shell .article-date-rules-page h3 { margin: 8px 0 0; }
-.saas-shell .article-date-rules-page .info-table { min-width: 920px; }
-.saas-shell .article-date-rules-page .info-table th:first-child { width: 17%; }
-.saas-shell .article-date-rules-page .info-table th:nth-child(2) { width: 15%; }
-.saas-shell .article-date-rules-page .info-table th:nth-child(3) { width: 52%; }
-.saas-shell .article-date-rules-page .info-table th:nth-child(4) { width: 16%; }
+.saas-shell .article-date-rules-page .info-table { min-width: 0; }
 .saas-shell .article-date-rules-page .info-table code { overflow-wrap: anywhere; white-space: normal; }
 .saas-shell .article-date-rule-form { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--app-line); border-radius: 10px; }
 .saas-shell .article-date-rule-form label { display: grid; gap: 6px; min-width: 0; }
@@ -4462,3 +4461,34 @@
   cursor: pointer;
   font-weight: 600;
 }
+.saas-shell .app-update-button,
+.saas-shell .oa-header .app-update-button,
+.saas-shell .cls-top-row .app-update-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 38px; padding: 0 14px; border: 1px solid #267861;
+  border-radius: 8px; background: #267861; color: #fff; font-weight: 700;
+  white-space: nowrap; cursor: pointer;
+}
+.saas-shell .app-update-button:hover:not(:disabled),
+.saas-shell .oa-header .app-update-button:hover:not(:disabled),
+.saas-shell .cls-top-row .app-update-button:hover:not(:disabled) { background: #1e654f; color: #fff; }
+.saas-shell .app-update-button:disabled { background: #267861; color: #fff; opacity: .6; cursor: wait; }
+.saas-shell .app-update-button:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
+.saas-shell .data-sync-page { display: grid; gap: 16px; }
+.saas-shell .data-sync-card { display: grid; justify-items: start; gap: 14px; padding: 18px; border: 1px solid var(--app-line); border-radius: 12px; background: #fff; }
+.saas-shell .data-sync-card h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.5; }
+.saas-shell .data-sync-fields { display: grid; grid-template-columns: minmax(280px, 420px); gap: 12px; }
+.saas-shell .data-sync-fields input { min-height: 38px; padding: 8px 10px; border: 1px solid var(--app-line); border-radius: 8px; font: inherit; }
+.saas-shell .data-sync-actions { display: flex; align-items: center; gap: 10px; }
+.saas-shell .data-sync-actions button { min-width: 112px; min-height: 38px; }
+.saas-shell .data-sync-force { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.saas-shell .data-sync-import .app-source-note { margin: 0; }
+.saas-shell .data-sync-import > .app-update-button { min-width: 112px; min-height: 38px; }
+.saas-shell .data-sync-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.saas-shell .data-sync-file-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; width: min(100%, 620px); min-height: 66px; padding: 10px 12px; border: 1px dashed #9cbeb3; border-radius: 10px; background: #f7fbf9; }
+.saas-shell .data-sync-file-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 1px solid #267861; border-radius: 8px; background: #fff; color: #17634e; font-size: 13px; font-weight: 700; cursor: pointer; }
+.saas-shell .data-sync-file-button:hover { background: #eaf5f0; }
+.saas-shell .data-sync-file-picker input:focus-visible + .data-sync-file-button { outline: 2px solid #267861; outline-offset: 2px; }
+.saas-shell .data-sync-file-picker span { min-width: 0; overflow-wrap: anywhere; color: #4d675e; font-size: 13px; }
+.saas-shell .data-sync-page .app-update-button:disabled { cursor: not-allowed; }
+@media (max-width: 640px) { .saas-shell .data-sync-fields { grid-template-columns: minmax(0, 1fr); width: 100%; } .saas-shell .data-sync-card { justify-items: stretch; } }

@@ -1,5 +1,4 @@
 import { checkAccess } from "@/lib/server/access";
-import { saveArticleDateRule, deleteArticleDateRule } from "@/lib/v2/article-date-rules";
 import { recoverInterruptedJobs } from "@/lib/v2/job-recovery";
 import { startCompanyStageResearch } from "@/lib/v2/company-stage-research";
 import { aiLogDayStart } from "@/lib/v2/ai-log-retention";
@@ -243,12 +242,6 @@ export async function POST(request: Request) {
         break;
       case "information.read":
         setInformationRead(db, String(payload.technologyId), String(payload.url), Boolean(payload.read));
-        break;
-      case "articleDateRule.save":
-        result = saveArticleDateRule(db, payload);
-        break;
-      case "articleDateRule.delete":
-        deleteArticleDateRule(db, String(payload.id));
         break;
       case "leader.scan":
         result = startLeaderScan(

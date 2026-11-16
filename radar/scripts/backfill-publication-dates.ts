@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { resolve } from "node:path";
 import { extractArticleDates } from "../src/lib/v2/article-publication-date";
-import { listArticleDateRules } from "../src/lib/v2/article-date-rules";
 import { checkPublicInformationPage, publicInformationUrl } from "../src/lib/v2/public-source";
 
 type Evidence = { id: string; url: string; disclosed_at: string | null; content_excerpt: string };
@@ -12,7 +11,6 @@ const network = process.argv.includes("--network");
 const hostFilter = process.argv.find(arg => arg.startsWith("--host="))?.slice(7).toLowerCase() || "";
 const db = new DatabaseSync(process.env.RADAR_V2_DB_PATH || resolve("data/radar-v2.db"), { readOnly: !apply });
 db.exec("PRAGMA busy_timeout=10000");
-const dateRules = listArticleDateRules(db);
 const rows = db.prepare("SELECT id,url,disclosed_at,content_excerpt FROM evidence ORDER BY id").all() as Evidence[];
 const missing = rows.filter(row => !row.disclosed_at);
 const byUrl = new Map<string, Evidence[]>();
@@ -69,8 +67,8 @@ try {
   for (const [url, entries] of byUrl) {
     const digest = createHash("sha256").update(url).digest("hex");
     const local = cached.get(digest);
-    const candidate = local ? extractArticleDates({ ...local, url }, dateRules) :
-      entries[0]?.content_excerpt ? extractArticleDates({ content: entries[0].content_excerpt, url }, dateRules) : null;
+    const candidate = local ? extractArticleDates({ ...local, url }) :
+      entries[0]?.content_excerpt ? extractArticleDates({ content: entries[0].content_excerpt, url }) : null;
     if (candidate) save(entries, candidate, "cache");
     if (entries.some(entry => !entry.disclosed_at) && candidate?.publication.status !== "found" && candidate?.publication.status !== "conflict")
       unresolved.push([url, entries]);
@@ -83,7 +81,7 @@ try {
         result.networkAttempted++;
         try {
           const page = await checkPublicInformationPage(publicInformationUrl(url.split("#")[0]));
-          const value = extractArticleDates({ ...page, url }, dateRules);
+          const value = extractArticleDates({ ...page, url });
           if (value.publication.status === "unknown") result.unknown += entries.filter(entry => !entry.disclosed_at).length;
           else save(entries, value, "source-page");
         } catch (error) {

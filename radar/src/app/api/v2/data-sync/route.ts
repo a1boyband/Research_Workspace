@@ -76,6 +76,10 @@ export async function POST(request: Request) {
     }
     const body = await request.json() as { action?: string; password?: string };
     const current = await config();
+    if (body.action === "reveal") {
+      if (!current.passwordCipher) throw new Error("尚未保存导出密码");
+      return Response.json({ password: decrypt(current.passwordCipher) }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (body.action === "configure") {
       if (!body.password || body.password.length < 12) throw new Error("密码至少需要 12 个字符");
       await mkdir(dirname(configPath), { recursive: true });

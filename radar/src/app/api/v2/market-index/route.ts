@@ -1,4 +1,6 @@
 import { checkAccess } from "@/lib/server/access";
+import { directFetch } from "@/lib/server/direct-fetch";
+import { getStore } from "@/lib/v2/store";
 import { historyUrl } from "@/lib/stock/opportunity-factor-market";
 import { normalizeIndexBars, parseTencentIndex, type IndexBar } from "@/lib/v2/market-index";
 export const runtime="nodejs";
@@ -7,7 +9,7 @@ const indices={"000001.SH":{secid:"1.000001",tencent:"sh000001",code:"000001"},"
 type IndexCode=keyof typeof indices;
 async function eastMoney(start:string,end:string,index:typeof indices[IndexCode]):Promise<IndexBar[]>{
   const url=historyUrl(index.secid,end,start.replaceAll("-",""),15000);
-  const response=await fetch(url,{signal:AbortSignal.timeout(12000),cache:"no-store"});
+  const response=await directFetch(url,{signal:AbortSignal.timeout(12000),cache:"no-store"});
   if(!response.ok)throw new Error(`HTTP ${response.status}`);
   const payload=await response.json() as {rc?:number;data?:{code?:string;klines?:unknown[]}};
   if(payload.rc!==0||payload.data?.code!==index.code||!Array.isArray(payload.data.klines))throw new Error("数据格式无效");
@@ -28,9 +30,16 @@ export async function GET(request:Request){
     if(!(code in indices))throw new Error("不支持的指数代码");
     const index=indices[code as IndexCode];
     if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)throw new Error("行情日期区间无效");
+    const db=getStore();
+    db.exec("CREATE TABLE IF NOT EXISTS market_index_cache (code TEXT PRIMARY KEY, bars_json TEXT NOT NULL, source TEXT NOT NULL, fetched_at TEXT NOT NULL)");
+    if(query.get("cached")==="1"){
+      const saved=db.prepare("SELECT bars_json,source FROM market_index_cache WHERE code=?").get(code) as {bars_json:string;source:string}|undefined;
+      return Response.json({bars:saved?JSON.parse(saved.bars_json) as IndexBar[]:[],source:saved?.source||null,code},{headers:{"Cache-Control":"no-store"}});
+    }
     let bars:IndexBar[];let source="东方财富";let eastError="";
     try{bars=await eastMoney(start,end,index);}catch(error){eastError=error instanceof Error?error.message:String(error);
       try{bars=await tencent(start,end,index);source="腾讯";}catch(fallback){const second=fallback instanceof Error?fallback.message:String(fallback);throw new Error(`东财：${eastError}；腾讯：${second}`);}}
+    db.prepare("INSERT INTO market_index_cache VALUES(?,?,?,?) ON CONFLICT(code) DO UPDATE SET bars_json=excluded.bars_json,source=excluded.source,fetched_at=excluded.fetched_at").run(code,JSON.stringify(bars),source,new Date().toISOString());
     return Response.json({bars,source,code,fallbackReason:eastError||null},{headers:{"Cache-Control":"no-store"}});
   }catch(error){return Response.json({error:error instanceof Error?error.message:String(error)},{status:400});}
 }

@@ -94,17 +94,20 @@ export async function GET(request:Request) {
     const refresh=heatRefresh(q.get("refresh"));
     const key=`${kind}:${period}:${metric}:${sector}:${limit}:${category}:${minFloatCap}`;
     const scope=`${kind}:${sector}:${category}:${minFloatCap}`;
+    if(q.get("cached")==="1"&&period==="day"&&metric==="change"){
+      let saved=dailySnapshot(scope,asOf||chinaToday());
+      if(!saved&&kind==="stock"&&!sector&&minFloatCap){
+        const all=dailySnapshot("stock::industry:0",asOf||chinaToday());
+        if(all)saved={...all,items:all.items.filter(item=>Number(item.floatCap)>=minFloatCap)};
+      }
+      return Response.json(saved||{items:[],marketDate:null,snapshotMissing:true,kind,period,metric},{headers:{"Cache-Control":"no-store"}});
+    }
     if(asOf&&period==="day"&&metric==="change"&&asOf<chinaToday()){
       const saved=dailySnapshot(scope,asOf);
       if(saved)return Response.json(saved,{headers:{"Cache-Control":"no-store"}});
     }
     const data=await results.get(key,refresh,()=>assemble(kind,period,metric,sector,limit,category,refresh,minFloatCap)) as DailyResult;
-    if(period==="day"&&metric==="change"&&data.marketDate){
-      const now=new Date(),hour=Number(new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Shanghai",hour:"2-digit",hourCycle:"h23"}).format(now));
-      const fetchedHour=Number(new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Shanghai",hour:"2-digit",hourCycle:"h23"}).format(new Date(String(data.fetchedAt||""))));
-      const closed=data.marketDate<chinaToday()||(hour>=15&&fetchedHour>=15);
-      if(closed)saveDailySnapshot(scope,data);
-    }
+    if(period==="day"&&metric==="change"&&data.marketDate)saveDailySnapshot(scope,data);
     if(asOf&&period==="day"&&metric==="change"&&(!data.marketDate||data.marketDate>asOf)){
       return Response.json({items:[],marketDate:null,snapshotMissing:true,kind,period,metric},{headers:{"Cache-Control":"no-store"}});
     }

@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     const date = new URL(request.url).searchParams.get("date") || undefined;
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("日期格式无效");
     const db = getStore();
-    const sync = startMarketEmotionJob(db, job => launchCollection(db, job));
+    const sync = new URL(request.url).searchParams.get("cached") === "1" ? {} : startMarketEmotionJob(db, job => launchCollection(db, job));
     return Response.json({ ...listMarketEmotion(db, date), ...sync }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });

@@ -7,13 +7,21 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 const statusPath = join(root, "data", "sync-import-status.json");
+const logPath = join(root, "data", "sync-operation-log.json");
 const script = (name) => join(root, "scripts", name);
-const status = async (state, detail) => writeFile(statusPath, JSON.stringify({ state, detail, at: new Date().toISOString() }));
+const status = async (state, detail) => {
+  const entry = { action: "import", state, detail, at: new Date().toISOString() };
+  await writeFile(statusPath, JSON.stringify(entry));
+  let previous = [];
+  try { previous = JSON.parse(await readFile(logPath, "utf8")); } catch { /* First run. */ }
+  await writeFile(logPath, JSON.stringify([entry, ...previous].slice(0, 100)));
+};
 await new Promise((done) => setTimeout(done, 1500));
 try {
   await status("running", "正在停止服务并导入数据");
   await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("stop-radar.ps1")], { cwd: root, windowsHide: true });
-  await run(process.execPath, [script("sync-data.mjs"), "import-file"], { cwd: root, windowsHide: true, env: process.env });
+  const result = await run(process.execPath, [script("sync-data.mjs"), "import-file"], { cwd: root, windowsHide: true, env: process.env });
+  await status("running", result.stdout.trim() || "数据包已通过校验");
   const configPath = join(root, "data", "sync-ui.json");
   try {
     const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -26,7 +34,8 @@ try {
   } catch { /* Import itself succeeded; password can be entered again. */ }
   await status("success", "数据已导入，正在重启服务");
 } catch (error) {
-  await status("error", error instanceof Error ? error.message.slice(0, 500) : "导入失败");
+  const detail = [error?.stderr, error?.stdout, error?.message].filter(Boolean).join("\n");
+  await status("error", detail.slice(0, 3000) || "导入失败");
 } finally {
   if (process.env.RADAR_SYNC_FILE) await rm(process.env.RADAR_SYNC_FILE, { force: true });
   try {

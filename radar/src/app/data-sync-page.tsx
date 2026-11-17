@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 
-type Status = { hasPassword: boolean; importStatus?: { state: string; detail: string; at: string } | null };
+type SyncLog = { action: string; state: string; detail: string; at: string };
+type Status = { hasPassword: boolean; logs?: SyncLog[] };
 export function DataSyncPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [password, setPassword] = useState("");
   const [importPassword, setImportPassword] = useState("");
-  const [showExportPassword, setShowExportPassword] = useState(false);
-  const [showImportPassword, setShowImportPassword] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState("");
@@ -60,14 +60,13 @@ export function DataSyncPage() {
     finally { setBusy(""); }
   };
   return <section className="panel v2-panel data-sync-page">
-    <div className="panel-title"><div><h2>数据同步</h2><p>导出加密文件，在另一台电脑选择该文件导入。文件传输方式由你决定。</p></div></div>
+    <div className="panel-title"><div><h2>数据同步</h2><p>导出加密文件，在另一台电脑选择该文件导入。文件传输方式由你决定。</p></div><button type="button" className="app-action-button" aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? "隐藏密码" : "显示密码"}</button></div>
     <div className="data-sync-card">
       <h3>导出密码</h3>
       <div className="data-sync-fields">
         <label htmlFor="data-sync-password" className="data-sync-visually-hidden">导出密码</label>
         <div className="data-sync-password-control">
-          <input id="data-sync-password" type={showExportPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} placeholder={status?.hasPassword ? "已保存；留空使用已保存的密码" : "设置至少 12 个字符的密码"} />
-          <button type="button" aria-label={showExportPassword ? "隐藏导出密码" : "显示导出密码"} aria-pressed={showExportPassword} title={showExportPassword ? "隐藏导出密码" : "显示导出密码"} onClick={() => setShowExportPassword(value => !value)}>{showExportPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
+          <input id="data-sync-password" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} placeholder={status?.hasPassword ? "已保存；留空使用已保存的密码" : "设置至少 12 个字符的密码"} />
         </div>
       </div>
       <div className="data-sync-actions"><button type="button" className="app-action-button" disabled={Boolean(busy) || password.length < 12} onClick={() => void submit("configure")}>保存密码</button><button type="button" className="app-update-button" disabled={Boolean(busy) || (!status?.hasPassword && password.length < 12)} onClick={() => void submit("export")}>{busy === "export" ? "导出中" : "导出数据"}</button></div>
@@ -83,14 +82,17 @@ export function DataSyncPage() {
       <div className="data-sync-fields">
         <label htmlFor="data-sync-import-password">导入密码</label>
         <div className="data-sync-password-control">
-          <input id="data-sync-import-password" type={showImportPassword ? "text" : "password"} autoComplete="off" value={importPassword} onChange={event => setImportPassword(event.target.value)} placeholder="输入导出文件时使用的密码" />
-          <button type="button" aria-label={showImportPassword ? "隐藏导入密码" : "显示导入密码"} aria-pressed={showImportPassword} title={showImportPassword ? "隐藏导入密码" : "显示导入密码"} onClick={() => setShowImportPassword(value => !value)}>{showImportPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
+          <input id="data-sync-import-password" type={showPassword ? "text" : "password"} autoComplete="off" value={importPassword} onChange={event => setImportPassword(event.target.value)} placeholder="输入导出文件时使用的密码" />
         </div>
       </div>
       <label className="data-sync-force"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />确认用所选文件覆盖本机现有数据</label>
       <button type="button" className="app-update-button" disabled={Boolean(busy) || !file || !confirmed || importPassword.length < 12} onClick={() => void submit("import")}>{busy === "import" ? "导入中" : "导入数据"}</button>
     </div>
-    {status?.importStatus && <p role="status">最近导入：{status.importStatus.state === "success" ? "成功" : status.importStatus.state === "error" ? "失败" : "进行中"} · {status.importStatus.detail}</p>}
-    {message && <p role="status">{message}</p>}{error && <p className="notice error-banner" role="alert">{error}</p>}
+    <div className="data-sync-card"><h3>导入导出日志</h3>
+      {error && <p className="notice error-banner" role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
+      {!status?.logs?.length && <p>暂无日志</p>}
+      {status?.logs?.map((entry, index) => <div key={`${entry.at}-${index}`} className="data-sync-log-entry"><strong>{entry.action === "import" ? "导入" : "导出"} · {entry.state === "success" ? "成功" : entry.state === "error" ? "失败" : "进行中"}</strong><time>{new Date(entry.at).toLocaleString("zh-CN")}</time><pre>{entry.detail}</pre></div>)}
+    </div>
   </section>;
 }

@@ -3,6 +3,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   randomBytes,
   randomUUID,
   scryptSync,
@@ -89,6 +90,9 @@ async function encrypt(dbSnapshot, archive) {
 }
 async function decrypt(archive, bundle) {
   const size = (await stat(archive)).size;
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(archive)) digest.update(chunk);
+  console.log(`导入文件：${size} 字节；SHA256 ${digest.digest("hex")}`);
   if (size < 53) fail("同步包不完整。");
   const file = await open(archive, "r");
   const header = Buffer.alloc(36),
@@ -113,8 +117,8 @@ async function decrypt(archive, bundle) {
       createGunzip(),
       createWriteStream(bundle, { flags: "wx" }),
     );
-  } catch {
-    fail("数据包无法解密或校验失败：请检查文件与密码。");
+  } catch (error) {
+    fail(`解密或解压失败：${error?.code || error?.name || "UnknownError"} · ${error?.message || "未知原因"}。请核对文件 SHA256 与导出密码。`);
   }
 }
 async function unpack(bundle, outputDb, outputKey) {

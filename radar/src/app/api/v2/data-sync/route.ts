@@ -15,6 +15,7 @@ const root = process.cwd();
 const configPath = join(root, "data", "sync-ui.json");
 const keyPath = process.env.RADAR_AI_KEY_FILE || join(root, "data", ".ai-key");
 const statusPath = join(root, "data", "sync-import-status.json");
+const logPath = join(root, "data", "sync-operation-log.json");
 const run = promisify(execFile);
 type Config = { passwordCipher?: string };
 const readJson = async (path: string) => { try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; } };
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
   try {
     checkAccess(request);
     const value = await config();
-    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus: await readJson(statusPath) }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus: await readJson(statusPath), logs: (await readJson(logPath)) || [] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return failure(error); }
 }
 
@@ -90,10 +91,17 @@ export async function POST(request: Request) {
     try {
       await run(process.execPath, [join(root, "scripts", "sync-data.mjs"), "export-file"], { cwd: root, env: { ...process.env, RADAR_SYNC_FILE: path, RADAR_SYNC_PASSWORD: password }, windowsHide: true, timeout: 300_000 });
       const size = (await stat(path)).size;
+      const previous = (await readJson(logPath)) || [];
+      await writeFile(logPath, JSON.stringify([{ action: "export", state: "success", detail: `导出成功 · ${size} 字节`, at: new Date().toISOString() }, ...previous].slice(0, 100)));
       const stream = createReadStream(path);
       stream.on("close", () => { void rm(path, { force: true }); });
       const name = `radar-${new Date().toISOString().slice(0, 10)}.rds`;
       return new Response(Readable.toWeb(stream) as ReadableStream, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(size), "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
-    } catch (error) { await rm(path, { force: true }); throw error; }
+    } catch (error) {
+      await rm(path, { force: true });
+      const previous = (await readJson(logPath)) || [];
+      await writeFile(logPath, JSON.stringify([{ action: "export", state: "error", detail: error instanceof Error ? error.message : String(error), at: new Date().toISOString() }, ...previous].slice(0, 100)));
+      throw error;
+    }
   } catch (error) { return failure(error); }
 }

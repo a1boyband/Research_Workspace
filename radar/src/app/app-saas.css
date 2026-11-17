@@ -4475,6 +4475,9 @@
 .saas-shell .app-update-button:disabled { background: #267861; color: #fff; opacity: .6; cursor: wait; }
 .saas-shell .app-update-button:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }
 .saas-shell .data-sync-page { display: grid; gap: 16px; }
+.saas-shell .data-sync-log-entry { width: 100%; padding: 10px 0; border-top: 1px solid var(--app-line); }
+.saas-shell .data-sync-log-entry time { margin-left: 12px; color: #60756d; font-size: 12px; }
+.saas-shell .data-sync-log-entry pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 ui-monospace, monospace; }
 .saas-shell .data-sync-card { display: grid; justify-items: start; gap: 14px; padding: 18px; border: 1px solid var(--app-line); border-radius: 12px; background: #fff; }
 .saas-shell .data-sync-card h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.5; }
 .saas-shell .data-sync-fields { display: grid; grid-template-columns: minmax(280px, 420px); gap: 12px; }

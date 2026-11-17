@@ -44,7 +44,7 @@ export async function GET(request: Request) {
   try {
     checkAccess(request);
     const value = await config();
-    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus: await readJson(statusPath), logs: (await readJson(logPath)) || [] }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus: await readJson(statusPath) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return failure(error); }
 }
 
@@ -63,16 +63,20 @@ export async function POST(request: Request) {
       if (form.get("confirm") !== "yes") throw new Error("请确认导入会覆盖本机数据");
       const active = getStore().prepare("SELECT count(*) AS n FROM ai_jobs WHERE status IN ('queued','running')").get() as { n: number };
       if (active.n) throw new Error(`还有 ${active.n} 个 AI 任务进行中，完成后再导入`);
+      const previousImport = await readJson(statusPath) as { state?: string; at?: string } | null;
+      if (previousImport?.at && ["queued", "running"].includes(previousImport.state || "") && Date.now() - Date.parse(previousImport.at) < 10 * 60_000) throw new Error("已有数据导入进行中，请等待完成");
       const uploadDir = join(root, "data", "sync-uploads");
       await mkdir(uploadDir, { recursive: true });
-      const path = join(uploadDir, `${randomUUID()}.rds`);
+      const runId = randomUUID();
+      const path = join(uploadDir, `${runId}.rds`);
       try { await pipeline(Readable.fromWeb(file.stream() as import("node:stream/web").ReadableStream), createWriteStream(path, { flags: "wx" })); }
       catch (error) { await rm(path, { force: true }); throw error; }
       try {
-        const child = spawn(process.execPath, [join(root, "scripts", "import-sync-and-restart.mjs")], { cwd: root, env: { ...process.env, RADAR_SYNC_FILE: path, RADAR_SYNC_PASSWORD: password }, detached: true, stdio: "ignore", windowsHide: true });
+        await writeFile(statusPath, JSON.stringify({ action: "import", runId, state: "queued", detail: "导入已提交，等待服务处理", at: new Date().toISOString() }));
+        const child = spawn(process.execPath, [join(root, "scripts", "import-sync-and-restart.mjs")], { cwd: root, env: { ...process.env, RADAR_SYNC_FILE: path, RADAR_SYNC_PASSWORD: password, RADAR_SYNC_RUN_ID: runId }, detached: true, stdio: "ignore", windowsHide: true });
         child.unref();
       } catch (error) { await rm(path, { force: true }); throw error; }
-      return Response.json({ ok: true, message: "导入已启动；服务会自动重启，请稍后刷新页面" });
+      return Response.json({ ok: true, runId, message: "导入已启动；完成后页面会自动刷新" });
     }
     const body = await request.json() as { action?: string; password?: string };
     const current = await config();

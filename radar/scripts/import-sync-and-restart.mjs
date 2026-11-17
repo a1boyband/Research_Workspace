@@ -10,7 +10,7 @@ const statusPath = join(root, "data", "sync-import-status.json");
 const logPath = join(root, "data", "sync-operation-log.json");
 const script = (name) => join(root, "scripts", name);
 const status = async (state, detail) => {
-  const entry = { action: "import", state, detail, at: new Date().toISOString() };
+  const entry = { action: "import", runId: process.env.RADAR_SYNC_RUN_ID || "", state, detail, at: new Date().toISOString() };
   await writeFile(statusPath, JSON.stringify(entry));
   let previous = [];
   try { previous = JSON.parse(await readFile(logPath, "utf8")); } catch { /* First run. */ }

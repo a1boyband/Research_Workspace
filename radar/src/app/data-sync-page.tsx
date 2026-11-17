@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Upload } from "lucide-react";
 
-type SyncLog = { action: string; state: string; detail: string; at: string };
-type Status = { hasPassword: boolean; logs?: SyncLog[] };
+type ImportStatus = { runId?: string; state: string; detail: string; at: string };
+type Status = { hasPassword: boolean; importStatus?: ImportStatus | null };
 export function DataSyncPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [password, setPassword] = useState("");
@@ -17,12 +17,21 @@ export function DataSyncPage() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const activeImportId = useRef("");
   useEffect(() => {
     let active = true;
+    activeImportId.current = sessionStorage.getItem("radar-active-import") || "";
     const load = async () => {
       try {
         const response = await fetch("/api/v2/data-sync", { cache: "no-store" });
-        if (response.ok && active) setStatus(await response.json() as Status);
+        if (response.ok && active) {
+          const result = await response.json() as Status;
+          setStatus(result);
+          if (activeImportId.current && result.importStatus?.runId === activeImportId.current) {
+            if (result.importStatus.state === "success") { sessionStorage.removeItem("radar-active-import"); activeImportId.current = ""; window.location.reload(); }
+            else if (result.importStatus.state === "error") { sessionStorage.removeItem("radar-active-import"); activeImportId.current = ""; }
+          }
+        }
       } catch { /* Import may be restarting the service. */ }
     };
     void load();
@@ -48,6 +57,7 @@ export function DataSyncPage() {
       if (action === "import") {
         if (!file) throw new Error("请选择 .rds 文件");
         if (importPassword.length < 12) throw new Error("请输入导出时使用的密码（至少 12 个字符）");
+        setStatus(old => ({ hasPassword: old?.hasPassword || false, importStatus: { state: "queued", detail: "正在提交导入文件", at: new Date().toISOString() } }));
         const form = new FormData();
         form.set("action", "import"); form.set("file", file); form.set("password", importPassword); form.set("confirm", confirmed ? "yes" : "no");
         response = await fetch("/api/v2/data-sync", { method: "POST", body: form });
@@ -64,13 +74,18 @@ export function DataSyncPage() {
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
         setMessage("加密数据文件已下载。请自行决定如何将文件传到另一台电脑。");
       } else {
-        const result = await response.json() as { message?: string };
+        const result = await response.json() as { message?: string; runId?: string };
         setMessage(result.message || "密码已保存");
+        if (action === "import" && result.runId) { activeImportId.current = result.runId; sessionStorage.setItem("radar-active-import", result.runId); }
         if (action === "configure") setStatus((old) => old ? { ...old, hasPassword: true } : { hasPassword: true });
       }
       if (action === "import") { setImportPassword(""); setShowImportPassword(false); }
       else { setPassword(""); setEditingExportPassword(false); setShowExportPassword(false); }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "操作失败";
+      setError(detail);
+      if (action === "import" && !activeImportId.current) setStatus(old => ({ hasPassword: old?.hasPassword || false, importStatus: { state: "error", detail, at: new Date().toISOString() } }));
+    }
     finally { setBusy(""); }
   };
   return <section className="panel v2-panel data-sync-page">
@@ -102,13 +117,13 @@ export function DataSyncPage() {
         </div>
       </div>
       <label className="data-sync-force"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />确认用所选文件覆盖本机现有数据</label>
-      <button type="button" className="app-update-button" disabled={Boolean(busy) || !file || !confirmed || importPassword.length < 12} onClick={() => void submit("import")}>{busy === "import" ? "导入中" : "导入数据"}</button>
+      <button type="button" className="app-update-button" disabled={Boolean(busy) || ["queued", "running"].includes(status?.importStatus?.state || "") || !file || !confirmed || importPassword.length < 12} onClick={() => void submit("import")}>{busy === "import" || ["queued", "running"].includes(status?.importStatus?.state || "") ? "导入中" : "导入数据"}</button>
     </div>
-    <div className="data-sync-card"><h3>导入导出日志</h3>
+    <div className="data-sync-card"><h3>导入日志</h3>
       {error && <p className="notice error-banner" role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
-      {!status?.logs?.length && <p>暂无日志</p>}
-      {status?.logs?.map((entry, index) => <div key={`${entry.at}-${index}`} className="data-sync-log-entry"><strong>{entry.action === "import" ? "导入" : "导出"} · {entry.state === "success" ? "成功" : entry.state === "error" ? "失败" : "进行中"}</strong><time>{new Date(entry.at).toLocaleString("zh-CN")}</time><pre>{entry.detail}</pre></div>)}
+      {!status?.importStatus && <p>暂无导入记录</p>}
+      {status?.importStatus && <div className="data-sync-log-entry"><strong>导入 · {status.importStatus.state === "success" ? "成功" : status.importStatus.state === "error" ? "失败" : "进行中"}</strong><time>{new Date(status.importStatus.at).toLocaleString("zh-CN")}</time><pre>{status.importStatus.detail}</pre></div>}
     </div>
   </section>;
 }

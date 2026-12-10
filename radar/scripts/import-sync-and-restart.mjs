@@ -17,6 +17,7 @@ const status = async (state, detail) => {
   await writeFile(logPath, JSON.stringify([entry, ...previous].slice(0, 100)));
 };
 await new Promise((done) => setTimeout(done, 1500));
+let importError = "";
 try {
   await status("running", "正在停止服务并导入数据");
   await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("stop-radar.ps1")], { cwd: root, windowsHide: true });
@@ -32,15 +33,24 @@ try {
     config.passwordCipher = [iv, cipher.getAuthTag(), data].map((part) => part.toString("base64url")).join(".");
     await writeFile(configPath, JSON.stringify(config));
   } catch { /* Import itself succeeded; password can be entered again. */ }
-  await status("success", "数据已导入，正在重启服务");
+  await status("running", "数据已导入，正在重启服务");
 } catch (error) {
   const detail = [error?.stderr, error?.stdout, error?.message].filter(Boolean).join("\n");
-  await status("error", detail.slice(0, 3000) || "导入失败");
+  importError = detail.slice(0, 3000) || "导入失败";
+}
+
+try {
+  await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("start-radar.ps1"), "-NoBrowser"], { cwd: root, windowsHide: true });
+} catch (error) {
+  const detail = error instanceof Error ? error.message.slice(0, 300) : "未知错误";
+  importError = importError
+    ? `${importError}\n服务重启失败：${detail}`
+    : `数据已导入，但服务重启失败：${detail}`;
 } finally {
-  if (process.env.RADAR_SYNC_FILE) await rm(process.env.RADAR_SYNC_FILE, { force: true });
-  try {
-    await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script("start-radar.ps1"), "-NoBrowser"], { cwd: root, windowsHide: true });
-  } catch (error) {
-    await status("error", `服务重启失败：${error instanceof Error ? error.message.slice(0, 300) : "未知错误"}`);
+  if (process.env.RADAR_SYNC_FILE) {
+    await rm(process.env.RADAR_SYNC_FILE, { force: true }).catch(error => {
+      console.error("清理导入文件失败", error);
+    });
   }
 }
+await status(importError ? "error" : "success", importError || "数据已导入，服务已重启");

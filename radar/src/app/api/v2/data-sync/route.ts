@@ -44,7 +44,11 @@ export async function GET(request: Request) {
   try {
     checkAccess(request);
     const value = await config();
-    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus: await readJson(statusPath) }, { headers: { "Cache-Control": "no-store" } });
+    const importStatus = await readJson(statusPath);
+    if (importStatus?.state === "success" && importStatus.detail === "数据已导入，正在重启服务") {
+      importStatus.detail = "数据已导入";
+    }
+    return Response.json({ hasPassword: Boolean(value.passwordCipher), importStatus }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return failure(error); }
 }
 

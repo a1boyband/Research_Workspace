@@ -4484,6 +4484,7 @@
 .saas-shell .data-sync-fields input { min-height: 38px; padding: 8px 10px; border: 1px solid var(--app-line); border-radius: 8px; font: inherit; }
 .saas-shell .data-sync-password-control { position: relative; width: 100%; }
 .saas-shell .data-sync-password-control input { width: 100%; padding-right: 46px; }
+.saas-shell .data-sync-password-control input::-ms-reveal { display: none; }
 .saas-shell .data-sync-password-control button { position: absolute; top: 50%; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 7px; background: transparent; color: #4d675e; cursor: pointer; }
 .saas-shell .data-sync-password-control button:hover { background: #eaf5f0; color: #17634e; }
 .saas-shell .data-sync-password-control button:focus-visible { outline: 2px solid #267861; outline-offset: 2px; }

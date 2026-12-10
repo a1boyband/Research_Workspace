@@ -12,16 +12,21 @@ import { observeHeatResize } from "./heat-resize";
 type Kind="industry"|"stock";
 type Area="float"|"turnover"|"equal";
 type Item={code:string;name:string;group:string;value:number;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null};
-type Result={items:Item[];total:number;failed:number;errorPreview:string[];fetchedAt:string;start:string;end:string};
+type Result={items:Item[];total:number;failed:number;errorPreview:string[];fetchedAt:string;start:string|null;end:string|null};
 const periods:[HeatPeriod,string][]=[["day","日"],["week","周"],["month","月"],["quarter","季"],["year","年"]];
 const metrics:[HeatMetric,string][]=[["change","涨跌幅"],["flow","资金流入/流出"]];
 const money=(n:number|null)=>n===null?"暂无数据":`${(n/1e8).toFixed(2)} 亿元`;
 const label=(x:Item,m:HeatMetric)=>m==="change"?(x.change===null?"暂无数据":`${x.change>0?"+":""}${x.change.toFixed(2)}%`):`${x.value>0?"+":""}${money(x.value)}`;
-function useHeat(kind:Kind,period:HeatPeriod,metric:HeatMetric,refresh:number,sector="",top=120,category="industry"){
+function heatQuery(kind:Kind,period:HeatPeriod,metric:HeatMetric,sector:string,category:string){
+ const q=new URLSearchParams({kind,period,metric,top:kind==="industry"?"200":"240",category});
+ if(sector)q.set("sector",sector);
+ return q;
+}
+function useHeat(kind:Kind,period:HeatPeriod,metric:HeatMetric,refresh:number,sector="",category="industry"){
  const [data,setData]=useState<Result|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState("");
- useEffect(()=>{const c=new AbortController();setLoading(true);setError("");setData(null);const q=new URLSearchParams({kind,period,metric,refresh:String(refresh),top:String(top),category});if(sector)q.set("sector",sector);
+ useEffect(()=>{const c=new AbortController();setLoading(true);setError("");const q=heatQuery(kind,period,metric,sector,category);q.set("local","1");
  loadHeatResult<Result>(q,refresh).then(value=>{if(!c.signal.aborted)setData(value);}).catch(e=>{if(!c.signal.aborted)setError(String(e));}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
- return()=>c.abort();},[kind,period,metric,refresh,sector,top,category]);return {data,loading,error};
+ return()=>c.abort();},[kind,period,metric,refresh,sector,category]);return {data,loading,error};
 }
 export function HeatChart({items,kind,metric,area,onSelect,showFloatCap=false}:{items:Item[];kind:Kind;metric:HeatMetric;area:Area;onSelect:(x:Item)=>void;showFloatCap?:boolean}){
  const host=useRef<HTMLDivElement>(null),select=useRef(onSelect),instance=useRef<import("echarts").ECharts|undefined>(undefined);select.current=onSelect;
@@ -64,20 +69,37 @@ function FlowChart({item,kind,period,onPeriodChange,refresh}:{item:Item;kind:Kin
 export function CapitalFlowPage(){
  const [metric,setMetric]=useState<HeatMetric>("change"),[industryPeriod,setIndustryPeriod]=useState<HeatPeriod>("week"),[stockPeriod,setStockPeriod]=useState<HeatPeriod>("week"),[stockMatrixPeriod,setStockMatrixPeriod]=useState<HeatPeriod>("week"),[matrixPeriod,setMatrixPeriod]=useState<MatrixPeriod>("week"),[industrySide,setIndustrySide]=useState<"up"|"down">("up");
  const [area,setArea]=useState<Area>("float"),[category,setCategory]=useState("industry"),[top,setTop]=useState(20),[sector,setSector]=useState<Item|null>(null),[stock,setStock]=useState<Item|null>(null),[refresh,setRefresh]=useState(0);
- const industry=useHeat("industry",industryPeriod,metric,refresh,"",200,category),stocks=useHeat("stock",stockPeriod,metric,refresh,sector?.code||"",240,category);
+ const [updating,setUpdating]=useState(false),[updateStatus,setUpdateStatus]=useState("");
+ const updatePending=useRef(false);
+ const industry=useHeat("industry",industryPeriod,metric,refresh,"",category),stocks=useHeat("stock",stockPeriod,metric,refresh,sector?.code||"",category);
  const ii=useMemo(()=>rankHeatmapSides(industry.data?.items||[],x=>x.value,top),[industry.data,top]);
  const si=useMemo(()=>rankHeatmapSides(stocks.data?.items||[],x=>x.value,top),[stocks.data,top]);
  const [industryUp,industryDown]=useMemo(()=>[ii.filter(x=>x.value>0),ii.filter(x=>x.value<0)],[ii]);
  const [stockUp,stockDown]=useMemo(()=>[si.filter(x=>x.value>0),si.filter(x=>x.value<0)],[si]);
  const changePeriod=(p:HeatPeriod)=>{setIndustryPeriod(p);setStockPeriod(p);setStockMatrixPeriod(p);setMatrixPeriod(p);};
  const changeStockPeriod=(p:HeatPeriod)=>{setStockPeriod(p);setStockMatrixPeriod(p);};
- // The rotation matrix is replaced by a sector chart after selection; keep its archive current on manual refresh.
- useEffect(()=>{if(!sector||!refresh||!industry.data?.items.length)return;const c=new AbortController();const codes=[...industry.data.items].sort((a,b)=>(b.turnover||0)-(a.turnover||0)).slice(0,40).map(x=>x.code);let cursor=0;void Promise.all(Array.from({length:Math.min(6,codes.length)},async()=>{while(cursor<codes.length&&!c.signal.aborted){const code=codes[cursor++];try{await loadHeatTrend("industry",code,refresh);}catch{/* The visible quote update reports its own errors. */}}}));return()=>c.abort();},[sector?.code,refresh,industry.data]);
+ const update=async()=>{
+  if(updatePending.current)return;
+  updatePending.current=true;setUpdating(true);setUpdateStatus("");
+  const requestedAt=Date.now();
+  const results=await Promise.allSettled([
+    heatQuery("industry",industryPeriod,metric,"",category),
+    heatQuery("stock",stockPeriod,metric,sector?.code||"",category),
+  ].map(query=>{
+    query.set("refresh",String(requestedAt));
+    return loadHeatResult<Result>(query,requestedAt);
+  }));
+  const failed=results.filter(result=>result.status==="rejected").length;
+  const incomplete=results.some(result=>result.status==="fulfilled"&&result.value.failed>0);
+  if(failed||incomplete)setUpdateStatus(failed===results.length?"更新失败，继续显示本机数据。":"部分行情未能更新，请查看当前统计区间。");
+  setRefresh(Date.now());setUpdating(false);updatePending.current=false;
+ };
  const panels=[{key:"industry",kind:"industry" as const,title:"产业指数",items:industrySide==="up"?industryUp:industryDown,result:industry},{key:"stock",kind:"stock" as const,title:"个股",items:industrySide==="up"?stockUp:stockDown,result:stocks}];
  return <section className="panel market-treemap-page">
- <div className="panel-title"><div><h2>市场热力图 · Market Heatmap</h2><p>产业与个股双图联动，观察价格强弱和主力资金净流向。</p></div><button type="button" className="app-update-button" disabled={industry.loading||stocks.loading} onClick={()=>setRefresh(Date.now())}><RefreshCw size={15}/> {industry.loading||stocks.loading?"更新中":"更新数据"}</button></div>
+ <div className="panel-title"><div><h2>市场热力图 · Market Heatmap</h2><p>产业与个股双图联动，观察价格强弱和主力资金净流向。</p></div><button type="button" className="app-update-button" disabled={updating} onClick={()=>void update()}><RefreshCw size={15} aria-hidden="true"/> {updating?"更新中":"更新数据"}</button></div>
+ {updateStatus&&<p role="status">{updateStatus}</p>}
  <div className="market-heat-toolbar"><div className="market-heat-row"><span>指标</span><Choice name="指标" options={metrics} value={metric} onChange={setMetric}/><label>产业分类 <select value={category} onChange={e=>{setCategory(e.target.value);setSector(null);setStock(null);}}><option value="industry">东方财富行业板块</option><option value="concept">东方财富概念板块</option></select></label><label>矩形面积 <select value={area} onChange={e=>setArea(e.target.value as Area)}><option value="float">流通市值</option><option value="turnover">成交额</option><option value="equal">等面积</option></select></label><label>展示数量 <select value={top} onChange={e=>setTop(Number(e.target.value))}><option value={20}>Top 20</option><option value={40}>Top 40</option><option value={60}>Top 60</option></select></label><button type="button" onClick={()=>{setSector(null);setStock(null);}}>清除选择</button></div></div>
- <div className="market-heat-grid">{panels.map(panel=><article className="market-heat-panel" data-panel={panel.key} key={panel.key}><header><div><h3>{panel.title}</h3>{panel.kind==="stock"&&<p>{sector?`${sector.name}成分股`:"全市场个股"}</p>}</div>{panel.kind==="industry"&&<label className="market-heat-switch">{metric==="change"?"涨幅":"流入"} <input type="checkbox" role="switch" checked={industrySide==="down"} onChange={e=>setIndustrySide(e.target.checked?"down":"up")}/> {metric==="change"?"跌幅":"流出"}</label>}</header><Choice name={panel.kind==="industry"?"产业周期":"个股周期"} options={periods} value={panel.kind==="industry"?industryPeriod:stockPeriod} onChange={panel.kind==="industry"?changePeriod:changeStockPeriod}/><span className="market-heat-date-range" aria-live="polite">{panel.result.data?`统计区间：${panel.result.data.start}${panel.result.data.start===panel.result.data.end?"":` 至 ${panel.result.data.end}`}`:panel.result.loading?"统计区间加载中…":"统计区间未取得"}</span>{panel.result.error&&<p role="alert">{panel.result.error}</p>}<div style={{position:"relative"}}><HeatChart items={panel.items} kind={panel.kind} metric={metric} area={area} onSelect={x=>{if(panel.kind==="industry"){setSector(current=>current?.code===x.code?null:x);setStock(null);}else setStock(current=>current?.code===x.code?null:x);}}/>{(panel.result.loading||panel.items.length===0)&&<p className="market-treemap-loading" style={{position:"absolute",inset:0,margin:0,background:"var(--app-surface)"}}>{panel.result.loading?"正在获取行情…":"当前范围没有对应数据。"}</p>}</div></article>)}{!sector?<RotationMatrixV2 items={industry.data?.items||[]} refresh={refresh} period={matrixPeriod} onPeriodChange={setMatrixPeriod} onSelect={index=>setSector(current=>current?.code===index.code?null:industry.data?.items.find(item=>item.code===index.code)||{...index,group:"行业板块",value:0,change:null,netFlow:null,turnover:null,marketCap:null,floatCap:null})}/>:<FlowChart refresh={refresh} key={sector.code} item={sector} kind="industry" period={matrixPeriod} onPeriodChange={setMatrixPeriod}/>}{stock?<FlowChart refresh={refresh} key={stock.code} item={stock} kind="stock" period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod}/>:<StockRotationMatrix items={stocks.data?.items||[]} period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod} refresh={refresh} onSelect={item=>setStock(stocks.data?.items.find(stockItem=>stockItem.code===item.code)||null)}/> }</div>
+ <div className="market-heat-grid">{panels.map(panel=><article className="market-heat-panel" data-panel={panel.key} key={panel.key}><header><div><h3>{panel.title}</h3>{panel.kind==="stock"&&<p>{sector?`${sector.name}成分股`:"全市场个股"}</p>}</div>{panel.kind==="industry"&&<label className="market-heat-switch">{metric==="change"?"涨幅":"流入"} <input type="checkbox" role="switch" checked={industrySide==="down"} onChange={e=>setIndustrySide(e.target.checked?"down":"up")}/> {metric==="change"?"跌幅":"流出"}</label>}</header><Choice name={panel.kind==="industry"?"产业周期":"个股周期"} options={periods} value={panel.kind==="industry"?industryPeriod:stockPeriod} onChange={panel.kind==="industry"?changePeriod:changeStockPeriod}/><span className="market-heat-date-range" aria-live="polite">{panel.result.data?.start?`统计区间：${panel.result.data.start}${panel.result.data.start===panel.result.data.end?"":` 至 ${panel.result.data.end}`}`:panel.result.loading?"统计区间加载中…":"统计区间未取得"}</span>{panel.result.error&&<p role="alert">{panel.result.error}</p>}<div style={{position:"relative"}}><HeatChart items={panel.items} kind={panel.kind} metric={metric} area={area} onSelect={x=>{if(panel.kind==="industry"){setSector(current=>current?.code===x.code?null:x);setStock(null);}else setStock(current=>current?.code===x.code?null:x);}}/>{(panel.result.loading||panel.items.length===0)&&<p className="market-treemap-loading" style={{position:"absolute",inset:0,margin:0,background:"var(--app-surface)"}}>{panel.result.loading?"正在获取行情…":"当前范围暂无本机数据，可点击「更新数据」。"}</p>}</div></article>)}{!sector?<RotationMatrixV2 items={industry.data?.items||[]} refresh={refresh} period={matrixPeriod} onPeriodChange={setMatrixPeriod} onSelect={index=>setSector(current=>current?.code===index.code?null:industry.data?.items.find(item=>item.code===index.code)||{...index,group:"行业板块",value:0,change:null,netFlow:null,turnover:null,marketCap:null,floatCap:null})}/>:<FlowChart refresh={refresh} key={sector.code} item={sector} kind="industry" period={matrixPeriod} onPeriodChange={setMatrixPeriod}/>}{stock?<FlowChart refresh={refresh} key={stock.code} item={stock} kind="stock" period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod}/>:<StockRotationMatrix items={stocks.data?.items||[]} period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod} refresh={refresh} onSelect={item=>setStock(stocks.data?.items.find(stockItem=>stockItem.code===item.code)||null)}/> }</div>
  </section>;
 }
 

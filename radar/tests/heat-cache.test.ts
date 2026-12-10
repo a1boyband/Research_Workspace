@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HeatCache, HeatQueue } from "../src/lib/v2/heat-cache";
-import { mergeHeatDays, getHeatHistory } from "../src/lib/v2/heat-history";
+import { appendHeatQuote, mergeHeatDays, getHeatHistory, readHeatHistory } from "../src/lib/v2/heat-history";
 import { getStore } from "../src/lib/v2/store";
 import { aggregateHistory } from "../src/lib/v2/market-treemap";
 
@@ -67,4 +67,13 @@ test("history service coalesces chart consumers, persists stock history and refr
   const fallback=await getHeatHistory("0.000001",Date.now());
   assert.equal(requests,6);assert.equal(fallback.flowAvailable,false);
   assert.deepEqual(fallback.points,tree.points);
+  assert.deepEqual(readHeatHistory("0.000001").points,tree.points);
+  await getHeatHistory("0.000001",Date.now(),"2026-11-05");
+  assert.equal(requests,6,"a finished trading day already in the archive needs no network");
+  await getHeatHistory("0.000001",Date.now(),"2026-11-06");
+  assert.equal(requests,8,"a newer trading day still requests the missing observations");
+  const quote={date:"2026-11-06",open:105,close:107,netFlow:12,turnover:800};
+  assert.equal(appendHeatQuote("0.000001",{...quote,date:"2026-11-09"}),null);
+  assert.deepEqual(appendHeatQuote("0.000001",quote)?.points.at(-1),quote);
+  assert.equal(requests,8,"a complete quote advances an up-to-date archive without per-symbol downloads");
 });

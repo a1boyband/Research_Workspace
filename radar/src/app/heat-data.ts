@@ -6,7 +6,7 @@ const responses=new HeatCache<unknown>(value=>(value as {failed?:number}).failed
 const queue=new HeatQueue(4);
 export function loadHeatTrend(kind:"industry"|"stock",code:string,refresh=0):Promise<HeatHistory>{
   return trends.get(`${kind}:${code}`,refresh,()=>queue.run(async()=>{
-    const response=await fetch(`/api/v2/market-treemap/trend?kind=${kind}&code=${code}&matrix=1&refresh=${refresh}`);
+    const response=await fetch(`/api/v2/market-treemap/trend?kind=${kind}&code=${code}&matrix=1&local=1`,{cache:"no-store"});
     const body=await response.json();
     if(!response.ok)throw new Error(body.error||"历史行情获取失败");
     return body;

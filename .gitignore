@@ -1,0 +1,7 @@
+# Local demo production files: videos, screenshots, storyboards and scripts.
+/promo/
+
+# Local dependencies used to render demo media.
+/.demo-tools/
+
+# The publishable demo GIF is kept in docs/demo/radar-demo.gif.

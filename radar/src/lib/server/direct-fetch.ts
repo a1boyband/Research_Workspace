@@ -1,4 +1,5 @@
 import { Agent, ProxyAgent } from "undici";
+import { mxMarketResponse } from "./miaoxiang.mjs";
 import { isPush2Disconnect, Push2RateLimitError, withEastmoneyBudget } from "./eastmoney-gateway.mjs";
 
 // AKShare 1.20.65 recognises numbered push2 subdomains as well.
@@ -51,6 +52,13 @@ async function eastmoneyAttempt(url: string, init: RequestInit) {
  * fresh connection, retry statuses, backoff and push2 disconnect rules. */
 export async function directFetch(url: string, init: RequestInit = {}) {
   const target = new URL(url);
+  // Migrate only exact security identities whose natural-language response can
+  // be validated. Catalogs/board aliases require a separate screening protocol.
+  if (process.env.EM_API_KEY?.trim() && target.protocol === "https:" && eastmoneyHost.test(target.hostname) &&
+      (init.method || "GET").toUpperCase() === "GET" &&
+      /^[01]\.\d{6}$/.test(target.searchParams.get("secid") || "") &&
+      ["/api/qt/stock/get", "/api/qt/stock/kline/get"].includes(target.pathname))
+    return mxMarketResponse(url);
   if (target.protocol !== "https:" || !eastmoneyHost.test(target.hostname) || (init.method || "GET").toUpperCase() !== "GET")
     return fetch(url, { ...init, dispatcher: directDispatcher } as RequestInit);
   const key = akshareEastmoneyUrl(url);

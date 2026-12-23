@@ -17,11 +17,18 @@ async function eastMoney(start:string,end:string,index:typeof indices[IndexCode]
   const bars=normalizeIndexBars(rows);if(!bars.length)throw new Error("没有有效日K数据");return bars;
 }
 async function tencent(start:string,end:string,index:typeof indices[IndexCode]):Promise<IndexBar[]>{
-  const url=new URL("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get");
-  url.searchParams.set("param",`${index.tencent},day,${start},${end},1500,qfq`);
-  const response=await fetch(url,{signal:AbortSignal.timeout(12000),cache:"no-store"});
-  if(!response.ok)throw new Error(`HTTP ${response.status}`);
-  const bars=parseTencentIndex(await response.json(),index.tencent);if(!bars.length)throw new Error("没有有效日K数据");return bars;
+  const bars:IndexBar[]=[];
+  const last=Date.parse(`${end}T00:00:00Z`);
+  for(let cursor=Date.parse(`${start}T00:00:00Z`);cursor<=last;cursor+=365*4*86400000){
+    const firstDate=new Date(cursor).toISOString().slice(0,10);
+    const lastDate=new Date(Math.min(last,cursor+(365*4-1)*86400000)).toISOString().slice(0,10);
+    const url=new URL("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get");
+    url.searchParams.set("param",`${index.tencent},day,${firstDate},${lastDate},1500,qfq`);
+    const response=await fetch(url,{signal:AbortSignal.timeout(12000),cache:"no-store"});
+    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    bars.push(...parseTencentIndex(await response.json(),index.tencent).filter(bar=>bar.date>=firstDate&&bar.date<=lastDate));
+  }
+  if(!bars.length)throw new Error("没有有效日K数据");return normalizeIndexBars(bars);
 }
 export async function GET(request:Request){
   try{checkAccess(request);const query=new URL(request.url).searchParams;
@@ -36,10 +43,10 @@ export async function GET(request:Request){
       const saved=db.prepare("SELECT bars_json,source FROM market_index_cache WHERE code=?").get(code) as {bars_json:string;source:string}|undefined;
       return Response.json({bars:saved?JSON.parse(saved.bars_json) as IndexBar[]:[],source:saved?.source||null,code},{headers:{"Cache-Control":"no-store"}});
     }
-    let bars:IndexBar[];let source="东方财富";let eastError="";
-    try{bars=await eastMoney(start,end,index);}catch(error){eastError=error instanceof Error?error.message:String(error);
-      try{bars=await tencent(start,end,index);source="腾讯";}catch(fallback){const second=fallback instanceof Error?fallback.message:String(fallback);throw new Error(`东财：${eastError}；腾讯：${second}`);}}
+    let bars:IndexBar[];let source="腾讯";let fallbackReason="";
+    try{bars=await tencent(start,end,index);}catch(error){fallbackReason=error instanceof Error?error.message:String(error);
+      try{bars=await eastMoney(start,end,index);source=process.env.EM_API_KEY?.trim()?"东方财富妙想":"东方财富";}catch(fallback){const second=fallback instanceof Error?fallback.message:String(fallback);throw new Error(`腾讯：${fallbackReason}；东财：${second}`);}}
     db.prepare("INSERT INTO market_index_cache VALUES(?,?,?,?) ON CONFLICT(code) DO UPDATE SET bars_json=excluded.bars_json,source=excluded.source,fetched_at=excluded.fetched_at").run(code,JSON.stringify(bars),source,new Date().toISOString());
-    return Response.json({bars,source,code,fallbackReason:eastError||null},{headers:{"Cache-Control":"no-store"}});
+    return Response.json({bars,source,code,fallbackReason:fallbackReason||null},{headers:{"Cache-Control":"no-store"}});
   }catch(error){return Response.json({error:error instanceof Error?error.message:String(error)},{status:400});}
 }

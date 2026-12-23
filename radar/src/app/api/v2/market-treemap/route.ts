@@ -4,10 +4,11 @@ import { HeatCache, heatRefresh } from "@/lib/v2/heat-cache";
 import { getStore } from "@/lib/v2/store";
 import { chinaToday } from "@/lib/v2/overview-date";
 import { aggregateHistory, dedupeEquivalentSectors, periodStart, type HeatMetric, type HeatPeriod } from "@/lib/v2/market-treemap";
+import { westockEnabled, westockMarketOverview, westockSectorConstituents, westockSectorRanking, westockStockSnapshot } from "@/lib/server/westock";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-type Raw = { f12:string; f13:number; f14:string; f2?:number; f3:number; f6:number; f17?:number; f20:number; f21?:number; f62:number; f100?:string; f124?:number };
+type Raw = { f12:string; f13:number; f14:string; f2?:number; f3:number; f6:number; f17?:number; f20:number; f21?:number; f62:number; f100?:string; f124?:number; flowSource?:string };
 const quoteFields="f12,f13,f14,f2,f3,f6,f17,f20,f21,f62,f100,f124";
 type DailyResult = {items:Record<string,unknown>[];marketDate:string|null;[key:string]:unknown};
 const results=new HeatCache<unknown>(value=>(value as {failed?:number}).failed?30_000:900_000,150);
@@ -27,7 +28,26 @@ function saveDailySnapshot(key:string,result:DailyResult){
   const db=getStore();db.exec("CREATE TABLE IF NOT EXISTS market_heat_daily_snapshots (scope TEXT NOT NULL, trade_date TEXT NOT NULL, payload TEXT NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY(scope,trade_date))");
   db.prepare("INSERT INTO market_heat_daily_snapshots VALUES(?,?,?,?) ON CONFLICT(scope,trade_date) DO UPDATE SET payload=excluded.payload,saved_at=excluded.saved_at").run(key,result.marketDate,JSON.stringify(result),Date.now());
 }
-async function catalog(kind:"industry"|"stock",sector:string,limit:number,category:string,period:HeatPeriod,metric:HeatMetric,refresh:number,minFloatCap=0) {
+async function catalog(kind:"industry"|"stock",sector:string,limit:number,category:string,period:HeatPeriod,metric:HeatMetric,refresh:number,minFloatCap=0):Promise<Raw[]> {
+  if(kind==="industry"&&category.startsWith("tencent-")){
+    const [ranking,overview]=await Promise.all([westockSectorRanking(category==="tencent-concept"?"concept":"industry"),westockMarketOverview()]);
+    const stamp=Date.parse(`${overview.date}T15:00:00+08:00`)/1000;
+    const selected=period==="day"?ranking:[...ranking].sort((a,b)=>(b.turnover??0)-(a.turnover??0)).slice(0,limit);
+    return selected.map(row=>({f12:row.code,f13:90,f14:row.name,f3:row.change??NaN,f62:row.netFlow??NaN,f6:row.turnover??NaN,f20:NaN,f124:stamp}));
+  }
+  if(kind==="stock"&&sector.startsWith("pt")){
+    const members=await westockSectorConstituents(sector);
+    const quotes:Raw[]=[];
+    for(const member of members){
+      const row=await getHeatHistory(`${member.code.startsWith("sh")?1:0}.${member.code.slice(2)}`,refresh);
+      if(row.source!=="腾讯自选股"||!row.priceAvailable||!row.flowAvailable)throw new Error(`${member.name} 腾讯历史数据不完整`);
+      const latest=row.points.at(-1),prior=row.points.at(-2);
+      if(!latest?.close)continue;
+      const change=prior?.close?(latest.close/prior.close-1)*100:NaN;
+      quotes.push({f12:member.code.slice(2),f13:member.code.startsWith("sh")?1:0,f14:member.name,f3:change,f62:latest.netFlow??NaN,f6:latest.turnover??NaN,f20:NaN,f2:latest.close,f124:Date.parse(`${latest.date}T15:00:00+08:00`)/1000});
+    }
+    return quotes;
+  }
   if(period==="day"){
     const fetchSide=async(po:string)=>{
       const url=new URL("https://push2.eastmoney.com/api/qt/clist/get");
@@ -45,7 +65,15 @@ async function catalog(kind:"industry"|"stock",sector:string,limit:number,catego
       return accepted;
     };
     const [gains,losses]=await Promise.all([fetchSide("1"),fetchSide("0")]);
-    return [...new Map([...gains,...losses].map(row=>[row.f12,row])).values()];
+    const result=[...new Map([...gains,...losses].map(row=>[row.f12,row])).values()];
+    const date=quoteDate(result);
+    if(kind==="stock"&&westockEnabled()&&date){
+      try {
+        const funds=await westockStockSnapshot(result.map(row=>`${row.f13===1?"sh":"sz"}${row.f12}`),date);
+        return result.map(row=>({...row,f62:funds.get(`${row.f13===1?"sh":"sz"}${row.f12}`)??NaN,flowSource:"腾讯自选股"}));
+      } catch { return result.map(row=>({...row,flowSource:"东方财富"})); }
+    }
+    return result;
   }
   const rows:Raw[]=[];
   for(let page=1;rows.length<limit;page++){
@@ -86,12 +114,12 @@ function datedQuote(row:Raw,date:string|null):HeatDay|undefined{
   return {date,open:Number(row.f17)>0?Number(row.f17):null,close:Number(row.f2),netFlow:flow,turnover:Number(row.f6),provisional:chinaClock.format(new Date(row.f124*1000))<"15:00"};
 }
 async function history(secid:string,start:string,end:string,refresh:number,local:boolean,through?:string,quote?:HeatDay) {
-  const {points,priceAvailable,flowAvailable}=local?readHeatHistory(secid):
+  const {points,priceAvailable,flowAvailable,source}=local?readHeatHistory(secid):
     (quote&&appendHeatQuote(secid,quote))||await getHeatHistory(secid,refresh,through);
   const values=aggregateHistory(
     points.filter(p=>p.close!==null).map(p=>`${p.date},${p.open??""},${p.close}`),
     points.filter(p=>p.netFlow!==null).map(p=>`${p.date},${p.netFlow}`),start,end);
-  return {...values,incomplete:!priceAvailable||!flowAvailable};
+  return {...values,incomplete:!priceAvailable||!flowAvailable,source};
 }
 async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMetric,sector:string,limit:number,category:string,refresh:number,minFloatCap=0,local=false) {
   const scope=`${kind}:${sector}:${category}:${minFloatCap}`;
@@ -103,11 +131,13 @@ async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMet
   const end=marketDate||today;
   const start=periodStart(period,end),items:Record<string,unknown>[]=[],errors:string[]=[];let cursor=0;
   await Promise.all(Array.from({length:period==="day"?1:12},async()=>{
-    while(cursor<rows.length){const row=rows[cursor++];let change=Number.isFinite(Number(row.f3))?Number(row.f3):null;
-      let netFlow=Number.isFinite(Number(row.f62))?Number(row.f62):null;
+    while(cursor<rows.length){const row=rows[cursor++];let change=row.f3!=null&&Number.isFinite(Number(row.f3))?Number(row.f3):null;
+      let netFlow=row.f62!=null&&Number.isFinite(Number(row.f62))?Number(row.f62):null;
+      if(period==="day"&&row.flowSource==="腾讯自选股"&&netFlow===null)errors.push(`${row.f14}: 腾讯资金快照未取得`);
       const rowDate=Number(row.f124)>0?chinaDate(Number(row.f124)):marketDate;
       if(period!=="day")try{
         const values=await history(`${kind==="industry"?90:row.f13}.${row.f12}`,start,end,refresh,local,rowDate&&rowDate<today?rowDate:undefined,rowDate&&rowDate<=today?datedQuote(row,rowDate):undefined);
+        if(kind==="stock"&&westockEnabled()&&values.source!=="腾讯自选股"){errors.push(`${row.f14}: 尚无腾讯历史资金数据`);continue;}
         ({change,netFlow}=values);
         if(!local&&values.incomplete)errors.push(`${row.f14}: 价格或资金历史未能更新`);
       }
@@ -117,15 +147,17 @@ async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMet
       items.push({code:row.f12,name:row.f14,group:kind==="stock"?row.f100||"其他":"行业板块",value,change,netFlow,turnover:Number(row.f6)||null,marketCap:Number(row.f20)||null,floatCap:Number(row.f21)||null});
     }
   }));
-  return {items:kind==="industry"?dedupeEquivalentSectors(items as {name:string;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null}[]):items,kind,period,metric,start,end,marketDate,total:rows.length,failed:errors.length,errorPreview:errors.slice(0,3),fetchedAt:new Date().toISOString()};
+  const tencent=kind==="industry"?category.startsWith("tencent-"):sector.startsWith("pt");
+  return {items:kind==="industry"&&!tencent?dedupeEquivalentSectors(items as {name:string;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null}[]):items,kind,period,metric,start,end,marketDate,total:rows.length,failed:errors.length,errorPreview:errors.slice(0,3),fetchedAt:new Date().toISOString(),source:tencent?"腾讯自选股":kind==="stock"&&(period!=="day"&&westockEnabled()||rows.some(row=>row.flowSource==="腾讯自选股"))?"腾讯资金 / 东方财富候选与行情":"东方财富"};
 }
 export async function GET(request:Request) {
   try{checkAccess(request);const q=new URL(request.url).searchParams;
     const kind=q.get("kind")==="stock"?"stock":"industry";
     const period=(["day","week","month","quarter","year"].includes(q.get("period")||"")?q.get("period"):"day") as HeatPeriod;
     const metric=(["change","flow"].includes(q.get("metric")||"")?q.get("metric"):"change") as HeatMetric;
-    const sector=kind==="stock"&&/^BK\d{4}$/.test(q.get("sector")||"")?q.get("sector")!:"";
-    const category=q.get("category")==="concept"?"concept":"industry";
+    const sector=kind==="stock"&&/^(BK\d{4}|pt\d{8})$/.test(q.get("sector")||"")?q.get("sector")!:"";
+    const requested=q.get("category")||"industry";
+    const category=kind==="stock"&&!sector?"industry":requested==="auto"?(westockEnabled()?"tencent-industry":"industry"):(["concept","tencent-industry","tencent-concept"].includes(requested)?requested:"industry");
     const minFloatCap=kind==="stock"&&!sector?Math.max(0,Math.min(100000,Number(q.get("minFloatCap"))||0))*1e8:0;
     const asOf=q.get("asOf")||"";
     if(asOf&&(!/^\d{4}-\d{2}-\d{2}$/.test(asOf)||asOf>chinaToday()))throw new Error("热力图日期无效");

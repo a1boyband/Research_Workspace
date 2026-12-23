@@ -3,6 +3,7 @@ import { assertJobActive } from "../v2/ai-runtime";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
+import { MX_URL } from "../server/miaoxiang.mjs";
 import { askModel, loadProfile } from "../v2/ai";
 import { candidateDecisionSummary, type CandidateLeader } from "../v2/candidate-summary";
 import { buildParticipantTiers } from "../v2/industry-participants";
@@ -62,7 +63,7 @@ async function quoteJson(url: string): Promise<Row> {
 export async function fetchStockQuote(ticker: string): Promise<StockQuote> {
   const urls = stockDataUrls(ticker);
   const [quote, history] = await Promise.all([quoteJson(urls.quoteUrl), quoteJson(urls.historyUrl)]);
-  return parseStockMarketResponse(urls.code, quote, history, urls);
+  return parseStockMarketResponse(urls.code, quote, history, { quoteUrl: MX_URL, historyUrl: MX_URL });
 }
 
 export async function refreshOpportunityQuote(db: DatabaseSync, ticker: string,

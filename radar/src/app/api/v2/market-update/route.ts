@@ -9,6 +9,7 @@ import { getHeatHistory } from "@/lib/v2/heat-history";
 import { GET as indexGet } from "../market-index/route";
 import { GET as heatGet } from "../market-treemap/route";
 import { POST as emotionPost } from "../market-emotion/route";
+import { westockEnabled } from "@/lib/server/westock";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,7 +56,23 @@ async function run(id: string) {
         if (result.failed) throw new Error(`${result.failed} 项历史数据未取得`);
       });
       total += items.length;
-      for (const item of items) await task(`${kind === "industry" ? "产业" : "个股"}资金历史 ${item.code}`, () => getHeatHistory(`${kind === "industry" ? "90" : /^[6]/.test(item.code) ? "1" : "0"}.${item.code}`, Date.now()));
+      for (const item of items) await task(`${kind === "industry" ? "产业" : "个股"}资金历史 ${item.code}`, async()=>{
+        const history=await getHeatHistory(`${kind === "industry" ? "90" : /^[6]/.test(item.code) ? "1" : "0"}.${item.code}`, Date.now());
+        if(!history.priceAvailable||!history.flowAvailable)throw new Error("价格或资金历史未完整更新");
+      });
+    }
+    if(westockEnabled()){
+      total+=1;
+      let sectors:{code:string}[]=[];
+      await task("腾讯行业热力图",async()=>{
+        const result=await routeGet(heatGet,`/api/v2/market-treemap?kind=industry&period=day&metric=change&top=200&category=auto&refresh=${Date.now()}`);
+        sectors=(result.items||[]).slice(0,40);
+      });
+      total+=sectors.length;
+      for(const sector of sectors)await task(`腾讯板块资金历史 ${sector.code}`,async()=>{
+        const history=await getHeatHistory(`90.${sector.code}`,Date.now());
+        if(!history.priceAvailable||!history.flowAvailable)throw new Error("腾讯价格或资金历史未完整更新");
+      });
     }
     await task("市场情绪", async () => {
       const response = await emotionPost(new Request("http://127.0.0.1:3000/api/v2/market-emotion", { method: "POST", headers: { "x-radar-token": process.env.RADAR_ADMIN_TOKEN || "" } }));

@@ -28,8 +28,8 @@ test("Eastmoney GET tries direct first, then the configured proxy", async () => 
     assert.notEqual(calls[0], calls[1]);
     const before = calls.length;
     const pair = await Promise.all([
-      directFetch("https://push2.eastmoney.com/api/qt/stock/get?secid=1.600000"),
-      directFetch("https://push2.eastmoney.com/api/qt/stock/get?secid=1.600000"),
+      directFetch("https://push2.eastmoney.com/api/qt/clist/get?pn=2"),
+      directFetch("https://push2.eastmoney.com/api/qt/clist/get?pn=2"),
     ]);
     assert.deepEqual(pair.map((value) => value.status), [200, 200]);
     assert.equal(calls.length, before + 1, "concurrent identical URLs share one upstream request");

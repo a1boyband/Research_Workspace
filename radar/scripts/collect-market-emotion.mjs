@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { withEastmoneyBudget } from "../src/lib/server/eastmoney-gateway.mjs";
+import { fetchHithinkEmotionPool } from "../src/lib/server/hithink-emotion.mjs";
 import { Agent } from "undici";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -9,7 +10,7 @@ const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai"
 const paths = { limit_up: ["getTopicZTPool", "fbt:asc"], failed_limit: ["getTopicZBPool", "fbt:asc"], limit_down: ["getTopicDTPool", "fund:asc"] };
 
 export function eligible(row) {
-  return /^\d{6}$/.test(String(row?.c || "")) && !/^(4|8|92)/.test(row.c) && !/\bST\b|\*ST/i.test(String(row.n || ""));
+  return /^\d{6}$/.test(String(row?.c || "")) && !/^(4|8|92)/.test(row.c) && !row.isSt && !/\bST\b|\*ST/i.test(String(row.n || ""));
 }
 
 export function clock(value) {
@@ -56,10 +57,19 @@ export async function collect({ dryRun = false, dateValue = today() } = {}) {
   if ([0,6].includes(new Date(`${date}T00:00:00Z`).getUTCDay())) throw new Error("周末不采集");
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   if (date === today() && time < "15:30") throw new Error("请在北京时间 15:30 后运行");
-  const [ups, failed, downs] = await Promise.all([pool("limit_up", ymd), pool("failed_limit", ymd), pool("limit_down", ymd)]);
+  const apiKey = process.env.HITHINK_FINANCE_API_KEY?.trim();
+  const source = apiKey ? "同花顺 · 涨跌停股池" : "东方财富 · 涨停板行情";
+  const kinds = ["limit_up", "failed_limit", "limit_down"];
+  const results = [];
+  if (apiKey) {
+    for (const kind of kinds) results.push((await fetchHithinkEmotionPool(kind, date, { apiKey })).filter(eligible));
+  } else {
+    results.push(...await Promise.all(kinds.map(kind => pool(kind, ymd))));
+  }
+  const [ups, failed, downs] = results;
   if (!ups.length && !failed.length && !downs.length) throw new Error("三个股池均为空，未写入零值");
   const chained = ups.filter(row => Number(row.lbc) >= 2);
-  const summary = { date, limitUp: ups.length, limitDown: downs.length, failedLimit: failed.length, chained: chained.length, maxStreak: Math.max(0,...ups.map(row => Number(row.lbc) || 0)) || null, collectedAt: now.toISOString() };
+  const summary = { date, limitUp: ups.length, limitDown: downs.length, failedLimit: failed.length, chained: chained.length, maxStreak: Math.max(0,...ups.map(row => Number(row.lbc) || 0)) || null, collectedAt: now.toISOString(), source };
   if (dryRun) return summary;
   const db = new DatabaseSync(join(root, "data", "radar-v2.db"));
   try {
@@ -69,11 +79,11 @@ export async function collect({ dryRun = false, dateValue = today() } = {}) {
     db.exec("BEGIN IMMEDIATE");
     try {
       db.prepare(`INSERT INTO market_emotion_days(date,limit_up,limit_down,failed_limit,chained,collected_at,source,max_streak) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(date) DO UPDATE SET limit_up=excluded.limit_up,limit_down=excluded.limit_down,failed_limit=excluded.failed_limit,chained=excluded.chained,collected_at=excluded.collected_at,source=excluded.source,max_streak=excluded.max_streak`)
-        .run(date, ups.length, downs.length, failed.length, chained.length, now.toISOString(), "东方财富 · 涨停板行情", summary.maxStreak);
+        .run(date, ups.length, downs.length, failed.length, chained.length, now.toISOString(), source, summary.maxStreak);
       db.prepare("DELETE FROM market_emotion_stocks WHERE date=?").run(date);
       const insert = db.prepare("INSERT INTO market_emotion_stocks VALUES(?,?,?,?,?,?,?,?)");
       for (const [status, rows] of [["limit_up", ups], ["failed_limit", failed], ["limit_down", downs]])
-        for (const row of rows) insert.run(date, row.c, row.n, status, status === "limit_up" ? (Number(row.lbc) || null) : null, clock(row.fbt), clock(row.lbt), null);
+        for (const row of rows) insert.run(date, row.c, row.n, status, status === "limit_up" ? (Number(row.lbc) || null) : null, row.firstLimitAt ?? clock(row.fbt), row.lastLimitAt ?? clock(row.lbt), row.reason ?? null);
       db.exec("COMMIT");
     } catch (error) { db.exec("ROLLBACK"); throw error; }
   } finally { db.close(); }

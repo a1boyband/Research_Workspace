@@ -2,8 +2,10 @@ import { directFetch } from "../server/direct-fetch";
 import { getStore } from "./store";
 import { HeatCache, HeatQueue } from "./heat-cache";
 import { loadRotationDays } from "./market-rotation-history";
+import { westockCode, westockEnabled, westockFlows, westockPrices } from "../server/westock";
+import { chinaToday } from "./overview-date";
 export type HeatDay={date:string;open:number|null;close:number|null;netFlow:number|null;turnover:number|null;provisional?:boolean};
-export type HeatHistory={points:HeatDay[];fetchedAt:number;priceAvailable:boolean;flowAvailable:boolean;savedHistory:boolean};
+export type HeatHistory={points:HeatDay[];fetchedAt:number;priceAvailable:boolean;flowAvailable:boolean;savedHistory:boolean;source?:string};
 const shared=globalThis as typeof globalThis & {radarHeatService?:{
   queue:HeatQueue; json:HeatCache<unknown>; history:HeatCache<HeatHistory>;
 }};
@@ -36,25 +38,35 @@ export function mergeHeatDays(old:HeatDay[],prices:string[],flows:string[]):Heat
   return [...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
 }
 function validateSecid(secid:string){
-  if(!/^(90\.BK\d{4}|[01]\.\d{6})$/.test(secid))throw new Error("行情代码无效");
+  if(!/^(90\.(?:BK\d{4}|pt\d{8})|[01]\.\d{6})$/.test(secid))throw new Error("行情代码无效");
 }
-export function readHeatHistory(secid:string):HeatHistory {
+const usesWestock=(secid:string)=>Boolean(westockCode(secid)&&(westockEnabled()||secid.startsWith("90.pt")));
+const storageKey=(secid:string)=>usesWestock(secid)?`tencent:${secid}`:secid;
+export function readHeatHistory(secid:string,legacyFallback=true):HeatHistory {
   validateSecid(secid);
   const db=getStore();
   db.exec("CREATE TABLE IF NOT EXISTS market_heat_history (secid TEXT PRIMARY KEY,payload TEXT NOT NULL,fetched_at INTEGER NOT NULL)");
-  const saved=db.prepare("SELECT payload FROM market_heat_history WHERE secid=?").get(secid) as {payload:string}|undefined;
+  const provider=usesWestock(secid);
+  const stmt=db.prepare("SELECT payload FROM market_heat_history WHERE secid=?");
+  let saved=stmt.get(storageKey(secid)) as {payload:string}|undefined;
+  let source=provider?"腾讯自选股":"东方财富";
+  if(!saved&&provider&&legacyFallback&&!secid.startsWith("90.pt")){
+    saved=stmt.get(secid) as {payload:string}|undefined;
+    if(saved)source="东方财富（历史缓存）";
+  }
   const previous=saved?JSON.parse(saved.payload) as HeatHistory:undefined;
-  const archive=secid.startsWith("90.")?loadRotationDays(db,secid.slice(3)):[];
+  const archive=secid.startsWith("90.BK")?loadRotationDays(db,secid.slice(3)):[];
   const byDate=new Map(archive.map(point=>[point.date,{...point,open:null} as HeatDay]));
   for(const point of previous?.points||[]){
     const old=byDate.get(point.date);
     byDate.set(point.date,{...point,close:point.close??old?.close??null,netFlow:point.netFlow??old?.netFlow??null,turnover:point.turnover??old?.turnover??null});
   }
   const points=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
-  return {points,fetchedAt:previous?.fetchedAt||0,priceAvailable:points.some(p=>p.close!==null),flowAvailable:points.some(p=>p.netFlow!==null),savedHistory:points.length>0};
+  return {points,fetchedAt:previous?.fetchedAt||0,priceAvailable:provider?(previous?.priceAvailable??points.some(p=>p.close!==null)):points.some(p=>p.close!==null),flowAvailable:provider?(previous?.flowAvailable??points.some(p=>p.netFlow!==null)):points.some(p=>p.netFlow!==null),savedHistory:points.length>0,source};
 }
 /** A dated quote can advance a continuous archive by one session. */
 export function appendHeatQuote(secid:string,quote:HeatDay):HeatHistory|null {
+  if(usesWestock(secid))return null;
   const previous=readHeatHistory(secid);
   if(quote.close===null||quote.netFlow===null||quote.turnover===null)return null;
   const prior=new Date(`${quote.date}T00:00:00Z`);
@@ -68,14 +80,14 @@ export function appendHeatQuote(secid:string,quote:HeatDay):HeatHistory|null {
   return saveHeatHistory(secid,points,Date.now(),true,true);
 }
 function saveHeatHistory(secid:string,points:HeatDay[],fetchedAt:number,priceAvailable:boolean,flowAvailable:boolean){
-  const result:HeatHistory={points,fetchedAt,priceAvailable,flowAvailable,savedHistory:true};
-  getStore().prepare("INSERT INTO market_heat_history VALUES(?,?,?) ON CONFLICT(secid) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at").run(secid,JSON.stringify(result),fetchedAt);
+  const result:HeatHistory={points,fetchedAt,priceAvailable,flowAvailable,savedHistory:true,source:usesWestock(secid)?"腾讯自选股":"东方财富"};
+  getStore().prepare("INSERT INTO market_heat_history VALUES(?,?,?) ON CONFLICT(secid) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at").run(storageKey(secid),JSON.stringify(result),fetchedAt);
   return result;
 }
 export async function getHeatHistory(secid:string,refresh=0,through?:string):Promise<HeatHistory>{
   validateSecid(secid);
-  return state.history.get(`${secid}:${through||""}`,refresh,async()=>{
-    const previous=readHeatHistory(secid);
+  return state.history.get(`${storageKey(secid)}:${through||""}`,refresh,async()=>{
+    const previous=readHeatHistory(secid,false);
     const old=previous.points;
     if(!through&&!refresh&&Date.now()-previous.fetchedAt<900_000&&previous.priceAvailable&&previous.flowAvailable)return previous;
     const latestPrice=old.findLast(p=>p.close!==null);
@@ -83,6 +95,26 @@ export async function getHeatHistory(secid:string,refresh=0,through?:string):Pro
     const hasPrice=Boolean(through&&old.some(p=>p.date>=through&&!p.provisional&&p.close!==null));
     const hasFlow=Boolean(through&&old.some(p=>p.date>=through&&!p.provisional&&p.netFlow!==null));
     if(hasPrice&&hasFlow)return previous;
+    if(usesWestock(secid)){
+      const code=westockCode(secid)!;
+      const end=chinaToday();
+      const from=new Date(`${end}T00:00:00Z`);from.setUTCFullYear(from.getUTCFullYear()-2);
+      // A complete archive only requires a short overlap for subsequent corrections.
+      if(previous.priceAvailable&&previous.flowAvailable&&latestPrice&&latestFlow){
+        from.setTime(Date.parse((latestPrice.date<latestFlow.date?latestPrice.date:latestFlow.date)+"T00:00:00Z")-7*86400000);
+      }
+      const start=from.toISOString().slice(0,10);
+      const [p,f]=await Promise.allSettled([westockPrices(code,start,end),westockFlows(code,start,end,end)]);
+      const points=mergeHeatDays(readHeatHistory(secid,false).points,p.status==="fulfilled"?p.value:[],f.status==="fulfilled"?f.value:[]);
+      if(!points.length){
+        const fallback=readHeatHistory(secid);
+        if(fallback.points.length)return {...fallback,priceAvailable:false,flowAvailable:false};
+        throw new Error("腾讯价格与资金历史未取得，且无已保存历史");
+      }
+      const pricesOkay=p.status==="fulfilled"&&p.value.length>0;
+      const flowsOkay=f.status==="fulfilled"&&f.value.length>0&&points.filter(point=>point.date>=start&&point.close!==null).every(point=>point.netFlow!==null);
+      return saveHeatHistory(secid,points,Date.now(),pricesOkay,flowsOkay);
+    }
     const started=Date.now(),start=new Date();
     start.setUTCFullYear(start.getUTCFullYear()-2);
     // Refresh an overlap for corrections; recover missing prices with a full window.

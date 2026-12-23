@@ -7,7 +7,7 @@ export async function GET(request:Request){
   try{
     checkAccess(request);
     const q=new URL(request.url).searchParams,kind=q.get("kind"),code=q.get("code")||"";
-    if(kind==="industry"?!/^BK\d{4}$/.test(code):kind==="stock"?!/^\d{6}$/.test(code):true)
+    if(kind==="industry"?!/^(BK\d{4}|pt\d{8})$/.test(code):kind==="stock"?!/^\d{6}$/.test(code):true)
       return Response.json({error:"代码无效"},{status:400});
     const market=kind==="industry"?90:code.startsWith("6")?1:0;
     const secid=`${market}.${code}`;

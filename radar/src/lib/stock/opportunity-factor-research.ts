@@ -70,7 +70,7 @@ export async function analyzeFactorOpportunity(db: DatabaseSync, jobId: string, 
   const previous=factorSnapshot(db).opportunityResults.filter(r=>r.profileId===profileId);
   if(startDateOverride&&benchmarkSelection)for(const index of benchmarkSelection.indices) {
     const cached=db.prepare("SELECT payload_json FROM stock_opportunity_market_cache WHERE cache_key=?")
-      .get(`qfq-price-v1:${index.id}`) as {payload_json:string}|undefined;
+      .get(`tencent-qfq-price-v1:${index.id}`) as {payload_json:string}|undefined;
     const first=cached?(JSON.parse(cached.payload_json) as {bars?:{date:string}[]}).bars?.[0]?.date:null;
     if(first&&startDateOverride<first)throw new StartDateBeforeIndustryError(
       `自定义起始日 ${startDateOverride} 早于产业指数首日 ${first}，请调整起始日`);

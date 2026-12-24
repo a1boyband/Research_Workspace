@@ -480,24 +480,26 @@ async function assessForecastInstitutions(db: DatabaseSync, technology: Row, pro
     institutions = [...new Set([...institutions, ...selected])].slice(0, 3);
     if (institutions.length < 3) throw new Error("AI 未能从预测机构标签中选出 3 家机构");
   }
-  const results: Row[] = [];
-  for (const institution of institutions) {
-    progress(db, jobId, `检索预测机构 ${results.length + 1}/3：${institution}`);
+  let completed = 0;
+  const results = await Promise.all(institutions.map(async (institution): Promise<Row> => {
     try {
       const sources = (await collect(db, profile, [`${name} ${institution} 市场规模 预测 增长 研究报告`.slice(0, 128)], jobId, 3, 3))
         .filter((item) => forecastSourceUrls(institution, [item.url], [item]).length);
-      if (!sources.length) { results.push({ institution, status: "no_result", sourceUrls: [] }); onInstitutionComplete?.(); continue; }
+      if (!sources.length) return { institution, status: "no_result", sourceUrls: [] };
       addCitedEvidence(db, String(technology.id), sources, profile);
       const analysis = await askModel(db, profile, "technology-forecast-institution", `只分析「${institution}」关于「${name}」的本轮检索结果。不得把其他机构的预测混入本机构结果，也不得把整个上游市场当作该技术的市场。用不超过 180 字写该机构的主要预测或判断，说明资料只涉及相邻市场时的口径差异。没有明确数字时 estimate、scope、period 均留空，不编造。sourceUrls 只能取给定 URL；若无该机构相关结果则返回空值。返回 JSON：{"summary":"","estimate":"数字与单位或空","scope":"统计口径或空","period":"预测期间或空","caveat":"","sourceUrls":[]}。\n${evidenceBlock(sources, 3)}`, jobId);
       const sourceUrls = forecastSourceUrls(institution, analysis.sourceUrls, sources);
-      results.push({ institution, status: sourceUrls.length ? "found" : "no_result", summary: analysis.summary,
-        estimate: analysis.estimate, scope: analysis.scope, period: analysis.period, caveat: analysis.caveat, sourceUrls });
+      return { institution, status: sourceUrls.length ? "found" : "no_result", summary: analysis.summary,
+        estimate: analysis.estimate, scope: analysis.scope, period: analysis.period, caveat: analysis.caveat, sourceUrls };
     } catch (error) {
       audit(db, "technology", String(technology.id), "forecast_institution_error", { institution, error: error instanceof Error ? error.message : String(error) });
-      results.push({ institution, status: "error", sourceUrls: [] });
+      return { institution, status: "error", sourceUrls: [] };
+    } finally {
+      completed++;
+      progress(db, jobId, `预测机构分析 ${completed}/${institutions.length} 完成`);
+      onInstitutionComplete?.();
     }
-    onInstitutionComplete?.();
-  }
+  }));
   const stored = applyForecastInstitutionResults(db, String(technology.id), results);
   const market = stored.find((result) => result.status === "found" && forecastEstimateUsable(result));
   if (market) applyCandidateOutlook(db, String(technology.id), { market: { scope: `${market.institution}：${market.scope}`, period: market.period,

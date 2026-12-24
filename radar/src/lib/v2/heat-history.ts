@@ -38,7 +38,7 @@ export function mergeHeatDays(old:HeatDay[],prices:string[],flows:string[]):Heat
   return [...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
 }
 function validateSecid(secid:string){
-  if(!/^(90\.(?:BK\d{4}|pt\d{8})|[01]\.\d{6})$/.test(secid))throw new Error("行情代码无效");
+  if(!/^(90\.(?:pt[0-9A-Z]{8})|[01]\.\d{6})$/.test(secid))throw new Error("行情代码无效");
 }
 const usesWestock=(secid:string)=>Boolean(westockCode(secid)&&(westockEnabled()||secid.startsWith("90.pt")));
 const storageKey=(secid:string)=>usesWestock(secid)?`tencent:${secid}`:secid;
@@ -50,10 +50,6 @@ export function readHeatHistory(secid:string,legacyFallback=true):HeatHistory {
   const stmt=db.prepare("SELECT payload FROM market_heat_history WHERE secid=?");
   let saved=stmt.get(storageKey(secid)) as {payload:string}|undefined;
   let source=provider?"腾讯自选股":"东方财富";
-  if(!saved&&provider&&legacyFallback&&!secid.startsWith("90.pt")){
-    saved=stmt.get(secid) as {payload:string}|undefined;
-    if(saved)source="东方财富（历史缓存）";
-  }
   const previous=saved?JSON.parse(saved.payload) as HeatHistory:undefined;
   const archive=secid.startsWith("90.BK")?loadRotationDays(db,secid.slice(3)):[];
   const byDate=new Map(archive.map(point=>[point.date,{...point,open:null} as HeatDay]));
@@ -84,7 +80,7 @@ function saveHeatHistory(secid:string,points:HeatDay[],fetchedAt:number,priceAva
   getStore().prepare("INSERT INTO market_heat_history VALUES(?,?,?) ON CONFLICT(secid) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at").run(storageKey(secid),JSON.stringify(result),fetchedAt);
   return result;
 }
-export async function getHeatHistory(secid:string,refresh=0,through?:string):Promise<HeatHistory>{
+export async function getHeatHistory(secid:string,refresh=0,through?:string, loaders={prices:westockPrices,flows:westockFlows}):Promise<HeatHistory>{
   validateSecid(secid);
   return state.history.get(`${storageKey(secid)}:${through||""}`,refresh,async()=>{
     const previous=readHeatHistory(secid,false);
@@ -92,6 +88,12 @@ export async function getHeatHistory(secid:string,refresh=0,through?:string):Pro
     if(!through&&!refresh&&Date.now()-previous.fetchedAt<900_000&&previous.priceAvailable&&previous.flowAvailable)return previous;
     const latestPrice=old.findLast(p=>p.close!==null);
     const latestFlow=old.findLast(p=>p.netFlow!==null);
+    // A complete archive fetched after today's close needs no repeated CLI reads.
+    const closedDay=chinaToday();
+    const closeTime=Date.parse(`${closedDay}T16:00:00+08:00`);
+    if(previous.priceAvailable&&previous.flowAvailable&&Date.now()>=closeTime&&previous.fetchedAt>=closeTime&&latestPrice?.date===closedDay&&latestFlow?.date===closedDay&&
+      old.filter(point=>point.close!==null).every(point=>point.netFlow!==null))
+      return {...previous,priceAvailable:true,flowAvailable:true};
     const hasPrice=Boolean(through&&old.some(p=>p.date>=through&&!p.provisional&&p.close!==null));
     const hasFlow=Boolean(through&&old.some(p=>p.date>=through&&!p.provisional&&p.netFlow!==null));
     if(hasPrice&&hasFlow)return previous;
@@ -104,7 +106,7 @@ export async function getHeatHistory(secid:string,refresh=0,through?:string):Pro
         from.setTime(Date.parse((latestPrice.date<latestFlow.date?latestPrice.date:latestFlow.date)+"T00:00:00Z")-7*86400000);
       }
       const start=from.toISOString().slice(0,10);
-      const [p,f]=await Promise.allSettled([westockPrices(code,start,end),westockFlows(code,start,end,end)]);
+      const [p,f]=await Promise.allSettled([loaders.prices(code,start,end),loaders.flows(code,start,end,end)]);
       const points=mergeHeatDays(readHeatHistory(secid,false).points,p.status==="fulfilled"?p.value:[],f.status==="fulfilled"?f.value:[]);
       if(!points.length){
         const fallback=readHeatHistory(secid);

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
 import { requestSignal } from "../v2/ai-runtime";
+import { westockEnabled, westockCode, westockPrices, westockSectorRanking } from "../server/westock";
 
 export class MarketConnectionError extends Error {
   constructor(source: string, cause: unknown) {
@@ -36,22 +37,12 @@ export function existingIndustryBenchmark(db: DatabaseSync, technologyId: string
 /** Resolve genuine concept-index identifiers from the data provider, not model-invented codes. */
 export async function benchmarkCandidates(db: DatabaseSync, technology: string): Promise<IndustryBenchmark[]> {
   factorSchema(db);
-  const cacheKey="concept-index-catalog-v1";
+  const cacheKey="tencent-concept-index-catalog-v1";
   const cached=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
   let items:{f12:string;f14:string}[]=[];
   if(cached&&Date.now()-Date.parse(cached.fetched_at)<86400000)items=JSON.parse(cached.payload_json);
   else {
-    for(let page=1;page<=10;page++) {
-      const url=new URL("https://push2.eastmoney.com/api/qt/clist/get");
-      for(const [k,v] of Object.entries({pn:String(page),pz:"100",po:"1",np:"1",fltt:"2",invt:"2",fid:"f3",fs:"m:90+t:3",fields:"f12,f14"}))url.searchParams.set(k,v);
-      const response=await directFetch(url.toString(),{signal:requestSignal(15000),redirect:"error",cache:"no-store"});
-      if(!response.ok)throw new Error(`指数目录 HTTP ${response.status}`);
-      const body=await response.text();if(body.length>1_000_000)throw new Error("指数目录过大");
-      const data=JSON.parse(body) as {rc?:number;data?:{total:number;diff:{f12:string;f14:string}[]}};
-      if(data.rc!==0||!Array.isArray(data.data?.diff))throw new Error("指数目录无效");
-      items.push(...data.data.diff.filter(v=>/^BK\d{4}$/.test(v.f12)&&typeof v.f14==="string"));
-      if(page*100>=data.data.total)break;
-    }
+    items=(await westockSectorRanking("concept")).map(row=>({f12:row.code,f14:row.name}));
     if(items.length)db.prepare("INSERT INTO stock_opportunity_market_cache VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at")
       .run(cacheKey,JSON.stringify(items),new Date().toISOString());
   }
@@ -62,11 +53,11 @@ export async function benchmarkCandidates(db: DatabaseSync, technology: string):
 export function validateBenchmark(value: unknown): value is IndustryBenchmark {
   if(!value||typeof value!=="object")return false;
   const v=value as IndustryBenchmark;
-  return typeof v.id==="string" && /^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(v.id) &&
+  return typeof v.id==="string" && /^(?:[01]\.\d{6}|90\.(?:pt[0-9A-Z]{8}))$/.test(v.id) &&
     typeof v.name==="string" && v.name.length>0 && v.name.length<100 && typeof v.reason==="string" && v.reason.length>0;
 }
 export function historyUrl(secid: string, end=new Date().toISOString().slice(0,10), begin="19900101", limit=15000) {
-  if(!/^(?:[01]\.\d{6}|90\.BK\d{4})$/.test(secid))throw new Error("行情标识无效");
+  if(!/^(?:[01]\.\d{6}|90\.(?:pt[0-9A-Z]{8}))$/.test(secid))throw new Error("行情标识无效");
   if(!/^\d{8}$/.test(begin)||!Number.isInteger(limit)||limit<1||limit>15000)throw new Error("行情区间无效");
   const url=new URL("https://push2his.eastmoney.com/api/qt/stock/kline/get");
   for(const [key,value] of Object.entries({secid,klt:"101",fqt:"1",beg:begin,end:end.replaceAll("-",""),lmt:String(limit),
@@ -94,12 +85,12 @@ export function factorPointUrls(secid:string,startDate:string,end=new Date().toI
     latestUrl:historyUrl(secid,end,shiftedDate(end,-14).replaceAll("-",""),30)};
 }
 export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceRefresh=false, currentAsOf?:string,
-  startDate?:string):Promise<ReturnType<typeof parseHistory>&{url:string;latestUrl?:string;cacheFallback?:boolean}> {
+  startDate?:string, prices:typeof westockPrices=westockPrices):Promise<ReturnType<typeof parseHistory>&{url:string;latestUrl?:string;cacheFallback?:boolean}> {
   factorSchema(db);
   const pointUrls=startDate?factorPointUrls(secid,startDate):null;
   const url=pointUrls?.baselineUrl||historyUrl(secid);
   // Cache one consistent adjusted series for six hours, never append bars across adjustment bases.
-  const cacheKey=startDate?`qfq-price-points-v1:${secid}:${startDate}`:`qfq-price-v1:${secid}`;
+  const cacheKey=startDate?`tencent-qfq-price-points-v1:${secid}:${startDate}`:`tencent-qfq-price-v1:${secid}`;
   const row=db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?").get(cacheKey) as {payload_json:string;fetched_at:string}|undefined;
   let cached:ReturnType<typeof parseHistory>|null=null;
   if(row)try { cached=JSON.parse(row.payload_json) as ReturnType<typeof parseHistory>; } catch {/* Re-fetch a corrupt cache. */}
@@ -107,6 +98,23 @@ export async function fetchFactorHistory(db: DatabaseSync, secid: string, forceR
   if(!forceRefresh&&cached&&(current||(!currentAsOf&&Date.now()-Date.parse(row!.fetched_at)<6*3600000)))
     return {...cached,url,latestUrl:pointUrls?.latestUrl};
   const fetchParsed=async(requestUrl:string)=>{
+    const symbol=westockCode(secid);
+    if(symbol&&(westockEnabled()||secid.startsWith("90.pt"))){
+      const query=new URL(requestUrl).searchParams;
+      const toDate=(raw:string)=>raw.replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3");
+      const end=toDate(query.get("end")!);
+      const start=toDate(query.get("beg")!);
+      const lower=start==="1990-01-01"?shiftedDate(end,-3653):start;
+      const klines:string[]=[];
+      for(let cursor=lower;cursor<=end;){
+        const last=shiftedDate(cursor,700)<end?shiftedDate(cursor,700):end;
+        klines.push(...await prices(symbol,cursor,last,secid.startsWith("90.")?"nofq":"qfq"));
+        cursor=shiftedDate(last,1);
+      }
+      const catalog=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='industry_index_catalog'").get();
+      const name=catalog&&secid.startsWith("90.")?(db.prepare("SELECT name FROM industry_index_catalog WHERE id=?").get(secid) as {name:string}|undefined)?.name:"";
+      return parseHistory({rc:0,data:{code:secid.split(".")[1],name:name||"",klines}},secid);
+    }
     let response:Response;
     try {response=await directFetch(requestUrl,{signal:requestSignal(25_000),redirect:"error",cache:"no-store"});}
     catch(error){throw new MarketConnectionError(`历史日线 ${secid}`,error);}

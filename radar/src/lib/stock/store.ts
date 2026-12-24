@@ -39,7 +39,7 @@ export function stockSnapshot(db: DatabaseSync) {
   const cachedPrice = db.prepare("SELECT payload_json,fetched_at FROM stock_opportunity_market_cache WHERE cache_key=?");
   for (const ticker of analyzedTickers) {
     const secid=`${ticker.startsWith("6") ? "1" : "0"}.${ticker}`;
-    const cached=cachedPrice.get(`qfq-price-v1:${secid}`) as {payload_json:string;fetched_at:string}|undefined;
+    const cached=cachedPrice.get(`tencent-qfq-price-v1:${secid}`) as {payload_json:string;fetched_at:string}|undefined;
     if (!cached) continue;
     try {
       const history=parse(cached.payload_json, {bars:[] as {date:string;close:number}[]});

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
 import { MX_URL } from "../server/miaoxiang.mjs";
+import { westockEnabled, westockCode, westockPrices } from "../server/westock";
+import { fetchTencentQuotes, fetchTencentAdjustedPrices, TENCENT_QUOTE_URL, TENCENT_KLINE_URL } from "../server/tencent-quote";
 import { askModel, loadProfile } from "../v2/ai";
 import { candidateDecisionSummary, type CandidateLeader } from "../v2/candidate-summary";
 import { buildParticipantTiers } from "../v2/industry-participants";
@@ -62,6 +64,14 @@ async function quoteJson(url: string): Promise<Row> {
 
 export async function fetchStockQuote(ticker: string): Promise<StockQuote> {
   const urls = stockDataUrls(ticker);
+  if(westockEnabled()){
+    const code=westockCode(new URL(urls.quoteUrl).searchParams.get("secid")!)!;
+    const history=new URL(urls.historyUrl);
+    const date=(value:string)=>value.replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3");
+    const [quotes,bars]=await Promise.all([fetchTencentQuotes([code]),fetchTencentAdjustedPrices(code,date(history.searchParams.get("beg")!),date(history.searchParams.get("end")!)).catch(()=>westockPrices(code,date(history.searchParams.get("beg")!),date(history.searchParams.get("end")!),"qfq"))]);
+    const q=quotes[0],scaled=(value:number|null)=>value===null?null:value*100;
+    return parseStockMarketResponse(urls.code,{rc:0,data:{f57:urls.code,f58:q.name,f43:q.price*100,f60:scaled(q.previousClose),f170:scaled(q.change),f116:q.marketCap,f162:scaled(q.pe),f167:scaled(q.pb)}},{rc:0,data:{code:urls.code,klines:bars}},{quoteUrl:`${TENCENT_QUOTE_URL}q=${code}`,historyUrl:TENCENT_KLINE_URL});
+  }
   const [quote, history] = await Promise.all([quoteJson(urls.quoteUrl), quoteJson(urls.historyUrl)]);
   return parseStockMarketResponse(urls.code, quote, history, { quoteUrl: MX_URL, historyUrl: MX_URL });
 }

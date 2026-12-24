@@ -52,6 +52,8 @@ async function eastmoneyAttempt(url: string, init: RequestInit) {
  * fresh connection, retry statuses, backoff and push2 disconnect rules. */
 export async function directFetch(url: string, init: RequestInit = {}) {
   const target = new URL(url);
+  if (target.hostname === "eastmoney.com" || target.hostname.endsWith(".eastmoney.com"))
+    throw new Error("东方财富数据接口已停用，请使用腾讯数据源");
   // Migrate only exact security identities whose natural-language response can
   // be validated. Catalogs/board aliases require a separate screening protocol.
   if (process.env.EM_API_KEY?.trim() && target.protocol === "https:" && eastmoneyHost.test(target.hostname) &&

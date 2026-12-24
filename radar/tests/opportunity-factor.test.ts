@@ -16,14 +16,14 @@ import { akshareEastmoneyUrl } from "../src/lib/server/direct-fetch";
 
 const linkTestIndex=(db:ReturnType<typeof openStore>,technologyId:string)=>{
   industryIndexSchema(db);
-  db.prepare("INSERT OR IGNORE INTO industry_index_catalog VALUES('90.BK0001','测试产业','concept',?)").run(new Date().toISOString());
-  setIndustryIndexLink(db,technologyId,"90.BK0001",true);
+  db.prepare("INSERT OR IGNORE INTO industry_index_catalog VALUES('90.pt00000001','测试产业','concept',?)").run(new Date().toISOString());
+  setIndustryIndexLink(db,technologyId,"90.pt00000001",true);
 };
 
 const today=new Date("2026-10-24T08:00:00Z");
 const days=Array.from({length:20},(_,i)=>`2026-09-${String(i+1).padStart(2,"0")}`);
 const bars=(base:number,last:number):DailyPrice[]=>[...days.map(date=>({date,close:base})),{date:"2026-10-23",close:last}];
-const pricing=()=>priceComparison(bars(10,18),bars(100,115),bars(100,160),"2026-09-21",20,{id:"90.BK0001",name:"测试产业"},[],today);
+const pricing=()=>priceComparison(bars(10,18),bars(100,115),bars(100,160),"2026-09-21",20,{id:"90.pt00000001",name:"测试产业"},[],today);
 const record=(overrides:Partial<FactorRecord>={}):FactorRecord=>({version:FACTOR_VERSION,profileId:"p",technologyId:"t",ticker:"603773",companyName:"测试股份",product:"测试产品",stage:"E",importance:"L1",breadth:80,criticality:75,chainExplanation:"直接解决瓶颈",chainNodes:["工艺"],association:{date:"2026-09-21",description:"研发",sourceUrl:"https://example.com/source",quote:"公司启动测试产品研发"},pricing:pricing(),stageReference:{...neutralStage},gaps:[],sourceUrls:[],updatedAt:today.toISOString(),inputFingerprint:"f",windowDays:20,model:"test",...overrides});
 const settings={...defaultOpportunitySettings("t"),windowDays:20,expectation:80};
 
@@ -72,7 +72,7 @@ test("relative price comparison removes industry co-movement without double subt
 test("industry comparison uses each index's latest available close even when quote dates differ",()=>{
   const comparison=priceComparison(bars(10,18),bars(100,115),[bars(100,160),bars(100,120).map(r=>
     r.date==="2026-10-23"?{...r,date:"2026-10-22"}:r)],"2026-09-21",20,
-    [{id:"90.BK0001",name:"指数一"},{id:"90.BK0002",name:"指数二"}],[],today);
+    [{id:"90.pt00000001",name:"指数一"},{id:"90.BK0002",name:"指数二"}],[],today);
   assert.ok(Math.abs(comparison.industryReturn!-.4)<1e-10);
   assert.deepEqual(comparison.benchmarkAsOfDates,["2026-10-23","2026-10-22"]);
 });
@@ -137,7 +137,7 @@ test("known index start rejects an earlier saved date before paid AI research",a
     saveFactorRecord(db,record({technologyId}));
     saveFactorStartDate(db,"p","2026-09-01");
     db.prepare("INSERT INTO stock_opportunity_market_cache VALUES(?,?,?)")
-      .run("qfq-price-v1:90.BK0001",JSON.stringify({name:"测试产业",bars:[{date:"2026-09-10",close:100}]}),today.toISOString());
+      .run("tencent-qfq-price-v1:90.pt00000001",JSON.stringify({name:"测试产业",bars:[{date:"2026-09-10",close:100}]}),today.toISOString());
     let searched=false;
     await assert.rejects(analyzeFactorOpportunity(db,"job","p",false,[],{collect:async()=>{searched=true;return []}}),
       /自定义起始日 2026-09-01 早于产业指数首日 2026-09-10/);
@@ -285,7 +285,7 @@ test("the mature-industry version bump does not mark V6.5 technology results as 
     saveFactorRecord(db,record({technologyId,inputFingerprint:input.inputFingerprint,
       version:"opportunity-factor-v6.5" as typeof FACTOR_VERSION}));
     assert.equal(stockSnapshot(db).opportunityResults[0].ruleChanged,false);
-    assert.equal(existingIndustryBenchmark(db,technologyId)?.id,"90.BK0001");
+    assert.equal(existingIndustryBenchmark(db,technologyId)?.id,"90.pt00000001");
     db.prepare("UPDATE technologies SET research_mode='mature' WHERE id=?").run(technologyId);
     assert.equal(stockSnapshot(db).opportunityResults[0].ruleChanged,true);
     assert.equal(existingIndustryBenchmark(db,technologyId),null);
@@ -384,8 +384,8 @@ test("end-to-end opportunity research saves and displays results without any fin
     const success=await analyzeFactorOpportunity(db,"test-job","p",false,[],{
       loadProfile:()=>({id:"test",name:"test",baseUrl:"https://example.com",model:"test",taskModel:"test",apiKey:"test"}),
       collect:async()=>[source],
-      askModel:async(_db,_p,_kind,input)=>{prompt=input;return {association:{date:source.date,description:"产品研发",...proof},benchmark:{id:"90.BK0001",name:"测试产业",reason:"产业一致"},products:[{name:"场景 · 核心产品",criticality:null,explanation:"证据不足"}]};},
-      fetchFactorHistory:async(_db,secid,forceRefresh)=>({bars:(assert.equal(forceRefresh,secid!=="1.603773"),secid)==="1.603773"?makeBars(10,18):secid==="1.000300"?makeBars(100,115):makeBars(100,160),name:secid==="90.BK0001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
+      askModel:async(_db,_p,_kind,input)=>{prompt=input;return {association:{date:source.date,description:"产品研发",...proof},benchmark:{id:"90.pt00000001",name:"测试产业",reason:"产业一致"},products:[{name:"场景 · 核心产品",criticality:null,explanation:"证据不足"}]};},
+      fetchFactorHistory:async(_db,secid,forceRefresh)=>({bars:(assert.equal(forceRefresh,secid!=="1.603773"),secid)==="1.603773"?makeBars(10,18):secid==="1.000300"?makeBars(100,115):makeBars(100,160),name:secid==="90.pt00000001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
     });
     assert.equal(success,true);
     assert.match(prompt,/不需要财报/);
@@ -417,7 +417,7 @@ test("mature industry opportunity skips capability AI and uses a two-year price 
       fetchFactorHistory:async(_db,secid,_force,_asOf,startDate)=>{
         if(startDate)requested.push(startDate);
         return {bars:[{date:baseline,close:secid==="1.603773"?10:100},{date:asOf,close:secid==="1.603773"?18:secid==="1.000300"?115:160}],
-          name:secid==="90.BK0001"?"测试产业":"行情",url:`https://example.com/${secid}`};
+          name:secid==="90.pt00000001"?"测试产业":"行情",url:`https://example.com/${secid}`};
       },
     });
     assert.equal(success,true);
@@ -450,7 +450,7 @@ test("a cached stock series covering the saved quote date is reused without anot
   try {
     factorSnapshot(db);
     db.prepare("INSERT INTO stock_opportunity_market_cache(cache_key,payload_json,fetched_at) VALUES(?,?,?)")
-      .run("qfq-price-v1:1.603773",JSON.stringify({name:"测试股份",bars:[{date:"2026-10-27",close:10}]}),"2026-10-20T00:00:00Z");
+      .run("tencent-qfq-price-v1:1.603773",JSON.stringify({name:"测试股份",bars:[{date:"2026-10-27",close:10}]}),"2026-10-20T00:00:00Z");
     const history=await fetchFactorHistory(db,"1.603773",false,"2026-10-27");
     assert.equal(history.bars.at(-1)?.close,10);
   }finally{db.close();}
@@ -461,19 +461,14 @@ test("opportunity point history fetches only two bounded ranges and reuses the c
   const requests:string[]=[];
   const asOf=new Date().toISOString().slice(0,10);
   try {
-    globalThis.fetch=(async(input:RequestInfo|URL)=>{
-      const url=String(input);requests.push(url);
-      const latest=new URL(url).searchParams.get("end")===asOf.replaceAll("-","");
-      const bar=latest?`${asOf},1,20`:`2026-09-15,1,10`;
-      return new Response(JSON.stringify({rc:0,data:{code:"603773",name:"测试股份",klines:[bar]}}));
-    }) as typeof fetch;
-    const first=await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
+    const prices=async(code:string,start:string,end:string)=>{requests.push(`${code}:${start}:${end}`);return [end===asOf?`${asOf},1,20`:"2026-09-15,1,10"];};
+    const first=await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15",prices);
     assert.equal(requests.length,2);
     assert.deepEqual(first.bars.map(bar=>bar.close),[10,20]);
-    assert.equal(akshareEastmoneyUrl(first.latestUrl!),requests[1]);
-    await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15");
+    assert.ok(requests.every(url=>url.startsWith("sh603773:")));
+    await fetchFactorHistory(db,"1.603773",false,asOf,"2026-09-15",prices);
     assert.equal(requests.length,2);
-    assert.equal(db.prepare("SELECT count(*) AS n FROM stock_opportunity_market_cache WHERE cache_key='qfq-price-v1:1.603773'").get()?.n,0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM stock_opportunity_market_cache WHERE cache_key='tencent-qfq-price-v1:1.603773'").get()?.n,0);
   }finally{globalThis.fetch=originalFetch;db.close();}
 });
 test("opportunity research continues on a confirmed company node with no sourced A-K stage",async()=>{
@@ -494,10 +489,10 @@ test("opportunity research continues on a confirmed company node with no sourced
       loadProfile:()=>({id:"test",name:"test",baseUrl:"https://example.com",model:"test",taskModel:"test",apiKey:"test"}),
       collect:async()=>[source],
       askModel:async()=>({association:{date:source.date,description:"产品研发",...proof},
-        benchmark:{id:"90.BK0001",name:"测试产业",reason:"产业一致"},
+        benchmark:{id:"90.pt00000001",name:"测试产业",reason:"产业一致"},
         products:[{name:"核心产品",nodeIds:["node"],criticality:75,explanation:"与核心瓶颈有关",...proof}]}),
       fetchFactorHistory:async(_db,secid)=>({bars:secid==="1.603773"?makeBars(10,18):secid==="1.000300"?makeBars(100,115):makeBars(100,160),
-        name:secid==="90.BK0001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
+        name:secid==="90.pt00000001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
     });
     assert.equal(success,true);
     const result=stockSnapshot(db).opportunityResults[0];
@@ -514,7 +509,7 @@ test("a second stock in the same industry uses the linked index",async()=>{
   try {
     linkTestIndex(db,technologyId);
     saveFactorRecord(db,record({technologyId}));
-    assert.equal(existingIndustryBenchmark(db,technologyId)?.id,"90.BK0001");
+    assert.equal(existingIndustryBenchmark(db,technologyId)?.id,"90.pt00000001");
     db.prepare(`INSERT INTO stock_profiles(id,technology_id,ticker,company_name,quadrant,x,y,factors_json,updated_at)
       VALUES('p2',?,'603774','测试股份二','核心赢家',75,75,'{}',?)`).run(technologyId,today.toISOString());
     const portraitRow=db.prepare("SELECT portrait_json FROM industry_portraits WHERE technology_id=?").get(technologyId) as {portrait_json:string};
@@ -537,11 +532,11 @@ test("a second stock in the same industry uses the linked index",async()=>{
       askModel:async()=>({association:{date:source.date,description:"产品研发",...proof},benchmark:null,
         products:[{name:"场景 · 核心产品",nodeIds:["node"],criticality:75,explanation:"解决瓶颈",...proof}]}),
       fetchFactorHistory:async(_db,secid)=>({bars:secid==="1.603774"?makeBars(10,18):secid==="1.000300"?makeBars(100,115):makeBars(100,160),
-        name:secid==="90.BK0001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
+        name:secid==="90.pt00000001"?"测试产业":"行情",url:`https://example.com/history/${secid}`}),
     });
     assert.equal(saved,true);
     const result=factorSnapshot(db).opportunityResults.find(item=>item.profileId==="p2");
-    assert.equal(result?.pricing?.benchmarkId,"90.BK0001");
+    assert.equal(result?.pricing?.benchmarkId,"90.pt00000001");
     assert.ok(result?.pricing?.industryExcess!=null);
   }finally{db.close();}
 });

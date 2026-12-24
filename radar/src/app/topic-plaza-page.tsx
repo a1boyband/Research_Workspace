@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CircleAlert, RefreshCw, ExternalLink, Rss } from "lucide-react";
+import { RefreshCw, ExternalLink, Rss } from "lucide-react";
 import { AppPagination } from "./app-pagination";
 type Domain = { id: string; name: string };
 type Technology = { id: string; domain_id: string; name: string };
@@ -102,11 +102,7 @@ export function TopicPlazaPage({
       <div className="panel-title">
         <div>
           <h2>
-            话题广场{" "}
-            <span className="app-direct-network-warning">
-              <CircleAlert size={17} />
-              请在网络直连情况下更新
-            </span>
+            话题广场
           </h2>
           <p>
             收录财联社话题，可按关注数或创建时间排序；关注后仅配置本机 RSSHub 路由。

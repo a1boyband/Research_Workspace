@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
 import { requestSignal } from "./ai-runtime";
+import { westockEnabled, westockSectorRanking } from "../server/westock";
 
 export type IndustryIndex = { id: string; name: string; kind: "concept" | "industry"; fetchedAt: string; firstSeenAt?: string };
 export type LinkedIndustryIndex = IndustryIndex & { technologyId: string };
@@ -75,38 +76,14 @@ export function setIndustryIndexLink(db: DatabaseSync, technologyId: string, ind
   else db.prepare("DELETE FROM technology_industry_indices WHERE technology_id=? AND index_id=?").run(technologyId,indexId);
 }
 
-export async function fetchIndustryIndexCatalog(fetcher: typeof directFetch = directFetch) {
-  const all: {id:string;name:string;kind:"concept"|"industry"}[] = [];
-  for (const [kind,type] of [["concept","3"],["industry","2"]] as const) {
-    for (let page=1;page<=100;page++) {
-      const url=new URL("https://push2.eastmoney.com/api/qt/clist/get");
-      for (const [key,value] of Object.entries({pn:String(page),pz:"100",po:"1",np:"1",fltt:"2",invt:"2",fid:"f3",fs:`m:90+t:${type}`,fields:"f12,f14"})) url.searchParams.set(key,value);
-      let text="";
-      for(let attempt=1;attempt<=3;attempt++) {
-        try {
-          const response=await fetcher(url.toString(),{signal:requestSignal(15000),redirect:"error",cache:"no-store"});
-          if (!response.ok) throw new Error(`指数目录 HTTP ${response.status}`);
-          text=await response.text();
-          break;
-        } catch(error) {
-          if(attempt===3)throw error;
-          await new Promise(resolve=>setTimeout(resolve,attempt*500));
-        }
-      }
-      if(text.length>1_000_000) throw new Error("指数目录响应过大");
-      const body=JSON.parse(text) as {rc?:number;data?:{total:number;diff?:{f12:string;f14:string}[]}};
-      if(body.rc!==0||!Array.isArray(body.data?.diff)||!Number.isFinite(body.data.total)) throw new Error("指数目录格式无效");
-      all.push(...body.data.diff.filter(item=>/^BK\d{4}$/.test(item.f12)&&typeof item.f14==="string"&&item.f14.length<100&&!isExcludedIndustryIndex(item.f14,kind))
-        .map(item=>({id:`90.${item.f12}`,name:item.f14,kind})));
-      if(page*100>=body.data.total) break;
-    }
-  }
-  if(!all.length) throw new Error("指数目录为空");
-  return [...new Map(all.map(item=>[item.id,item])).values()];
+export async function fetchIndustryIndexCatalog(fetcher: typeof westockSectorRanking = westockSectorRanking) {
+  return (await Promise.all((["concept","industry"] as const).map(async kind =>
+    (await fetcher(kind)).filter(row=>!isExcludedIndustryIndex(row.name,kind))
+      .map(row=>({id:`90.${row.code}`,name:row.name,kind}))))).flat();
 }
 
 let refreshInFlight: Promise<{count:number;added:number;finishedAt:string}> | null = null;
-export function refreshIndustryIndices(db: DatabaseSync, fetcher: typeof directFetch = directFetch) {
+export function refreshIndustryIndices(db: DatabaseSync, fetcher: typeof westockSectorRanking = westockSectorRanking) {
   if(refreshInFlight) return refreshInFlight;
   refreshInFlight=(async()=>{
     const catalog=await fetchIndustryIndexCatalog(fetcher);

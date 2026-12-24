@@ -3,6 +3,8 @@ import { directFetch } from "@/lib/server/direct-fetch";
 import { getStore } from "@/lib/v2/store";
 import { historyUrl } from "@/lib/stock/opportunity-factor-market";
 import { normalizeIndexBars, parseTencentIndex, type IndexBar } from "@/lib/v2/market-index";
+import { chinaToday } from "@/lib/v2/overview-date";
+import { westockEnabled } from "@/lib/server/westock";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const indices={"000001.SH":{secid:"1.000001",tencent:"sh000001",code:"000001"},"399006.SZ":{secid:"0.399006",tencent:"sz399006",code:"399006"}} as const;
@@ -43,8 +45,15 @@ export async function GET(request:Request){
       const saved=db.prepare("SELECT bars_json,source FROM market_index_cache WHERE code=?").get(code) as {bars_json:string;source:string}|undefined;
       return Response.json({bars:saved?JSON.parse(saved.bars_json) as IndexBar[]:[],source:saved?.source||null,code},{headers:{"Cache-Control":"no-store"}});
     }
+    const saved=db.prepare("SELECT * FROM market_index_cache WHERE code=?").get(code) as {bars_json:string;source:string;fetched_at:string}|undefined;
+    if(saved?.source==="腾讯"&&end===chinaToday()&&Date.parse(saved.fetched_at)>=Date.parse(`${end}T16:00:00+08:00`)){
+      const stored=JSON.parse(saved.bars_json) as IndexBar[];
+      if(stored.at(-1)?.date===end&&stored[0]?.date<=new Date(Date.parse(`${start}T00:00:00Z`)+7*86400000).toISOString().slice(0,10))
+        return Response.json({bars:stored.filter(bar=>bar.date>=start&&bar.date<=end),source:saved.source,code},{headers:{"Cache-Control":"no-store"}});
+    }
     let bars:IndexBar[];let source="腾讯";let fallbackReason="";
     try{bars=await tencent(start,end,index);}catch(error){fallbackReason=error instanceof Error?error.message:String(error);
+      if(westockEnabled())throw new Error(`腾讯指数日线更新失败：${fallbackReason}`);
       try{bars=await eastMoney(start,end,index);source=process.env.EM_API_KEY?.trim()?"东方财富妙想":"东方财富";}catch(fallback){const second=fallback instanceof Error?fallback.message:String(fallback);throw new Error(`腾讯：${fallbackReason}；东财：${second}`);}}
     db.prepare("INSERT INTO market_index_cache VALUES(?,?,?,?) ON CONFLICT(code) DO UPDATE SET bars_json=excluded.bars_json,source=excluded.source,fetched_at=excluded.fetched_at").run(code,JSON.stringify(bars),source,new Date().toISOString());
     return Response.json({bars,source,code,fallbackReason:fallbackReason||null},{headers:{"Cache-Control":"no-store"}});

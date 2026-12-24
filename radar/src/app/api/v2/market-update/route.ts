@@ -9,7 +9,6 @@ import { getHeatHistory } from "@/lib/v2/heat-history";
 import { GET as indexGet } from "../market-index/route";
 import { GET as heatGet } from "../market-treemap/route";
 import { POST as emotionPost } from "../market-emotion/route";
-import { westockEnabled } from "@/lib/server/westock";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,7 +31,11 @@ async function routeGet(handler: (request: Request) => Promise<Response>, path: 
 async function run(id: string) {
   const db = table();
   const tickers = (db.prepare("SELECT DISTINCT ticker FROM stock_profiles WHERE active=1 ORDER BY ticker").all() as { ticker: string }[]).map(row => row.ticker);
-  let total = tickers.length + 6;
+  const watchedIndices = (db.prepare(`SELECT DISTINCT c.id FROM industry_index_catalog c
+    JOIN technology_industry_indices l ON l.index_id=c.id
+    JOIN technologies t ON t.id=l.technology_id
+    WHERE t.watch_state='watched' AND c.id LIKE '90.pt%' ORDER BY c.id`).all() as {id:string}[]).map(row=>row.id);
+  let total = tickers.length + 6 + watchedIndices.length;
   let done = 0;
   const failures: string[] = [];
   const task = async (label: string, work: () => Promise<unknown>) => {
@@ -43,15 +46,27 @@ async function run(id: string) {
   try {
     await task("产业指数目录", () => refreshIndustryIndices(db));
     for (const ticker of tickers) await task(`个股 ${ticker}`, async () => {
-      try { saveQuote(db, await fetchStockQuote(ticker)); }
+      try {
+        const saved=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(ticker) as {payload_json:string}|undefined;
+        const quote=saved?JSON.parse(saved.payload_json):null;
+        const day=chinaToday(),close=Date.parse(`${day}T16:00:00+08:00`);
+        if(quote?.asOf===day&&quote.priceCny>0&&Date.parse(quote.fetchedAt)>=close&&Date.now()>=close&&String(quote.quoteUrl).includes("qt.gtimg.cn")){
+          db.prepare("UPDATE stock_quotes SET last_error=NULL WHERE ticker=?").run(ticker);return;
+        }
+        saveQuote(db, await fetchStockQuote(ticker));
+      }
       catch (error) { markQuoteError(db, ticker, error instanceof Error ? error.message : String(error)); throw error; }
+    });
+    for (const id of watchedIndices) await task(`关注板块资金历史 ${id.slice(3)}`, async () => {
+      const history=await getHeatHistory(id,Date.now());
+      if(!history.priceAvailable||!history.flowAvailable)throw new Error("价格或资金历史未完整更新");
     });
     const end = chinaToday(), start = new Date(Date.parse(`${end}T00:00:00Z`) - 3653 * 86400000).toISOString().slice(0, 10);
     for (const code of ["000001.SH", "399006.SZ"]) await task(`大盘指数 ${code}`, () => routeGet(indexGet, `/api/v2/market-index?code=${code}&start=${start}&end=${end}`));
     for (const kind of ["industry", "stock"] as const) {
       let items: { code: string }[] = [];
       await task(`${kind === "industry" ? "产业" : "个股"}热力图`, async () => {
-        const result = await routeGet(heatGet, `/api/v2/market-treemap?kind=${kind}&period=day&metric=change&top=240&category=industry&refresh=${Date.now()}`);
+        const result = await routeGet(heatGet, `/api/v2/market-treemap?kind=${kind}&period=day&metric=change&top=240&category=auto&refresh=${Date.now()}`);
         items = (result.items || []).slice(0, 40);
         if (result.failed) throw new Error(`${result.failed} 项历史数据未取得`);
       });
@@ -59,19 +74,6 @@ async function run(id: string) {
       for (const item of items) await task(`${kind === "industry" ? "产业" : "个股"}资金历史 ${item.code}`, async()=>{
         const history=await getHeatHistory(`${kind === "industry" ? "90" : /^[6]/.test(item.code) ? "1" : "0"}.${item.code}`, Date.now());
         if(!history.priceAvailable||!history.flowAvailable)throw new Error("价格或资金历史未完整更新");
-      });
-    }
-    if(westockEnabled()){
-      total+=1;
-      let sectors:{code:string}[]=[];
-      await task("腾讯行业热力图",async()=>{
-        const result=await routeGet(heatGet,`/api/v2/market-treemap?kind=industry&period=day&metric=change&top=200&category=auto&refresh=${Date.now()}`);
-        sectors=(result.items||[]).slice(0,40);
-      });
-      total+=sectors.length;
-      for(const sector of sectors)await task(`腾讯板块资金历史 ${sector.code}`,async()=>{
-        const history=await getHeatHistory(`90.${sector.code}`,Date.now());
-        if(!history.priceAvailable||!history.flowAvailable)throw new Error("腾讯价格或资金历史未完整更新");
       });
     }
     await task("市场情绪", async () => {

@@ -591,7 +591,7 @@ export default function V2Page() {
           {view !== "产业链研究" && view !== "总览" && view !== "待办管理" && <div className="title-row">
             <div className="app-title-line">
               <h1>{view === "总览" ? "从技术信号，看见产业拐点。" : view}</h1>
-              {["话题广场", "RSSHub路由"].includes(view) && (
+              {view === "RSSHub路由" && (
                 <span className="app-direct-network-warning">
                   <CircleAlert size={17} />
                   请在网络直连情况下更新
@@ -609,6 +609,15 @@ export default function V2Page() {
               {notice}
             </p>
           )}
+          {view !== "产业链研究" && pendingJobs.filter((job) => job.kind === "industry-portrait").map((job) => {
+            const total = Math.max(0, Number(job.steps_total) || 0);
+            const completed = Math.min(total, Math.max(0, Number(job.steps_completed) || 0));
+            const name = data.technologies.find((item) => item.id === job.subject_id)?.name || "产业画像";
+            return <div key={job.id} className="notice research-job-progress" role="status" aria-live="polite">
+              <div className="research-job-progress-head"><strong>{name} · {job.status === "queued" ? "画像排队中" : "画像分析进度"}</strong><span>{total > 0 ? `已完成 ${completed}/${total} · 剩余 ${total - completed} 项` : job.status === "queued" ? "等待开始" : "正在准备研究步骤"}</span></div>
+              <progress value={total > 0 ? completed : undefined} max={total || undefined} aria-label={`${name}产业画像研究进度`} />
+            </div>;
+          })}
           {view === "总览" && <V2Overview data={data} onNavigate={setView} onTechnology={setSelectedId} journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}
           {view === "资本流向" && <CapitalFlowPage />}
           {view === "电报" && <ClsTelegraphPage journalIndustries={watched.map(item => ({ id: String(item.id), name: String(item.name) }))} domains={data.domains.map((item) => ({ id: String(item.id), name: String(item.name) }))} technologies={data.technologies.map((item) => ({ id: String(item.id), domain_id: String(item.domain_id), name: String(item.name) }))} routes={data.routes.map((item) => ({ path: String(item.path), domain_id: String(item.domain_id), technology_id: String(item.technology_id || ""), enabled: Number(item.enabled) === 1 }))} onAddTopics={async (payload) => (await run("telegraph.topicAdd", payload, "话题已加入产业方向候选池并关注")) !== null} />}

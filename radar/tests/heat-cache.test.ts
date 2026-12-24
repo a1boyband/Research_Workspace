@@ -51,29 +51,50 @@ test("merging incremental prices preserves old funds and supports multiple perio
 test("history service coalesces chart consumers, persists stock history and refreshes both sources",async(t)=>{
   process.env.RADAR_V2_DB_PATH=":memory:";
   let requests=0,fail=false;
-  t.mock.method(globalThis,"fetch",async(input:unknown)=>{
-    requests++;
-    if(fail)return new Response(JSON.stringify({rc:0,data:null}));
-    const flow=String(input).includes("/fflow/");
-    return new Response(JSON.stringify({rc:0,data:{klines:flow?["2026-11-04,30","2026-11-05,-10"]:["2026-11-04,100,101,0,0,0,600","2026-11-05,101,105,0,0,0,700"]}}),{status:200});
-  });
-  const [tree,matrix]=await Promise.all([getHeatHistory("0.000001"),getHeatHistory("0.000001")]);
+  const load=async(flow:boolean)=>{requests++;if(fail)throw Error("temporary unavailable");return flow?["2026-11-04,30","2026-11-05,-10"]:["2026-11-04,100,101,0,0,0,600","2026-11-05,101,105,0,0,0,700"];};
+  const history=(code:string,refresh=0,through?:string)=>getHeatHistory(code,refresh,through,{prices:()=>load(false),flows:()=>load(true)});
+  const [tree,matrix]=await Promise.all([history("0.000001"),history("0.000001")]);
   assert.deepEqual(tree,matrix);assert.equal(requests,2);
-  await getHeatHistory("0.000001");assert.equal(requests,2);
-  assert.ok(getStore().prepare("SELECT payload FROM market_heat_history WHERE secid=?").get("0.000001"));
+  await history("0.000001");assert.equal(requests,2);
+  assert.ok(getStore().prepare("SELECT payload FROM market_heat_history WHERE secid=?").get("tencent:0.000001"));
   await new Promise(r=>setTimeout(r,5));
-  await getHeatHistory("0.000001",Date.now());assert.equal(requests,4);
+  await history("0.000001",Date.now());assert.equal(requests,4);
   fail=true;await new Promise(r=>setTimeout(r,5));
-  const fallback=await getHeatHistory("0.000001",Date.now());
+  const fallback=await history("0.000001",Date.now());
   assert.equal(requests,6);assert.equal(fallback.flowAvailable,false);
   assert.deepEqual(fallback.points,tree.points);
   assert.deepEqual(readHeatHistory("0.000001").points,tree.points);
-  await getHeatHistory("0.000001",Date.now(),"2026-11-05");
+  await history("0.000001",Date.now(),"2026-11-05");
   assert.equal(requests,6,"a finished trading day already in the archive needs no network");
-  await getHeatHistory("0.000001",Date.now(),"2026-11-06");
+  await history("0.000001",Date.now(),"2026-11-06");
   assert.equal(requests,8,"a newer trading day still requests the missing observations");
   const quote={date:"2026-11-06",open:105,close:107,netFlow:12,turnover:800};
   assert.equal(appendHeatQuote("0.000001",{...quote,date:"2026-11-09"}),null);
-  assert.deepEqual(appendHeatQuote("0.000001",quote)?.points.at(-1),quote);
+  assert.equal(appendHeatQuote("0.000001",quote),null);
   assert.equal(requests,8,"a complete quote advances an up-to-date archive without per-symbol downloads");
+});
+
+ test("腾讯资金缺口保留为空，完整重取后恢复可用",async()=>{
+ process.env.RADAR_V2_DB_PATH=":memory:";
+ const code="90.pt01801125";
+ const prices=async()=>["2026-12-22,10,11","2026-12-23,11,12"];
+ const first=await getHeatHistory(code,Date.now(),undefined,{prices,flows:async()=>["2026-12-22,0"]});
+ assert.equal(first.flowAvailable,false);assert.equal(first.points.at(-1)?.netFlow,null);
+ await new Promise(r=>setTimeout(r,5));
+ const recovered=await getHeatHistory(code,Date.now(),undefined,{prices,flows:async()=>["2026-12-22,0","2026-12-23,25"]});
+ assert.equal(recovered.flowAvailable,true);assert.equal(recovered.points[0].netFlow,0);
+ assert.equal(recovered.points.at(-1)?.netFlow,25);
+ });
+
+test("收盘后完整腾讯历史复用，同日重复更新不访问上游",async(t)=>{
+ process.env.RADAR_V2_DB_PATH=":memory:";
+ const {chinaToday}=await import("../src/lib/v2/overview-date");
+ const day=chinaToday();const stamp=Date.parse(`${day}T16:00:00+08:00`);
+ t.mock.method(Date,"now",()=>stamp+1000);
+ const code="90.pt01801721";readHeatHistory(code);
+ const payload={points:[{date:day,open:10,close:11,netFlow:0,turnover:100}],fetchedAt:stamp,priceAvailable:true,flowAvailable:true,savedHistory:true,source:"腾讯自选股"};
+ getStore().prepare("INSERT OR REPLACE INTO market_heat_history VALUES(?,?,?)").run(`tencent:${code}`,JSON.stringify(payload),stamp);
+ let calls=0;const unexpected=async()=>{calls++;throw Error("unexpected request")};
+ const result=await getHeatHistory(code,Date.now(),undefined,{prices:unexpected,flows:unexpected});
+ assert.equal(calls,0);assert.equal(result.flowAvailable,true);assert.equal(result.points[0].netFlow,0);
 });

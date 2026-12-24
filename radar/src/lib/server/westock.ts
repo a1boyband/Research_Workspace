@@ -3,20 +3,24 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
+const completed = new Map<string, { until: number; value: unknown }>();
 const shared = globalThis as typeof globalThis & { radarWestock?: { tail: Promise<unknown>; last: number; pending: Map<string, Promise<unknown>> } };
 const state = shared.radarWestock ??= { tail: Promise.resolve(), last: 0, pending: new Map() };
-export const westockEnabled = () => process.env.RADAR_WESTOCK_ENABLED === "1";
-export const westockCode = (secid: string) => /^90\.pt\d{8}$/.test(secid) ? secid.slice(3) : /^[01]\.\d{6}$/.test(secid) ? `${secid.startsWith("1.") ? "sh" : "sz"}${secid.slice(2)}` : null;
+export const westockEnabled = () => true;
+export const westockCode = (secid: string) => /^90\.pt[0-9A-Z]{8}$/.test(secid) ? secid.slice(3) : /^[01]\.\d{6}$/.test(secid) ? `${secid.startsWith("1.") ? "sh" : "sz"}${secid.slice(2)}` : null;
 
 /** v0.0.4 exposes machine-readable JSON, including errors, through --json. */
 async function query(args: string[]): Promise<unknown> {
   const key = JSON.stringify(args);
+  const cached = completed.get(key);
+  if (cached && cached.until > Date.now()) return cached.value;
   const existing = state.pending.get(key);
   if (existing) return existing;
   const task = state.tail.catch(() => {}).then(async () => {
     await new Promise(resolve => setTimeout(resolve, Math.max(0, 1000 - (Date.now() - state.last))));
     state.last = Date.now();
     const local = join(process.cwd(), "data", "westock");
+    for(let attempt=0;attempt<3;attempt++){
     try {
       const { stdout } = await run(process.env.RADAR_WESTOCK_BIN || join(local, "bin", process.platform === "win32" ? "westock.exe" : "westock"), [...args, "--json"], {
         env: { ...process.env, WESTOCK_HOME: process.env.RADAR_WESTOCK_HOME || join(local, "home"), WESTOCK_NO_AUTO_UPGRADE: "1" },
@@ -24,10 +28,15 @@ async function query(args: string[]): Promise<unknown> {
       });
       const payload = JSON.parse(stdout);
       if (payload?.error || payload?.success === false) throw new Error("业务失败");
+      const ttl = args[0] === "universe" ? 86400000 : 60000;
+      if (completed.size >= 600) completed.delete(completed.keys().next().value!);
+      completed.set(key, { until: Date.now() + ttl, value: payload });
       return payload;
     } catch {
       // CLI transport errors can contain the authorization token in a URL.
-      throw new Error("腾讯自选股请求失败，请检查本地授权和网络连接");
+      if(attempt<2){await new Promise(resolve=>setTimeout(resolve,2000*(attempt+1)));continue;}
+      throw new Error("腾讯自选股请求失败（已重试 2 次），请检查本地授权和网络连接");
+    }
     }
   });
   state.tail = task;
@@ -55,12 +64,18 @@ export function westockFlowRows(value: unknown, code: string, start: string, end
   return rows(value).map(row => {
     const date = row.date ?? row.EndDate;
     const flow = numeric(row.MainNetFlow);
-    if (row.code !== code || !validDate(date) || date < start || date > end || flow === null) throw new Error("腾讯资金数据代码、日期或净额无效");
-    return `${date},${flow}`;
+    if (row.code !== code || !validDate(date) || date < start || date > end || (row.MainNetFlow != null && String(row.MainNetFlow).trim() !== "" && flow === null)) throw new Error("腾讯资金数据代码、日期或净额无效");
+    return `${date},${flow ?? ""}`;
   });
 }
-export async function westockPrices(code: string, start: string, end: string) {
-  return westockPriceRows(await query(["kline", code, "--period", "day", "--start", start, "--end", end, "--limit", "600", "--fq", "nofq"]), start, end);
+export async function westockPrices(code: string, start: string, end: string, adjustment: "nofq"|"qfq" = "nofq") {
+  return westockPriceRows(await query(["kline", code, "--period", "day", "--start", start, "--end", end, "--limit", "600", "--fq", adjustment]), start, end);
+}
+export async function westockUniverse() {
+  const data=rows(await query(["universe","--market","hs","--type","stock","--limit","10000"]));
+  const codes=[...new Set(data.map(row=>String(row.code)).filter(code=>/^(sh|sz)\d{6}$/.test(code)))];
+  if(codes.length<1000||data.length>=10000)throw new Error("腾讯沪深证券目录不完整");
+  return codes;
 }
 export async function westockFlows(code: string, start: string, end: string, today: string) {
   // The CLI treats a range ending today as a current snapshot. Request the historical interval separately.
@@ -80,13 +95,13 @@ export async function westockSectorRanking(kind: "industry" | "concept") {
   const value = await query(["sector", "ranking", "--kind", kind, "--limit", "0"]) as { sections?: { key: string; rows: unknown }[] };
   const section = value.sections?.find(item => item.key === kind);
   return rows(section?.rows).map(row => {
-    if (typeof row.code !== "string" || !/^pt\d{8}$/.test(row.code) || typeof row.name !== "string") throw new Error("腾讯板块代码无效");
+    if (typeof row.code !== "string" || !/^pt[0-9A-Z]{8}$/.test(row.code) || typeof row.name !== "string") throw new Error("腾讯板块代码无效");
     const yuan = (x: unknown) => { const n = numeric(x); return n === null ? null : n * 10000; };
     return { code: row.code, name: row.name, change: numeric(row.changePct), netFlow: yuan(row.mainNetInflow), turnover: yuan(row.turnover) };
   });
 }
 export async function westockSectorConstituents(code: string) {
-  if (!/^pt\d{8}$/.test(code)) throw new Error("腾讯板块代码无效");
+  if (!/^pt[0-9A-Z]{8}$/.test(code)) throw new Error("腾讯板块代码无效");
   return rows(await query(["sector", "constituent", code, "--limit", "0"])).filter(row => typeof row.code === "string" && /^(sh|sz)\d{6}$/.test(row.code) && typeof row.name === "string").map(row => ({ code: String(row.code), name: String(row.name) }));
 }
 export async function westockStockSnapshot(codes: string[], date: string) {

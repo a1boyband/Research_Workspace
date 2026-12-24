@@ -148,6 +148,7 @@ const aiRunNames: Record<string, string> = {
   "stock-winner-discovery": "A 股相关公司发现",
   "stock-winner-company": "A 股赢家画像分析",
   "stock-opportunity": "A 股投资机会分析",
+  "stock-opportunity-batch": "A 股投资机会批量分析",
   "stock-opportunity-factors": "产业机会因子核查",
 };
 const aiRunStatus: Record<string, string> = {

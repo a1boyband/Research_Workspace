@@ -1,5 +1,6 @@
 import { analyzeFactorOpportunity } from "./opportunity-factor-research";
-import { assertJobActive } from "../v2/ai-runtime";
+import { assertJobActive, withProgressScope } from "../v2/ai-runtime";
+import { companyConcurrency, mapConcurrent, withOpportunityMarketData } from "../v2/concurrency";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { directFetch } from "../server/direct-fetch";
@@ -98,7 +99,7 @@ export async function ensureOpportunityQuote(db: DatabaseSync, ticker: string,
       return quote;
     }
   }catch {/* Invalid saved quote requires a fresh fetch. */}
-  await refreshOpportunityQuote(db,ticker,load);
+  await withOpportunityMarketData(() => { assertJobActive(); return refreshOpportunityQuote(db,ticker,load); });
   return JSON.parse((db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(ticker) as {payload_json:string}).payload_json) as StockQuote;
 }
 
@@ -286,8 +287,11 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
     completeJobStep(db, jobId);
     let updated = 0;
     const skipped: string[] = [];
-    for (const [index, candidate] of selected.entries()) {
-      progress(db, jobId, `逐家公司核查 ${index + 1}/${selected.length}：${candidate.name}`);
+    let completedCompanies = 0;
+    await mapConcurrent(selected, companyConcurrency, (candidate) => withProgressScope(
+      () => `公司核查已完成 ${completedCompanies}/${selected.length} 家`, async () => {
+      assertJobActive();
+      progress(db, jobId, `正在核查：${candidate.name}`);
       try {
         if (technology.research_mode === "mature") {
           saveMatureStockCandidate(db,technologyId,candidate);
@@ -300,25 +304,33 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
       } catch (error) {
         skipped.push(`${candidate.name}（${error instanceof Error ? error.message : String(error)}）`);
         console.error("股票画像核查失败", candidate.name, error);
-      } finally {
-        completeJobStep(db, jobId);
       }
-    }
+    }), (_result, _index, completed) => {
+      completedCompanies = completed;
+      completeJobStep(db, jobId);
+      progress(db, jobId, `公司核查已完成 ${completed}/${selected.length} 家`);
+    });
     if (!updated) throw new Error(`本轮 ${selected.length} 家均未形成可入图画像：${skipped.slice(0, 6).join("；")}`);
     const selectedTickers = new Set(selected.map((item) => item.ticker));
     const eligible = (db.prepare(`SELECT p.id,p.ticker FROM stock_profiles p
       WHERE p.technology_id=? AND p.active=1 ORDER BY p.updated_at DESC`).all(technologyId) as Row[])
       .filter((item) => selectedTickers.has(String(item.ticker))).slice(0, 20);
     planJobSteps(db, jobId, screeningBatches + 1 + selected.length + eligible.length);
-    for (const [index, item] of eligible.entries()) {
-      progress(db, jobId, `逐家公司机会分析 ${index + 1}/${eligible.length}`);
+    let completedOpportunities = 0;
+    await mapConcurrent(eligible, companyConcurrency, (item) => withProgressScope(
+      () => `机会分析已完成 ${completedOpportunities}/${eligible.length} 家`, async () => {
+      assertJobActive();
+      progress(db, jobId, `正在核查：${item.ticker}`);
       try {
         await ensureOpportunityQuote(db,String(item.ticker));
         if (!await analyzeFactorOpportunity(db, jobId, String(item.id), false)) skipped.push(`${item.ticker}：机会分析数据待补充`);
       }
       catch (error) { assertJobActive();skipped.push(`${item.ticker}：${error instanceof Error?error.message:String(error)}`); }
-      finally { completeJobStep(db, jobId); }
-    }
+    }), (_result, _index, completed) => {
+      completedOpportunities = completed;
+      completeJobStep(db, jobId);
+      progress(db, jobId, `机会分析已完成 ${completed}/${eligible.length} 家`);
+    });
     if (skipped.length) {
       progress(db, jobId, `部分完成：已更新 ${updated} 家，${skipped.length} 项待补充`);
       db.prepare("UPDATE ai_jobs SET error=? WHERE id=?").run(skipped.join("；"), jobId);
@@ -331,6 +343,9 @@ export function startStockPortrait(db: DatabaseSync, technologyId: string) {
 export function startStockOpportunity(db: DatabaseSync, profileId: string) {
   const target = db.prepare("SELECT ticker,technology_id FROM stock_profiles WHERE id=? AND active=1").get(profileId) as Row | undefined;
   if (!target) throw new Error("公司画像不存在");
+  const batch = db.prepare("SELECT id FROM ai_jobs WHERE kind='stock-opportunity-batch' AND subject_id=? AND status IN ('queued','running')")
+    .get(String(target.technology_id)) as Row | undefined;
+  if (batch) throw new Error("当前产业已有投资机会批量分析，请等待整批完成");
   return enqueue(db, "stock-opportunity", profileId, async (jobId) => {
     planJobSteps(db, jobId, 6);
     progress(db, jobId, `更新 ${target.ticker} 股票行情`);
@@ -354,8 +369,51 @@ export function validateStockOpportunityBatch(db: DatabaseSync, technologyId: st
   return ids;
 }
 
-/** The shared industry lock queues these jobs in the requested order, one stock at a time. */
-export function startStockOpportunityBatch(db: DatabaseSync, technologyId: string, profileIds: unknown): string[] {
-  return validateStockOpportunityBatch(db, technologyId, profileIds)
-    .map((profileId) => startStockOpportunity(db, profileId));
+type OpportunityBatchDependencies = {
+  refreshRss: typeof refreshResearchRsshub;
+  ensureQuote: typeof ensureOpportunityQuote;
+  analyze: typeof analyzeFactorOpportunity;
+};
+
+/** One persisted job per user submission: one total progress and one completion event. */
+export function startStockOpportunityBatch(db: DatabaseSync, technologyId: string, profileIds: unknown,
+  overrides: Partial<OpportunityBatchDependencies> = {}): string[] {
+  const ids = validateStockOpportunityBatch(db, technologyId, profileIds);
+  const pendingSingle = db.prepare(`SELECT id FROM ai_jobs WHERE kind='stock-opportunity'
+    AND subject_id IN (${ids.map(() => "?").join(",")}) AND status IN ('queued','running') LIMIT 1`).get(...ids);
+  if (pendingSingle) throw new Error("所选股票已有投资机会分析，请等待完成后再提交批量分析");
+  const io = { refreshRss: refreshResearchRsshub, ensureQuote: ensureOpportunityQuote, analyze: analyzeFactorOpportunity, ...overrides };
+  const jobId = enqueue(db, "stock-opportunity-batch", technologyId, async (jobId) => {
+    planJobSteps(db, jobId, ids.length);
+    const gaps: string[] = [];
+    const rssGaps: string[] = [];
+    progress(db, jobId, `投资机会分析 · 已完成 0/${ids.length} 家 · 更新公共资料`);
+    try { await io.refreshRss(db, technologyId); }
+    catch (error) { assertJobActive(); rssGaps.push(`RSSHub 更新失败：${String(error).slice(0,180)}`); }
+    let completed = 0;
+    await mapConcurrent(ids, companyConcurrency, (profileId) => withProgressScope(
+      () => `投资机会分析 · 已完成 ${completed}/${ids.length} 家`, async () => {
+      assertJobActive();
+      const target = db.prepare("SELECT ticker,company_name FROM stock_profiles WHERE id=? AND technology_id=? AND active=1")
+        .get(profileId, technologyId) as Row | undefined;
+      const name = String(target?.company_name || target?.ticker || profileId);
+      try {
+        if (!target) throw new Error("公司画像已失效");
+        await io.ensureQuote(db, String(target.ticker));
+        if (!await io.analyze(db, jobId, profileId, false, rssGaps)) gaps.push(`${name}：机会分析数据待补充`);
+      } catch (error) { assertJobActive(); gaps.push(`${name}：${String(error).slice(0,240)}`); }
+    }), (_result, _index, count) => {
+      completed = count;
+      completeJobStep(db, jobId);
+      progress(db, jobId, `投资机会分析 · 已完成 ${completed}/${ids.length} 家`);
+    });
+    if (gaps.length || rssGaps.length) {
+      db.prepare("UPDATE ai_jobs SET error=? WHERE id=?").run([...rssGaps, ...gaps].join("；"), jobId);
+      progress(db, jobId, `完成：${ids.length} 家已分析，${gaps.length} 家待补充${rssGaps.length ? "；公共资料更新存在缺口" : ""}`);
+      return "partial";
+    }
+    progress(db, jobId, `完成：${ids.length} 家投资机会分析`);
+  }, { lockKey: technologyId, profileIds: JSON.stringify(ids) });
+  // Keep the API response array compatible; it now contains the single batch job.
+  return [jobId];
 }

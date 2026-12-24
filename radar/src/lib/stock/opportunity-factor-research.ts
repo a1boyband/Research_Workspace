@@ -3,6 +3,7 @@ import { loadOpportunitySkill } from "./opportunity-skill";
 import type { DatabaseSync } from "node:sqlite";
 import { askModel, loadProfile } from "../v2/ai";
 import { assertJobActive } from "../v2/ai-runtime";
+import { withOpportunityMarketData } from "../v2/concurrency";
 import { collect, completeJobStep, evidenceBlock, portraitCitations, progress } from "../v2/research";
 import { researchContext, refreshResearchRsshub } from "../v2/research-context";
 import { intakeInformation } from "../v2/information-intake";
@@ -112,6 +113,8 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
   progress(db,jobId,"机会研究 4/5 · 计算同窗口历史相对收益");
   let pricing:FactorRecord["pricing"]=null;
   if(association||mature) {
+    await withOpportunityMarketData(async () => {
+    assertJobActive();
     try {
       const secid=new URL(stockDataUrls(String(row.ticker)).historyUrl).searchParams.get("secid")!;
       const savedQuote=db.prepare("SELECT payload_json FROM stock_quotes WHERE ticker=?").get(String(row.ticker)) as {payload_json:string}|undefined;
@@ -138,6 +141,7 @@ ${evidenceBlock(sources,sources.length,`${row.company_name} ${row.technology_nam
         allAvailable?benchmarkSelection!.indices.map(item=>({id:item.id,name:item.name})):null,
         [stock.url,stock.latestUrl,market.url,market.latestUrl,...indexHistories.map(item=>item.url)].filter((url):url is string=>!!url),new Date(),startDateOverride,mature?"mature":"technology");
     }catch(error){assertJobActive();if(error instanceof StartDateBeforeIndustryError||error instanceof MarketConnectionError)throw error;gaps.push(text(error,240));}
+    });
   }
   step();
   const runAt=new Date().toISOString();

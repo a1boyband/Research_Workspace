@@ -13,6 +13,7 @@ import { directFetch } from "@/lib/server/direct-fetch";
 import { audit, getStore } from "./store";
 import { cachedAnalysis, inputHash } from "./incremental-cache";
 import { assertJobActive, metric, requestSignal } from "./ai-runtime";
+import { withAiRequest } from "./concurrency";
 
 type Row = Record<string, any>;
 export type Profile = {
@@ -163,6 +164,15 @@ function responsesEndpoint(profile: Profile) {
   return base.endsWith("/v1") ? `${base}/responses` : `${base}/v1/responses`;
 }
 async function postJson(
+  url: string,
+  profile: Profile,
+  body: unknown,
+  timeout = 120000,
+  operation?: string,
+) {
+  return withAiRequest(() => postJsonUnqueued(url, profile, body, timeout, operation));
+}
+async function postJsonUnqueued(
   url: string,
   profile: Profile,
   body: unknown,

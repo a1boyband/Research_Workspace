@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { startTechnologyResearch, startCoreLeaderResearch, startForecastInstitutionResearch, startIndustryPortrait, startLeaderScan } from "./research";
-import { startStockPortrait, startStockQuoteRefresh, startStockOpportunity } from "../stock/research";
+import { startStockPortrait, startStockQuoteRefresh, startStockOpportunity, startStockOpportunityBatch } from "../stock/research";
 import { startCompanyStageResearch } from "./company-stage-research";
 
 const recovered = new WeakSet<DatabaseSync>();
@@ -22,6 +22,7 @@ export function recoverInterruptedJobs(db: DatabaseSync) {
         case "leader-discovery": if (!p.domainId) continue; id = startLeaderScan(db,p.subjectId,p.domainId); break;
         case "stock-portrait": id = startStockPortrait(db,p.subjectId); break;
         case "stock-opportunity": id = startStockOpportunity(db,p.subjectId); break;
+        case "stock-opportunity-batch": id = startStockOpportunityBatch(db,p.subjectId,JSON.parse(p.profileIds))[0]; break;
         case "stock-quotes": id = startStockQuoteRefresh(db); break;
         default: continue;
       }

@@ -30,7 +30,8 @@ import { classifyInformation, intakeInformation } from "./information-intake";
 import { checkPublicInformationUrl } from "./public-source";
 import { researchExcerpt } from "./research-excerpt";
 import { TaskQueue } from "./task-queue";
-import { assertJobActive, withJobBudget, withJobBudgetSegment, metric } from "./ai-runtime";
+import { assertJobActive, withJobBudget, withJobBudgetSegment, metric, jobProgressLabel, withProgressScope } from "./ai-runtime";
+import { companyConcurrency, searchConcurrency, mapConcurrent, InFlightRequests } from "./concurrency";
 import { confirmedMapPrompt, parseMapEdit, validatedChainPlacements, type ChainLayout, type DemandLayout, type MapEditRow, type ParticipantLayout } from "./industry-map-edits";
 import { companyIdentityKey, distinctCompanyNames } from "./company-identity";
 
@@ -43,6 +44,7 @@ const compact = (value: unknown, max = 1000) =>
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const stageGuide = "A 科学发现；B 实验室验证；C 工程样机；D 产业链跟进；E 客户送样/认证；F 首批商业订单/出货；G 小批量生产；H 多客户导入；I 大规模量产；J 产业爆发；K 渗透率成熟";
 const queue = new TaskQueue(2);
+const researchRequests = new InFlightRequests();
 
 export function enqueue(
   db: DatabaseSync,
@@ -101,6 +103,8 @@ export function enqueue(
 }
 export function progress(db: DatabaseSync, id: string, value: string) {
   assertJobActive();
+  const label = jobProgressLabel();
+  if (label) value = `${label} · ${value}`;
   db.prepare("UPDATE ai_jobs SET progress=?,updated_at=? WHERE id=?").run(
     value,
     now(),
@@ -125,6 +129,8 @@ export function completeJobStep(db: DatabaseSync, id: string) {
 
 async function cachedSearch(db: DatabaseSync, profile: Profile, query: string, jobId: string) {
   const key = `search:${profile.id}:${sha(`${profile.baseUrl}:${profile.taskModel}:${query}`)}`;
+  return researchRequests.run(db, `${key}:${sha(profile.apiKey)}`, async () => {
+  assertJobActive();
   const cached = db
     .prepare("SELECT result_json,created_at FROM research_cache WHERE key=?")
     .get(key) as Row | undefined;
@@ -139,9 +145,12 @@ async function cachedSearch(db: DatabaseSync, profile: Profile, query: string, j
     now(),
   );
   return results;
+  }, () => metric("search", { cacheHit: true, status: "inflight" }));
 }
 export async function cachedFetch(db: DatabaseSync, profile: Profile, url: string, jobId: string) {
   const key = `fetch:v4:${isOfficialDeepSeek(profile) ? profile.baseUrl : "public"}:${sha(url)}`;
+  return researchRequests.run(db, `${key}:${isOfficialDeepSeek(profile) ? sha(profile.apiKey) : "public"}`, async () => {
+  assertJobActive();
   const cached = db
     .prepare("SELECT result_json,created_at FROM research_cache WHERE key=?")
     .get(key) as Row | undefined;
@@ -161,6 +170,7 @@ export async function cachedFetch(db: DatabaseSync, profile: Profile, url: strin
     now(),
   );
   return result;
+  }, () => metric("fetch", { cacheHit: true, status: "inflight" }));
 }
 export async function collect(
   db: DatabaseSync,
@@ -183,9 +193,13 @@ export async function collect(
     }
   >();
   const fallback = new Map<string, (typeof primary extends Map<string, infer T> ? T : never)>();
+  const searched = await mapConcurrent(queries, searchConcurrency,
+    (query) => cachedSearch(db, profile, query, jobId),
+    (_result, _index, completed) => progress(db, jobId,
+      `${isOfficialDeepSeek(profile) ? "检索原文" : "联网检索"} 已完成 ${completed}/${queries.length}`));
+  // Merge in query/rank order, never in network completion order.
   for (let i = 0; i < queries.length; i++) {
-    progress(db, jobId, `${isOfficialDeepSeek(profile) ? "检索原文" : "联网检索"} ${i + 1}/${queries.length}`);
-    const results = await cachedSearch(db, profile, queries[i], jobId);
+    const results = searched[i];
     for (const [rank, item] of results.slice(0, Math.max(perQueryLimit, 5)).entries()) {
       const url = compact(item.url, 2000);
       if (!url || primary.has(url) || fallback.has(url)) continue;
@@ -754,16 +768,22 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
           commercialNecessity: technology.research_mode === "mature" ? {} : priorPortrait.commercialNecessity || {},
           coverage: { companiesConsidered: candidates.length, companiesLocated: new Set(freshActors.map((actor) => companyIdentityKey(String(actor.company)))).size,
             companiesCarriedForward: new Set(actors.filter((actor) => actor.reviewState === "carried_forward").map((actor) => companyIdentityKey(String(actor.company)))).size,
-            companyLimitReached: candidates.length === portraitCompanyLimit, completedBatches: batch, totalBatches: Math.ceil(candidates.length / 5) },
+            companyLimitReached: candidates.length === portraitCompanyLimit, completedBatches: batch, totalBatches: candidates.length },
           sourceStatus: "分批研究中；已核验结果已保存",
         }), now());
       audit(db, "industry_portrait", id, "batch_checkpoint", { technologyId, batch, actorCount: actors.length });
     };
     const batches = portraitCompanyBatches(candidates);
-    for (const [batchIndex, group] of batches.entries()) {
+    let completedCompanies = 0;
+    const completedResults = new Map<number, { actors: Row[]; sources: ResearchItem[] }>();
+    await mapConcurrent(batches, companyConcurrency, (group, batchIndex) => withProgressScope(
+      () => `企业分析已完成 ${completedCompanies}/${batches.length} 家`, async () => {
+      assertJobActive();
+      const freshActors: Row[] = [];
+      const companySources: ResearchItem[] = [];
+      const remember = (items: ResearchItem[]) => companySources.push(...items);
       const batchNumber = batchIndex + 1;
-      const totalBatches = batches.length;
-      progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家：${group[0]}`);
+      progress(db, jobId, `正在核查：${group[0]}`);
       try {
         await withJobBudgetSegment(async () => {
           const pending: {company: string; sources: ResearchItem[]; previousIds: Set<string>; cacheKey: string; fingerprint: string; context: string}[] = [];
@@ -777,7 +797,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
               }));
               const sources = await collectCompanySources(db, profile, technologyId, name, company,
                 confirmedChainNodes.flatMap((node) => [node.title, node.detail]), jobId);
-              progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家 · 已收集原文`);
+              progress(db, jobId, `${company} · 已收集原文`);
               const bodySources = sources.filter((source) => source.content.length >= 80).slice(0, 5);
               if (!bodySources.length) { failedParts.push(`${company}：未取得正文`); continue; }
               const context = manualCompanyContext(company);
@@ -803,7 +823,7 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
             }
           }
           if (pending.length) {
-            progress(db, jobId, `企业分析第 ${batchNumber}/${totalBatches} 家 · 核验企业定位`);
+            progress(db, jobId, `${group[0]} · 核验企业定位`);
             const prompt = `同一轮核查下列 ${pending.length} 家企业在「${name}」产业链的位置，但每家公司只能引用其自己资料段落中的 URL 和逐字摘录。不得跨公司借用来源；资料不足返回空 positions。可选技术路径：${routes.map((route) => route.name).join("、") || "暂无明确路径"}。${physicalAiCompanyGuidance}${humanoidCompanyGuidance}${participantLevelGuidance}${manualTierGuidance}${chainNodeGuide}一家公司可有多个环节，最多 6 项。chainStages 可多选 material、equipment、process、product、application。旧位置只有明确迁移或取代证据才填 supersedesIds；新增环节不取代旧环节。不得推断供货、客户或量产，stage 缺证据填 null。每个位置的 chainPlacements 仅填其产品或进展实际符合的已确认节点，不能因为产业上下游的泛泛关系挂载。返回 JSON：{"companies":[{"name":"","positions":[{"segment":"","role":"","participantLevel":"L2","displayTier":null,"chainStages":[],"routeNames":[],"product":"","application":"","stage":null,"claim":"","supersedesIds":[],"chainPlacements":[{"sceneId":"","nodeId":""}],"sourceUrls":[],"sourceQuotes":[{"url":"","quote":""}]}]}]}。\n${pending.map((item) => item.context).join("\n\n--- 下一家公司 ---\n\n")}`;
             const raw = await askModel(db, profile, "industry-company-batch", prompt, jobId);
             for (const item of pending) {
@@ -840,9 +860,19 @@ export function startIndustryPortrait(db: DatabaseSync, technologyId: string) {
         failedParts.push(`${group[0]}：${String(error).slice(0, 160)}`);
         audit(db, "industry_portrait", technologyId, "company_batch_failed", {batchNumber, companies: group, error: String(error)});
       }
-      for (const _company of group) completeJobStep(db, jobId);
-      saveBatchCheckpoint(batchNumber);
-    }
+      return { actors: freshActors, sources: companySources };
+    }), (result, index, completed) => {
+      completedCompanies = completed;
+      completedResults.set(index, result);
+      // One synchronous writer merges completed companies in candidate order.
+      // A later company can checkpoint immediately without dropping earlier results.
+      freshActors.splice(0, freshActors.length, ...[...completedResults.entries()]
+        .sort(([a], [b]) => a - b).flatMap(([, item]) => item.actors));
+      completeJobStep(db, jobId);
+      saveBatchCheckpoint(completed);
+      progress(db, jobId, `企业分析已完成 ${completed}/${batches.length} 家`);
+    });
+    for (const [, result] of [...completedResults.entries()].sort(([a], [b]) => a - b)) remember(result.sources);
     if (!driver && !routes.length) throw new Error("AI 未形成带来源的需求或技术路径，保留原有产业画像");
     const actors = mergePortraitActors(freshActors, history, routes);
     const commercialNecessity: Row = {};

@@ -1,4 +1,7 @@
 "use client";
+
+import { ResearchTotalProgress } from "./research-total-progress";
+import { latestStockResearchJob, showLatestResearchError } from "@/lib/stock/research-job-status";
 import { useUrlTab } from "./use-url-tab";
 import { AccessibleTabBar } from "./accessible-tab-bar";
 
@@ -51,7 +54,6 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const [selectedInvestmentId, setSelectedInvestmentId] = useState("");
   const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
   const [simulatedPrices, setSimulatedPrices] = useState<Record<string, string>>({});
-  const [submittedBatch, setSubmittedBatch] = useState<{profileIds:string[];jobIds:string[]}|null>(null);
   const [busy, setBusy] = useState("");
   const [quoteSortKey, setQuoteSortKey] = useState<QuoteSortKey>("priceCny");
   const [quoteSortDescending, setQuoteSortDescending] = useState(true);
@@ -107,7 +109,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       {quoteSortButton(label, key)}
     </th>;
   const activeJobs = jobs.filter((job) => ["queued", "running"].includes(String(job.status)) &&
-    ((job.kind === "stock-portrait" && job.subject_id === currentId) ||
+    ((["stock-portrait", "stock-opportunity-batch"].includes(String(job.kind)) && job.subject_id === currentId) ||
       (job.kind === "stock-opportunity" && profiles.some((profile) => profile.id === job.subject_id)) ||
       (job.kind === "stock-quotes" && job.subject_id === "all")));
   const portraitRunning = activeJobs.some((job) => job.kind === "stock-portrait");
@@ -116,12 +118,17 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const portraitStepCompleted = Math.min(portraitStepTotal, Math.max(0, Number(portraitJob?.steps_completed || 0)));
   const quoteRunning = activeJobs.some((job) => job.kind === "stock-quotes");
   const selectedValuationJob = activeJobs.find((job) => job.kind === "stock-opportunity" && job.subject_id === selectedInvestmentId);
-  const opportunityRunning = activeJobs.some((job) => job.kind === "stock-opportunity");
-  const batchJobs = submittedBatch?.jobIds.map((id) => jobs.find((job) => job.id === id)) || [];
-  const batchCompleted = batchJobs.filter((job) => job && !["queued", "running"].includes(String(job.status))).length;
-  const batchCurrent = batchJobs.find((job) => job && ["queued", "running"].includes(String(job.status)));
-  const batchCurrentProfile = investmentCandidates.find((item) => item.id === batchCurrent?.subject_id);
-  const lastValuationJob = jobs.find((job) => job.kind === "stock-opportunity" && job.subject_id === selectedInvestmentId && data.opportunityActivatedAt && job.created_at >= data.opportunityActivatedAt);
+  const opportunityJob = activeJobs.find((job) => job.kind === "stock-opportunity-batch")
+    || activeJobs.find((job) => job.kind === "stock-opportunity");
+  const opportunityRunning = Boolean(opportunityJob);
+  const opportunityUnit = opportunityJob?.kind === "stock-opportunity-batch" ? "家" : "项";
+  const lastBatchJob = jobs.find((job) => job.kind === "stock-opportunity-batch" && job.subject_id === currentId);
+  const currentResearchJob = latestStockResearchJob(jobs.map((job) => ({
+    kind: String(job.kind), subject_id: String(job.subject_id), status: String(job.status),
+    created_at: String(job.created_at), error: String(job.error || ""),
+  })), currentId, selectedInvestmentId, profiles.map((profile) => profile.id));
+  const lastValuationJob = showLatestResearchError(currentResearchJob, "stock-opportunity") && currentResearchJob?.subject_id === selectedInvestmentId
+    ? currentResearchJob : undefined;
   const candidateIds = new Set(investmentCandidates.map((item) => item.id));
   const lastOpportunityAnalysis = portraitGeneratedTime(data.opportunityResults
     .filter((item) => candidateIds.has(item.profileId))
@@ -144,7 +151,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       window.localStorage.getItem(lastClickedKey(currentId, "investment")) === "__none__" ? "" :
         chooseProfile(investmentCandidates, window.localStorage.getItem(lastClickedKey(currentId, "investment")))?.id || "");
   }, [currentId, profiles, investmentCandidates]);
-  useEffect(() => { setBatchSelectedIds([]); setSubmittedBatch(null); }, [currentId]);
+  useEffect(() => { setBatchSelectedIds([]); }, [currentId]);
   useEffect(() => { setBatchSelectedIds((ids) => ids.filter((id) => investmentCandidates.some((item) => item.id === id))); }, [investmentCandidates]);
   useEffect(() => {
     if (selectionRestored || !watchedTechnologies.length) return;
@@ -216,8 +223,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "批量分析提交失败");
       if (result.snapshot) onStockData(result.snapshot as StockData, completedRevision);
-      setSubmittedBatch({ profileIds: ids, jobIds: result.result as string[] });
-      setNotice(`已按选择顺序排队，逐只分析 ${ids.length} 家股票`);
+      setNotice(`已提交 ${ids.length} 家股票的投资机会分析，整批完成后统一提醒`);
       await onJobsRefresh();
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(""); }
@@ -259,8 +265,10 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
           <progress value={portraitStepTotal > 0 ? portraitStepCompleted : undefined} max={portraitStepTotal || undefined} aria-label="赢家画像分析进度" />
           <small>按 A 股身份核实、逐家公司画像和估值核查统计；确定入选公司后，总数会更新。</small>
         </div>}
-        {activeJobs.filter((job) => job.kind !== "stock-quotes" && job.kind !== "stock-portrait" && job.status !== "queued").map((job) => <p key={job.id} className="app-winner-job-status" role="status">{job.progress || "分析中"}</p>)}
-        {!portraitJob && ["error", "partial", "interrupted"].includes(String(latestJob?.status)) && visibleJobError &&
+        {opportunityJob && <ResearchTotalProgress job={{status: String(opportunityJob.status), steps_total: opportunityJob.steps_total, steps_completed: opportunityJob.steps_completed}} unit={opportunityUnit} />}
+        {!opportunityJob && showLatestResearchError(currentResearchJob, "stock-opportunity-batch") && lastBatchJob &&
+          <p className="app-winner-job-status error" role="alert">上次投资机会分析{lastBatchJob.status === "partial" ? "部分完成" : "未完成"}：{lastBatchJob.error}</p>}
+        {!portraitJob && showLatestResearchError(currentResearchJob, "stock-portrait") && visibleJobError &&
           <p className="app-winner-job-status error" role="alert">{latestJob?.status === "partial" ? "上次生成部分完成" : "上次生成未完成"}：{visibleJobError}</p>}
       </section>
       {!mature && data.revisions.filter((item) => profiles.some((profile) => profile.id === item.profileId)).length > 0 && <section className="panel">
@@ -280,9 +288,8 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
                 : <div className="app-quadrant-detail app-quadrant-placeholder">点击股票点位或名称，查看六维评分和来源。</div>}</div></section>
           <section className="app-quadrant-card"><div className="app-quadrant-card-heading"><div><h3>投资机会四象限</h3><p>产业机会空间 · 市场预期计入程度</p></div>
             <div className="app-winner-generate app-opportunity-generate"><button type="button" className="app-action-button app-winner-refresh-button" disabled={Boolean(busy) || opportunityRunning || !batchSelectedIds.length} aria-busy={opportunityRunning}
-              onClick={() => void analyzeSelected()}>{busy === "opportunity.analyzeBatch" ? "提交中…" : opportunityRunning ? "逐只分析中…" : `投资机会分析${batchSelectedIds.length ? ` · ${batchSelectedIds.length} 家` : ""}`}</button>
+              onClick={() => void analyzeSelected()}>{busy === "opportunity.analyzeBatch" ? "提交中…" : opportunityRunning ? (opportunityJob?.status === "queued" ? "排队中…" : "分析中…") : `投资机会分析${batchSelectedIds.length ? ` · ${batchSelectedIds.length} 家` : ""}`}</button>
               <small>上次分析：{lastOpportunityAnalysis || "尚未生成"}</small></div></div>
-            {submittedBatch && <div className="research-job-progress" role="status" aria-live="polite"><span>本批已完成 {batchCompleted}/{submittedBatch.jobIds.length} 家{batchCurrent ? ` · 当前：${batchCurrentProfile ? quadrantStockName(batchCurrentProfile, data.quotes, industryNames) : "排队中"}` : ""}</span><progress aria-label="逐只投资机会分析进度" value={batchCompleted} max={submittedBatch.jobIds.length} /></div>}
             <div className="app-quadrant-content"><FactorQuadrantMap profiles={investmentCandidates} quotes={data.quotes} industryNames={industryNames} data={data} technologyId={currentId} simulatedPrices={simulatedPrices} selectedId={selectedInvestmentId} onSelect={selectInvestment} selectedIds={batchSelectedIds} onToggleBatch={toggleBatch} />
               {selectedInvestment ? <div className="v2-stock-investment-detail">
                 {lastValuationJob?.status === "error" && <small className="v2-stock-gap" role="alert">上次机会分析失败：{lastValuationJob.error}</small>}

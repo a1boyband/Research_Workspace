@@ -4,6 +4,11 @@ import { randomUUID } from "node:crypto";
 
 type Context = { db: DatabaseSync; id: string; controller: AbortController; tokens: number; tokenLimit: number };
 const context = new AsyncLocalStorage<Context>();
+const progressScope = new AsyncLocalStorage<() => string>();
+export function withProgressScope<T>(label: () => string, work: () => Promise<T>) {
+  return progressScope.run(label, work);
+}
+export function jobProgressLabel() { return progressScope.getStore()?.(); }
 export function jobSignal() { return context.getStore()?.controller.signal; }
 export function metricsSchema(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS ai_request_metrics(id TEXT PRIMARY KEY,job_id TEXT,kind TEXT,

@@ -20,6 +20,25 @@ New-Item -ItemType Directory -Path 'data' -Force | Out-Null
 Write-Host '正在安装项目依赖（包括 Next.js 和本机 RSSHub）…'
 & npm.cmd ci
 if ($LASTEXITCODE -ne 0) { throw 'npm ci 失败，请检查网络和上方错误。' }
+
+$westockSetup = Join-Path $projectRoot '.agents\skills\westock-data\scripts\setup.cjs'
+$westockBin = Join-Path $projectRoot 'data\westock\bin\westock.exe'
+$westockHome = Join-Path $projectRoot 'data\westock\home'
+if (-not (Test-Path -LiteralPath $westockSetup)) { throw '缺少 WeStock 安装脚本，请检查代码是否完整。' }
+$previousBindir = $env:WESTOCK_BINDIR
+$previousHome = $env:WESTOCK_HOME
+try {
+  $env:WESTOCK_BINDIR = Split-Path -Parent $westockBin
+  $env:WESTOCK_HOME = $westockHome
+  Write-Host '正在安装腾讯 WeStock 数据程序…'
+  & node.exe $westockSetup
+  if ($LASTEXITCODE -ne 0) { throw 'WeStock 安装失败，请检查网络和上方校验错误。' }
+} finally {
+  $env:WESTOCK_BINDIR = $previousBindir
+  $env:WESTOCK_HOME = $previousHome
+}
+if (-not (Test-Path -LiteralPath $westockBin)) { throw "WeStock 安装后未找到程序：$westockBin" }
+Write-Host 'WeStock 已安装。首次使用腾讯板块和资金数据前，请在本机完成 WeStock 授权。'
 if (-not $SkipBuild) {
   Write-Host '正在构建网页…'
   & npm.cmd run build

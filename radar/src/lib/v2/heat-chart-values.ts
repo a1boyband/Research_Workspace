@@ -13,3 +13,24 @@ export function flowDisplayTotals<T extends { date: string; netFlow: number | nu
   }
   return totals;
 }
+
+export function flowEndDates(points: {date:string; netFlow:number|null}[], bucket:(date:string)=>string) {
+  const dates = new Map<string,string>();
+  for (const point of points) {
+    if (!Number.isFinite(point.netFlow)) continue;
+    const key = bucket(point.date);
+    if (point.date > (dates.get(key) ?? "")) dates.set(key, point.date);
+  }
+  return dates;
+}
+
+export function flowCoverage(series: {date:string;netFlow:number|null}[], bucket:(date:string)=>string) {
+  const days=new Map<string,Set<string>>();
+  for(const point of series){
+    if(!Number.isFinite(point.netFlow))continue;
+    const key=bucket(point.date);
+    if(!days.has(key))days.set(key,new Set());
+    days.get(key)!.add(point.date);
+  }
+  return days;
+}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HeatPeriod } from "@/lib/v2/market-treemap";
 import { classifyRotation, type FlowPeriod, type RotationState } from "@/lib/v2/rotation-state";
 import { loadHeatTrend } from "./heat-data";
-import { flowDisplayTotals } from "@/lib/v2/heat-chart-values";
+import { flowCoverage, flowEndDates, flowDisplayTotals } from "@/lib/v2/heat-chart-values";
 
 type Stock = { code: string; name: string; turnover: number | null };
 type Day = { date: string; close: number | null; netFlow: number | null; turnover: number | null };
@@ -30,16 +30,25 @@ export function StockRotationMatrix({items,period,onPeriodChange,onSelect,refres
     return()=>controller.abort();},[key,refresh]);
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const cutoff=bucket(today,period);
-  const rows=useMemo(()=>candidates.map(item=>{const periods=new Map<string,FlowPeriod>();for(const point of history[item.code]||[]){const label=bucket(point.date,period);const row=periods.get(label)||{key:label,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(point.netFlow===null||point.turnover===null||point.close===null)row.complete=false;else{row.netFlow+=point.netFlow;row.turnover+=point.turnover;}periods.set(label,row);}const entries=[...periods.values()].sort((a,b)=>a.key.localeCompare(b.key));return {item,totals:flowDisplayTotals(history[item.code]||[],date=>bucket(date,period)),result:classifyRotation(entries.filter(row=>row.key<cutoff),period)};}),[candidates,history,period,cutoff]);
+  const rows=useMemo(()=>candidates.map(item=>{const periods=new Map<string,FlowPeriod>();for(const point of history[item.code]||[]){const label=bucket(point.date,period);const row=periods.get(label)||{key:label,netFlow:0,turnover:0,days:0,complete:true};row.days++;if(point.netFlow===null||point.turnover===null||point.close===null)row.complete=false;else{row.netFlow+=point.netFlow;row.turnover+=point.turnover;}periods.set(label,row);}const entries=[...periods.values()].sort((a,b)=>a.key.localeCompare(b.key));return {item,days:flowCoverage(history[item.code]||[],date=>bucket(date,period)),dates:flowEndDates(history[item.code]||[],date=>bucket(date,period)),totals:flowDisplayTotals(history[item.code]||[],date=>bucket(date,period)),result:classifyRotation(entries.filter(row=>row.key<cutoff),period)};}),[candidates,history,period,cutoff]);
   const filtered=filter?rows.filter(row=>row.result.state===filter):rows;
   const shown=filtered;
+  const coverage=useMemo(()=>flowCoverage(rows.flatMap(row=>history[row.item.code]||[]),date=>bucket(date,period)),[rows,history,period]);
+ const columnDates=new Map<string,string>();
+ for(const row of rows){
+   for(const [key,date] of row.dates){
+     if(date>(columnDates.get(key)??""))columnDates.set(key,date);
+   }
+ }
   const buckets=[...new Set(shown.flatMap(row=>[...row.totals.keys()]))].sort().slice(-8);
   const values=shown.flatMap(row=>[...row.totals.values()].map(Math.abs)).filter(value=>value>0).sort((a,b)=>a-b);
   const reference=values[Math.floor(values.length*.85)]||1;
   return <article className="market-heat-panel market-rotation-panel stock-rotation-panel"><header><h3>个股资金轮动矩阵</h3></header>
     <div className="market-matrix-period"><div className="market-heat-choice" role="group" aria-label="个股资金周期">{periods.map(([value,name])=><button type="button" key={value} aria-pressed={period===value} onClick={()=>onPeriodChange(value)}>{name}</button>)}</div></div>
     <div className="market-matrix-filters"><button type="button" aria-pressed={filter===null} onClick={()=>setFilter(null)}>全部</button>{states.map(state=><button type="button" key={state} aria-pressed={filter===state} onClick={()=>setFilter(state)}>{state}</button>)}</div>
-    {loading?<p className="market-matrix-loading">正在获取个股资金数据…</p>:<div className="market-rotation-grid" style={{gridTemplateColumns:`108px repeat(${buckets.length||8},minmax(0,1fr))`}}><span>股票 / 周期</span>{buckets.map(label=><span key={label}>{label}{label===cutoff?" · 本期":""}</span>)}{shown.map(({item,totals,result})=><div className="market-rotation-row" key={item.code} style={{gridColumn:`1 / span ${buckets.length+1}`,gridTemplateColumns:`108px repeat(${buckets.length},minmax(0,1fr))`}}><button type="button" title={`${item.name} · ${result.state||result.reason}`} onClick={()=>onSelect(item)}>{item.name}</button>{buckets.map(label=>{const value=totals.get(label),strength=value===undefined?0:Math.min(1,Math.abs(value)/reference);return <span key={label} title={value===undefined?"暂无数据":`${value>0?"流入":value<0?"流出":"净额"} ${(value/1e8).toFixed(2)} 亿元${label===cutoff?" · 本期已有数据":""}`} style={{background:value===undefined?"#dce4e0":value>=0?strength<.34?"#d76469":strength<.67?"#e9484d":"#b91c22":strength<.34?"#69bc8d":strength<.67?"#2fa96c":"#167a51"}}/>;})}</div>)}</div>}
+    {!loading&&shown.some(row=>buckets.some(key=>row.days.has(key)&&row.days.get(key)?.size!==coverage.get(key)?.size))&&<small>虚线框表示部分交易日缺少资金数据，悬停可查看覆盖天数。</small>}{loading?<p className="market-matrix-loading">正在获取个股资金数据…</p>:<div className="market-rotation-grid" style={{gridTemplateColumns:`108px repeat(${buckets.length||8},minmax(0,1fr))`}}><span>股票 / 周期</span>{buckets.map(label=><span key={label}>{columnDates.get(label)}{label===cutoff?" · 本期":""}</span>)}{shown.map(({item,days,dates,totals,result})=><div className="market-rotation-row" key={item.code} style={{gridColumn:`1 / span ${buckets.length+1}`,gridTemplateColumns:`108px repeat(${buckets.length},minmax(0,1fr))`}}><button type="button" title={`${item.name} · ${result.state||result.reason}`} onClick={()=>onSelect(item)}>{item.name}</button>{buckets.map(label=>{const value=totals.get(label),strength=value===undefined?0:Math.min(1,Math.abs(value)/reference);const count=days.get(label)?.size??0;
+ const expected=coverage.get(label)?.size??0;
+ return <span key={label} title={value===undefined?"暂无数据":`${value>0?"流入":value<0?"流出":"净额"} ${(value/1e8).toFixed(2)} 亿元 · 有数据 ${count}/${expected} 个交易日 · 截至 ${dates.get(label)}${label===cutoff?" · 本期已有数据":""}`} style={{outline:count>0&&count<expected?"2px dashed #915900":undefined,outlineOffset:-2,background:value===undefined?"#dce4e0":value>=0?strength<.34?"#d76469":strength<.67?"#e9484d":"#b91c22":strength<.34?"#69bc8d":strength<.67?"#2fa96c":"#167a51"}}/>;})}</div>)}</div>}
     {!loading&&!shown.length&&<p className="empty">当前范围暂无符合条件的个股。</p>}{error&&<p role="status">{error}</p>}
   </article>;
 }

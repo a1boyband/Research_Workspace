@@ -24,7 +24,7 @@ function heatQuery(kind:Kind,period:HeatPeriod,metric:HeatMetric,sector:string,c
 }
 function useHeat(kind:Kind,period:HeatPeriod,metric:HeatMetric,refresh:number,sector="",category="industry"){
  const [data,setData]=useState<Result|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState("");
- useEffect(()=>{const c=new AbortController();setLoading(true);setError("");const q=heatQuery(kind,period,metric,sector,category);q.set("local","1");
+ useEffect(()=>{const c=new AbortController();setLoading(true);setData(null);setError("");const q=heatQuery(kind,period,metric,sector,category);q.set("local","1");
  loadHeatResult<Result>(q,refresh).then(value=>{if(!c.signal.aborted)setData(value);}).catch(e=>{if(!c.signal.aborted)setError(String(e));}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
  return()=>c.abort();},[kind,period,metric,refresh,sector,category]);return {data,loading,error};
 }
@@ -60,8 +60,14 @@ function FlowChart({item,kind,period,onPeriodChange,refresh}:{item:Item;kind:Kin
  const recent=useMemo(()=>{const buckets=new Map<string,{flow:number;hasFlow:boolean;close:number|null}>();
  for(const point of data?.points||[]){const key=periodBucket(point.date,period),row=buckets.get(key)||{flow:0,hasFlow:false,close:null};if(point.netFlow!==null){row.flow+=point.netFlow;row.hasFlow=true;}if(point.close!==null)row.close=point.close;buckets.set(key,row);}
  let previousClose:number|null=null;
- const periodsWithChange=[...buckets].sort(([a],[b])=>a.localeCompare(b)).map(([key,row])=>{const change=previousClose!==null&&row.close!==null&&previousClose>0?(row.close/previousClose-1)*100:null;previousClose=row.close;return {key,flow:row.hasFlow?row.flow:null,change};});
- return periodsWithChange.slice(-8);},[data,period]);
+ const endDates=new Map<string,string>();
+ for(const point of data?.points||[]){
+   if(point.netFlow===null && point.close===null)continue;
+   const key=periodBucket(point.date,period);
+   if(point.date>(endDates.get(key)??""))endDates.set(key,point.date);
+ }
+ const periodsWithChange=[...buckets].sort(([a],[b])=>a.localeCompare(b)).map(([key,row])=>{const change=previousClose!==null&&row.close!==null&&previousClose>0?(row.close/previousClose-1)*100:null;previousClose=row.close;return {key:endDates.get(key),flow:row.hasFlow?row.flow:null,change};});
+ return periodsWithChange.filter(row=>row.key).slice(-8);},[data,period]);
  const latest=recent.at(-1),changeLabel=kind==="industry"?"产业指数涨跌幅":"股票涨跌幅";
  useEffect(()=>{if(!data||!host.current)return;let dead=false,chart:import("echarts").ECharts|undefined,stopResize:(()=>void)|undefined;void import("echarts").then(e=>{if(dead||!host.current)return;chart=instance.current??=e.init(host.current);chart.setOption({animation:false,grid:{left:65,right:58,top:42,bottom:42},tooltip:{trigger:"axis",confine:true,transitionDuration:0,enterable:false},legend:{data:["主力净流入",changeLabel],top:4,textStyle:{color:"#596e61"}},xAxis:{type:"category",data:recent.map(row=>row.key),axisLabel:{color:"#66776d",hideOverlap:true}},yAxis:[{type:"value",axisLabel:{formatter:(value:number)=>`${value}亿`},splitLine:{lineStyle:{type:"dashed",color:"#e5eae7"}}},{type:"value",axisLabel:{formatter:(value:number)=>`${value}%`},splitLine:{show:false}}],series:[{name:"主力净流入",type:"bar",barMaxWidth:54,data:recent.map(row=>row.flow===null?null:Number((row.flow/1e8).toFixed(2))),itemStyle:{color:(p:{value:number})=>p.value>=0?"#d84d4d":"#2a9c70",borderRadius:[6,6,0,0]},tooltip:{valueFormatter:(value:unknown)=>formatHeatValue(value," 亿元")}},{name:changeLabel,type:"line",yAxisIndex:1,smooth:true,connectNulls:false,data:recent.map(row=>row.change===null?null:Number(row.change.toFixed(2))),lineStyle:{color:"#e2a02f",width:2},itemStyle:{color:"#e2a02f"},tooltip:{valueFormatter:(value:unknown)=>formatHeatValue(value,"%")}}]});stopResize=observeHeatResize(host.current!,()=>chart?.resize());});return()=>{dead=true;stopResize?.();};},[data,period,changeLabel]);
  return <article className={`market-heat-panel market-rotation-panel${kind==="stock"?" stock-rotation-panel":""}`}><header><div><h3>{item.name}</h3><p>{latest?latest.key:"最近周期"} · 主力净流入{data?.source?` · ${data.source}`:""}</p></div><strong className="market-sector-flow-total" style={{color:latest?.flow!=null&&latest.flow<0?"#2a9c70":undefined}}>{latest?money(latest.flow):"—"}</strong></header><Choice name={kind==="industry"?"产业资金周期":"个股资金周期"} options={periods} value={period} onChange={onPeriodChange}/>{error&&<p role="alert">{error}</p>}<div ref={host} className="market-sector-flow-canvas" style={{display:data?.points.length?"block":"none"}}/>{data?.points.length===0&&!error&&<p className="empty">当前范围暂无历史资金或价格数据。</p>}{!data&&!error&&<p className="market-treemap-loading">正在获取历史资金数据…</p>}</article>;
@@ -69,8 +75,23 @@ function FlowChart({item,kind,period,onPeriodChange,refresh}:{item:Item;kind:Kin
 export function CapitalFlowPage(){
  const [metric,setMetric]=useState<HeatMetric>("change"),[industryPeriod,setIndustryPeriod]=useState<HeatPeriod>("week"),[stockPeriod,setStockPeriod]=useState<HeatPeriod>("week"),[stockMatrixPeriod,setStockMatrixPeriod]=useState<HeatPeriod>("week"),[matrixPeriod,setMatrixPeriod]=useState<MatrixPeriod>("week"),[industrySide,setIndustrySide]=useState<"up"|"down">("up");
  const [area,setArea]=useState<Area>("turnover"),[category,setCategory]=useState("auto"),[top,setTop]=useState(20),[sector,setSector]=useState<Item|null>(null),[stock,setStock]=useState<Item|null>(null),[refresh,setRefresh]=useState(0);
- const [updating,setUpdating]=useState(false),[updateStatus,setUpdateStatus]=useState("");
+ const [updating,setUpdating]=useState(false),[updateStatus,setUpdateStatus]=useState(""),[updateRun,setUpdateRun]=useState<{id:string;status:string;step:string;done:number;total:number;error:string|null}|null>(null);
  const updatePending=useRef(false);
+ const observedRun=useRef("");
+ useEffect(()=>{let active=true;const poll=async()=>{try{
+  const response=await fetch("/api/v2/market-treemap/refresh",{cache:"no-store"});
+  if(!response.ok)return;
+  const body=await response.json() as {run:typeof updateRun};
+  if(!active)return;
+  const run=body.run;
+  setUpdateRun(run);setUpdating(run?.status==="queued"||run?.status==="running");
+  if(run&&["success","partial","error","interrupted"].includes(run.status)&&observedRun.current!==run.id){
+   if(observedRun.current===`${run.id}:active`)setRefresh(Date.now());
+   setUpdateStatus(run.status==="success"?"":run.step+(run.error?" · "+run.error:""));
+   observedRun.current=run.id;
+  }else if(run&&["queued","running"].includes(run.status))observedRun.current=`${run.id}:active`;
+ }catch{}};void poll();const timer=window.setInterval(()=>void poll(),2000);
+ return()=>{active=false;window.clearInterval(timer);};},[]);
  const industry=useHeat("industry",industryPeriod,metric,refresh,"",category),stocks=useHeat("stock",stockPeriod,metric,refresh,sector?.code||"",category);
  const ii=useMemo(()=>rankHeatmapSides(industry.data?.items||[],x=>x.value,top),[industry.data,top]);
  const si=useMemo(()=>rankHeatmapSides(stocks.data?.items||[],x=>x.value,top),[stocks.data,top]);
@@ -81,22 +102,19 @@ export function CapitalFlowPage(){
  const update=async()=>{
   if(updatePending.current)return;
   updatePending.current=true;setUpdating(true);setUpdateStatus("");
-  const requestedAt=Date.now();
-  const results=await Promise.allSettled([
-    heatQuery("industry",industryPeriod,metric,"",category),
-    heatQuery("stock",stockPeriod,metric,sector?.code||"",category),
-  ].map(query=>{
-    query.set("refresh",String(requestedAt));
-    return loadHeatResult<Result>(query,requestedAt);
-  }));
-  const failed=results.filter(result=>result.status==="rejected").length;
-  const incomplete=results.some(result=>result.status==="fulfilled"&&result.value.failed>0);
-  if(failed||incomplete)setUpdateStatus(failed===results.length?"更新失败，继续显示本机数据。":"部分行情未能更新，请查看当前统计区间。");
-  setRefresh(Date.now());setUpdating(false);updatePending.current=false;
+  try{
+   const response=await fetch("/api/v2/market-treemap/refresh",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({industryPeriod,stockPeriod,metric,category,sector:sector?.code||""})});
+   const body=await response.json() as {run:typeof updateRun;error?:string};
+   if(!response.ok||!body.run)throw new Error(body.error||"热力图更新未启动");
+   setUpdateRun(body.run);observedRun.current=`${body.run.id}:active`;
+  }catch(error){setUpdating(false);setUpdateStatus(error instanceof Error?error.message:String(error));}
+  finally{updatePending.current=false;}
  };
  const panels=[{key:"industry",kind:"industry" as const,title:"产业指数",items:industrySide==="up"?industryUp:industryDown,result:industry},{key:"stock",kind:"stock" as const,title:"个股",items:industrySide==="up"?stockUp:stockDown,result:stocks}];
  return <section className="panel market-treemap-page">
- <div className="panel-title"><div><h2>市场热力图 · Market Heatmap</h2><p>产业与个股双图联动，观察价格强弱和主力资金净流向。</p></div><button type="button" className="app-update-button" disabled={updating} onClick={()=>void update()}><RefreshCw size={15} aria-hidden="true"/> {updating?"更新中":"更新数据"}</button></div>
+ <div className="panel-title"><div><h2>市场热力图 · Market Heatmap</h2><p>产业与个股双图联动，观察价格强弱和主力资金净流向。</p></div><button type="button" className="app-update-button" disabled={updating} aria-busy={updating} onClick={()=>void update()}><RefreshCw size={15} aria-hidden="true"/> {updating?"更新中":"更新数据"}</button></div>
+ {updating&&<div className="market-heat-update-progress" role="status" aria-live="polite"><div><strong>热力图更新进度</strong><span>已完成 {updateRun?.done||0}/{updateRun?.total||2} 项 · {updateRun?.step||"正在提交更新任务"}</span></div><progress value={updateRun?.done||0} max={updateRun?.total||2} aria-label="热力图行情更新进度"/></div>}
  {updateStatus&&<p role="status">{updateStatus}</p>}
  <div className="market-heat-toolbar"><div className="market-heat-row"><span>指标</span><Choice name="指标" options={metrics} value={metric} onChange={setMetric}/><label>产业分类 <select value={category} onChange={e=>{setCategory(e.target.value);setSector(null);setStock(null);}}><option value="auto">腾讯行业板块（默认）</option><option value="tencent-industry">腾讯行业板块</option><option value="tencent-concept">腾讯概念板块</option></select></label><label>矩形面积 <select value={area} onChange={e=>setArea(e.target.value as Area)}><option value="float">流通市值</option><option value="turnover">成交额</option><option value="equal">等面积</option></select></label><label>展示数量 <select value={top} onChange={e=>setTop(Number(e.target.value))}><option value={20}>Top 20</option><option value={40}>Top 40</option><option value={60}>Top 60</option></select></label><button type="button" onClick={()=>{setSector(null);setStock(null);}}>清除选择</button></div></div>
  <div className="market-heat-grid">{panels.map(panel=><article className="market-heat-panel" data-panel={panel.key} key={panel.key}><header><div><h3>{panel.title}</h3>{panel.result.data?.source&&<p>{panel.result.data.source}</p>}{panel.kind==="stock"&&<p>{sector?`${sector.name}成分股`:"全市场个股"}</p>}</div>{panel.kind==="industry"&&<label className="market-heat-switch">{metric==="change"?"涨幅":"流入"} <input type="checkbox" role="switch" checked={industrySide==="down"} onChange={e=>setIndustrySide(e.target.checked?"down":"up")}/> {metric==="change"?"跌幅":"流出"}</label>}</header><Choice name={panel.kind==="industry"?"产业周期":"个股周期"} options={periods} value={panel.kind==="industry"?industryPeriod:stockPeriod} onChange={panel.kind==="industry"?changePeriod:changeStockPeriod}/><span className="market-heat-date-range" aria-live="polite">{panel.result.data?.start?`统计区间：${panel.result.data.start}${panel.result.data.start===panel.result.data.end?"":` 至 ${panel.result.data.end}`}`:panel.result.loading?"统计区间加载中…":"统计区间未取得"}</span>{panel.result.error&&<p role="alert">{panel.result.error}</p>}<div style={{position:"relative"}}><HeatChart items={panel.items} kind={panel.kind} metric={metric} area={area} onSelect={x=>{if(panel.kind==="industry"){setSector(current=>current?.code===x.code?null:x);setStock(null);}else setStock(current=>current?.code===x.code?null:x);}}/>{(panel.result.loading||panel.items.length===0)&&<p className="market-treemap-loading" style={{position:"absolute",inset:0,margin:0,background:"var(--app-surface)"}}>{panel.result.loading?"正在获取行情…":"当前范围暂无本机数据，可点击「更新数据」。"}</p>}</div></article>)}{!sector?<RotationMatrixV2 items={industry.data?.items||[]} refresh={refresh} period={matrixPeriod} onPeriodChange={setMatrixPeriod} onSelect={index=>setSector(current=>current?.code===index.code?null:industry.data?.items.find(item=>item.code===index.code)||{...index,group:"行业板块",value:0,change:null,netFlow:null,turnover:null,marketCap:null,floatCap:null})}/>:<FlowChart refresh={refresh} key={sector.code} item={sector} kind="industry" period={matrixPeriod} onPeriodChange={setMatrixPeriod}/>}{stock?<FlowChart refresh={refresh} key={stock.code} item={stock} kind="stock" period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod}/>:<StockRotationMatrix items={stocks.data?.items||[]} period={stockMatrixPeriod} onPeriodChange={setStockMatrixPeriod} refresh={refresh} onSelect={item=>setStock(stocks.data?.items.find(stockItem=>stockItem.code===item.code)||null)}/> }</div>

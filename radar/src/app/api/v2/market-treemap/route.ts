@@ -76,8 +76,8 @@ function datedQuote(row:Raw,date:string|null):HeatDay|undefined{
   if(!Number.isFinite(flow))return undefined;
   return {date,open:Number(row.f17)>0?Number(row.f17):null,close:Number(row.f2),netFlow:flow,turnover:Number(row.f6),provisional:chinaClock.format(new Date(row.f124*1000))<"15:00"};
 }
-async function history(secid:string,start:string,end:string,refresh:number,local:boolean,through?:string,quote?:HeatDay) {
-  const {points,priceAvailable,flowAvailable,source}=local?readHeatHistory(secid):
+async function history(secid:string,start:string,end:string,refresh:number,local:boolean,through?:string,quote?:HeatDay,cached?:ReturnType<typeof readHeatHistory>) {
+  const {points,priceAvailable,flowAvailable,source}=local?(cached??readHeatHistory(secid)):
     (quote&&appendHeatQuote(secid,quote))||await getHeatHistory(secid,refresh,through);
   const values=aggregateHistory(
     points.filter(p=>p.close!==null).map(p=>`${p.date},${p.open??""},${p.close}`),
@@ -91,7 +91,22 @@ async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMet
   const today=chinaToday(),marketDate=saved?.date||quoteDate(rows);
   if(!local&&marketDate)catalogSnapshot(period==="day"?`${scope}:day:${metric}`:scope,{rows,date:marketDate});
   if(local&&!marketDate)return {items:[],kind,period,metric,start:null,end:null,marketDate:null,total:0,failed:0,errorPreview:[]};
-  const end=marketDate||today;
+  let end=marketDate||today;
+  const histories=new Map<string,ReturnType<typeof readHeatHistory>>();
+  if(local && period!=="day"){
+    const beforeClose=Number(new Date().toISOString().slice(11,13))<7;
+    const dates:string[]=[];
+    for(const row of rows){
+      const id=`${kind==="industry"?90:row.f13}.${row.f12}`;
+      const cached=readHeatHistory(id);
+      histories.set(id,cached);
+      const {points}=cached;
+      const last=points.findLast(point=>point.date<=end && (point.date<today || !beforeClose) &&
+        (metric==="change"?point.close!=null:point.netFlow!=null));
+      if(last)dates.push(last.date);
+    }
+    if(dates.length)end=dates.sort().at(-1)!;
+  }
   const start=periodStart(period,end),items:Record<string,unknown>[]=[],errors:string[]=[];let cursor=0;
   await Promise.all(Array.from({length:period==="day"?1:12},async()=>{
     while(cursor<rows.length){const row=rows[cursor++];let change=row.f3!=null&&Number.isFinite(Number(row.f3))?Number(row.f3):null;
@@ -99,7 +114,7 @@ async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMet
       if(period==="day"&&row.flowSource==="腾讯自选股"&&netFlow===null)errors.push(`${row.f14}: 腾讯资金快照未取得`);
       const rowDate=Number(row.f124)>0?chinaDate(Number(row.f124)):marketDate;
       if(period!=="day")try{
-        const values=await history(`${kind==="industry"?90:row.f13}.${row.f12}`,start,end,refresh,local,rowDate&&rowDate<today?rowDate:undefined,rowDate&&rowDate<=today?datedQuote(row,rowDate):undefined);
+        const values=await history(`${kind==="industry"?90:row.f13}.${row.f12}`,start,end,refresh,local,rowDate&&rowDate<today?rowDate:undefined,rowDate&&rowDate<=today?datedQuote(row,rowDate):undefined,histories.get(`${kind==="industry"?90:row.f13}.${row.f12}`));
         if(kind==="stock"&&westockEnabled()&&values.source!=="腾讯自选股"){errors.push(`${row.f14}: 尚无腾讯历史资金数据`);continue;}
         ({change,netFlow}=values);
         if(!local&&values.incomplete)errors.push(`${row.f14}: 价格或资金历史未能更新`);
@@ -111,7 +126,7 @@ async function assemble(kind:"industry"|"stock",period:HeatPeriod,metric:HeatMet
     }
   }));
   const tencent=kind==="industry"?category.startsWith("tencent-"):(westockEnabled()&&(!sector||sector.startsWith("pt")));
-  return {items:kind==="industry"&&!tencent?dedupeEquivalentSectors(items as {name:string;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null}[]):items,kind,period,metric,start,end,marketDate,total:rows.length,failed:errors.length,errorPreview:errors.slice(0,3),fetchedAt:new Date().toISOString(),source:tencent?"腾讯自选股":kind==="stock"&&(period!=="day"&&westockEnabled()||rows.some(row=>row.flowSource==="腾讯自选股"))?"腾讯资金 / 东方财富候选与行情":"东方财富"};
+  return {items:kind==="industry"&&!tencent?dedupeEquivalentSectors(items as {name:string;change:number|null;netFlow:number|null;turnover:number|null;marketCap:number|null;floatCap:number|null}[]):items,kind,period,metric,start,end,marketDate:end,total:rows.length,failed:errors.length,errorPreview:errors.slice(0,3),fetchedAt:new Date().toISOString(),source:tencent?"腾讯自选股":kind==="stock"&&(period!=="day"&&westockEnabled()||rows.some(row=>row.flowSource==="腾讯自选股"))?"腾讯资金 / 东方财富候选与行情":"东方财富"};
 }
 export async function GET(request:Request) {
   try{checkAccess(request);const q=new URL(request.url).searchParams;

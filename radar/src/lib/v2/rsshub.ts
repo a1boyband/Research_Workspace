@@ -117,7 +117,7 @@ export function articleMatchesIndustry(name: string, title: string, summary = ""
   return pattern ? pattern.test(title) || pattern.test(summary) :
     title.includes(name) || summary.includes(name);
 }
-export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; technologyId?: string } = {}) {
+export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; technologyId?: string; collectOnly?: boolean } = {}) {
   const newArticleIndustries = new Set<string>();
   const routes = db
     .prepare(`SELECT * FROM rsshub_routes WHERE enabled=1
@@ -215,7 +215,7 @@ export async function pullRoutes(db: DatabaseSync, scope: { domainId?: string; t
       summary.errors.push(`${route.name}：${message}`);
     }
   }
-  if (newArticleIndustries.size) {
+  if (!scope.collectOnly && newArticleIndustries.size) {
     const { startCompanyStageResearch } = await import("./company-stage-research");
     for (const technologyId of newArticleIndustries) startCompanyStageResearch(db, technologyId);
   }

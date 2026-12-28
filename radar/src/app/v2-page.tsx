@@ -25,6 +25,7 @@ import { IndustryIndexPage } from "./industry-index-page";
 import { MarketJournalPage } from "./market-journal-page";
 import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
+import { CyclePage } from "./cycle-page";
 import { CapitalFlowPage } from "./capital-flow-page";
 import { TaskPlannerPage } from "./task-planner-page";
 import { InvestmentCalendarPage } from "./investment-calendar-page";
@@ -105,6 +106,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
+  { label: "周期", icon: CircleDot, children: ["周期"] },
   { label: "宏观视角", icon: NotebookPen, children: ["行情手记", "资本流向", "市场情绪", "电报", "投资日历"] },
   { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
@@ -625,6 +627,7 @@ export default function V2Page() {
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}
+          {view === "周期" && <CyclePage onNavigate={setView} />}
           {view === "投资日历" && <InvestmentCalendarPage />}
           {view === "待办管理" && <TaskPlannerPage />}
           {view === "产业候选池" && (

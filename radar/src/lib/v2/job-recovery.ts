@@ -3,6 +3,7 @@ import { startTechnologyResearch, startCoreLeaderResearch, startForecastInstitut
 import { startStockPortrait, startStockQuoteRefresh, startStockOpportunity, startStockOpportunityBatch } from "../stock/research";
 import { startCompanyStageResearch } from "./company-stage-research";
 
+import {startCycleScan,startCycleNews} from "./cycles";
 const recovered = new WeakSet<DatabaseSync>();
 /** Recover only tasks with a persisted operation descriptor, never guess legacy arguments. */
 export function recoverInterruptedJobs(db: DatabaseSync) {
@@ -24,6 +25,8 @@ export function recoverInterruptedJobs(db: DatabaseSync) {
         case "stock-opportunity": id = startStockOpportunity(db,p.subjectId); break;
         case "stock-opportunity-batch": id = startStockOpportunityBatch(db,p.subjectId,JSON.parse(p.profileIds))[0]; break;
         case "stock-quotes": id = startStockQuoteRefresh(db); break;
+        case "cycle-scan": id=startCycleScan(db); break;
+        case "cycle-news": if(!p.date||!p.sector||!p.lead)continue; id=startCycleNews(db,p.date,p.sector,p.lead); break;
         default: continue;
       }
       db.prepare("UPDATE ai_job_resume SET resumed_job_id=? WHERE job_id=?").run(id,row.job_id);

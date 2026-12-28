@@ -6,7 +6,7 @@ import { useUrlTab } from "./use-url-tab";
 import { AccessibleTabBar } from "./accessible-tab-bar";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChartNoAxesCombined, CircleAlert, MapPinned, RefreshCw } from "lucide-react";
+import { ChartNoAxesCombined, MapPinned, RefreshCw } from "lucide-react";
 import { WinnerQuadrantMap } from "./winner-quadrant-map";
 import { FactorQuadrantMap, FactorDetail, type FactorData } from "./opportunity-factor-panel";
 import { WinnerProfilePanel } from "./winner-profile-panel";
@@ -117,6 +117,9 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
   const portraitStepTotal = Number(portraitJob?.steps_total || 0);
   const portraitStepCompleted = Math.min(portraitStepTotal, Math.max(0, Number(portraitJob?.steps_completed || 0)));
   const quoteRunning = activeJobs.some((job) => job.kind === "stock-quotes");
+  const quoteJob = activeJobs.find((job) => job.kind === "stock-quotes");
+  const quoteTotal = Math.max(0, Number(quoteJob?.steps_total) || 0);
+  const quoteCompleted = Math.min(quoteTotal, Math.max(0, Number(quoteJob?.steps_completed) || 0));
   const selectedValuationJob = activeJobs.find((job) => job.kind === "stock-opportunity" && job.subject_id === selectedInvestmentId);
   const opportunityJob = activeJobs.find((job) => job.kind === "stock-opportunity-batch")
     || activeJobs.find((job) => job.kind === "stock-opportunity");
@@ -190,7 +193,7 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "操作失败");
       if (result.snapshot) onStockData(result.snapshot as StockData,completedRevision);
-      setNotice(success);
+      if (action !== "quotes.refresh") setNotice(success);
       await onJobsRefresh();
       return true;
     } catch (cause) { setError(errorMessage(cause)); return false; }
@@ -308,9 +311,13 @@ export function StockResearchPage({ technologies, domains, jobs, portraitRuns, p
       </section>
     </> : <section className="panel app-stock-panel"><div className="panel-title"><div><h2>股票信息</h2><p>展示并更新赢家地图中所有 A 股股票的行情。</p></div>
       <button type="button" className="app-action-button" disabled={Boolean(busy) || quoteRunning || !data.profiles.length} aria-busy={quoteRunning}
-        onClick={() => void run("quotes.refresh", {}, "行情更新已排队") }><RefreshCw size={15} />{busy === "quotes.refresh" ? "提交中…" : quoteRunning ? "拉取中…" : "更新股票行情"}</button></div>
-      <p className="app-source-note"><CircleAlert size={15} aria-hidden="true" /> 请在网络直连情况下更新。PE/PB 为当前值，不能当作历史估值分位。</p>
-      {activeJobs.filter((job) => job.kind === "stock-quotes" && job.status !== "queued").map((job) => <p key={job.id} role="status">{job.progress || "拉取中"}</p>)}
+        onClick={() => void run("quotes.refresh", {}, "") }><RefreshCw size={15} />{busy === "quotes.refresh" ? "提交中…" : quoteJob?.status === "queued" ? "排队中…" : quoteRunning ? "拉取中…" : "更新股票行情"}</button></div>
+      {quoteJob && <div className="research-alert research-job-progress" role="status" aria-live="polite">
+        <div className="research-job-progress-head"><strong>{quoteJob.status === "queued" ? "股票行情排队中" : "股票行情更新进度"}</strong>
+          <span>{quoteTotal > 0 ? `已完成 ${quoteCompleted}/${quoteTotal} · 剩余 ${quoteTotal - quoteCompleted} 只` : "等待开始"}</span></div>
+        <progress value={quoteTotal > 0 ? quoteCompleted : undefined} max={quoteTotal || undefined} aria-label="股票行情更新进度" />
+        {quoteJob.status === "running" && <small>{quoteJob.progress || "正在拉取行情"}</small>}
+      </div>}
       <div className="table-scroll"><table className="app-source-table"><thead><tr><th>股票</th><th>一级领域 / 产业方向</th><th>板块</th>{quoteSortHeader("股价", "priceCny")}{quoteSortHeader("涨跌幅", "changePercent")}{quoteSortHeader("总市值", "marketCapCny100m")}<th aria-sort={quoteSortKey === "peTtm" || quoteSortKey === "pb" ? (quoteSortDescending ? "descending" : "ascending") : "none"}><span className="app-stock-sort-pair">{quoteSortButton("PE", "peTtm")}<span aria-hidden="true">/</span>{quoteSortButton("PB", "pb")}</span></th>{quoteSortHeader("近六月", "return6mPct")}<th>一年价格位置</th><th>交易日 / 状态</th></tr></thead>
         <tbody>{historicalQuotes.map((row) => {
           const { quote } = row;

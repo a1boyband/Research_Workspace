@@ -108,6 +108,7 @@ export function startStockQuoteRefresh(db: DatabaseSync) {
   if (!tickers.length) throw new Error("赢家地图暂无 A 股股票");
   return enqueue(db, "stock-quotes", "all", async (jobId) => {
     const failed: string[] = [];
+    planJobSteps(db, jobId, tickers.length);
     for (const [index, ticker] of tickers.entries()) {
       progress(db, jobId, `更新行情 ${index + 1}/${tickers.length}：${ticker}`);
       try { saveQuote(db, await fetchStockQuote(ticker)); }
@@ -116,6 +117,7 @@ export function startStockQuoteRefresh(db: DatabaseSync) {
         markQuoteError(db, ticker, reason);
         failed.push(`${ticker}：${reason}`);
       }
+      completeJobStep(db, jobId);
     }
     if (failed.length) throw new Error(`行情更新失败 ${failed.length}/${tickers.length} 项：${failed.slice(0, 3).join("；")}`);
   });

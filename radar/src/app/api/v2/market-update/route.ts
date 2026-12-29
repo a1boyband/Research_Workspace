@@ -1,5 +1,4 @@
 import { GET as readTelegraphs } from "../cls-telegraph/route";
-import { POST as refreshCalendar } from "../investment-calendar/route";
 import { syncClsTopics, enrichClsTopicPlates } from "@/lib/server/cls-topics";
 import { pullRoutes } from "@/lib/v2/rsshub";
 import { randomUUID } from "node:crypto";
@@ -39,7 +38,7 @@ async function run(id: string) {
     JOIN technology_industry_indices l ON l.index_id=c.id
     JOIN technologies t ON t.id=l.technology_id
     WHERE t.watch_state='watched' AND c.id LIKE '90.pt%' ORDER BY c.id`).all() as {id:string}[]).map(row=>row.id);
-  let total = tickers.length + 10 + watchedIndices.length;
+  let total = tickers.length + 9 + watchedIndices.length;
   let done = 0;
   const failures: string[] = [];
   const task = async (label: string, work: () => Promise<unknown>) => {
@@ -55,11 +54,6 @@ async function run(id: string) {
       const response=await readTelegraphs(internal("cls-telegraph","GET"));
       const body=await response.json();
       if(!response.ok || !body.complete) throw new Error(body.error || Object.values(body.errors||{}).join("；") || "电报采集不完整");
-    });
-    await task("投资日历",async()=>{
-      const response=await refreshCalendar(internal("investment-calendar","POST"));
-      const body=await response.json();
-      if(!response.ok || body.warning) throw new Error(body.error || body.warning || "日历更新失败");
     });
     await task("话题广场",async()=>{
       await syncClsTopics(db);
@@ -114,7 +108,7 @@ async function run(id: string) {
       }
       throw new Error("市场情绪采集超时");
     });
-    update(id, failures.length ? "partial" : "success", failures.length ? "部分更新失败" : "行情、电报、话题、日历及订阅已更新", done, total, failures.length ? failures.slice(0, 8).join("；") : null);
+    update(id, failures.length ? "partial" : "success", failures.length ? "部分更新失败" : "行情、电报、话题及订阅已更新", done, total, failures.length ? failures.slice(0, 8).join("；") : null);
   } catch (error) { update(id, "error", "更新中断", done, total, error instanceof Error ? error.message : String(error)); }
 }
 export async function GET(request: Request) {

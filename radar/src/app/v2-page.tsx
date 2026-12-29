@@ -9,7 +9,6 @@ import {
   CircleDot,
   Database,
   LayoutDashboard,
-  NotebookPen,
   BookOpen,
   Network,
   PanelLeftClose,
@@ -27,7 +26,6 @@ import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
 import { CyclePage } from "./cycle-page";
 import { CapitalFlowPage } from "./capital-flow-page";
-import { InvestmentCalendarPage } from "./investment-calendar-page";
 import { ClsTelegraphPage } from "./cls-telegraph-page";
 import { AppPagination } from "./app-pagination";
 import { IndustryWorkspace } from "./industry-workspace";
@@ -106,7 +104,6 @@ const empty: Data = {
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
   { label: "周期分析", icon: CircleDot, children: ["历史周期"] },
-  { label: "宏观视角", icon: NotebookPen, children: ["行情手记", "资本流向", "市场情绪", "电报", "投资日历"] },
   { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
     label: "产业发现",
@@ -121,7 +118,7 @@ const sections = [
   {
     label: "信息中心",
     icon: Database,
-    children: ["信息库"],
+    children: ["信息库", "行情手记", "资本流向", "市场情绪", "电报"],
   },
   { label: "系统配置", icon: Settings, children: ["AI配置", "RSSHub路由", "文章规则", "数据同步"] },
 ] as const;
@@ -628,7 +625,6 @@ export default function V2Page() {
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}
           {view === "历史周期" && <CyclePage view={view} onNavigate={setView} />}
-          {view === "投资日历" && <InvestmentCalendarPage />}
           {view === "产业候选池" && (
             <>
               <Panel

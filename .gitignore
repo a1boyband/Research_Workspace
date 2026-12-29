@@ -4,4 +4,7 @@
 # Local dependencies used to render demo media.
 /.demo-tools/
 
+# Installed packages are recreated from package-lock.json.
+node_modules/
+
 # The publishable demo GIF is kept in docs/demo/radar-demo.gif.

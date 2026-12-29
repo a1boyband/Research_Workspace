@@ -1,0 +1,45 @@
+npm notice run technology-lifecycle-radar@0.1.0 build
+npm notice run next build
+▲ Next.js 16.5.3 (Turbopack)
+⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+ We detected multiple lockfiles and selected the directory of D:\workspace\ResearchWorkspace\package-lock.json as the root directory.
+ To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+   See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+ Detected additional lockfiles: 
+   * D:\workspace\ResearchWorkspace\radar\package-lock.json
+
+✓ Running next.config.ts took 57ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 5.1s
+  Running TypeScript ...
+  Finished TypeScript in 8.0s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/3) ...
+✓ Generating static pages using 7 workers (3/3) in 301ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /api/radar/topics
+├ ƒ /api/v2
+├ ƒ /api/v2/cls-telegraph
+├ ƒ /api/v2/data-sync
+├ ƒ /api/v2/industry-indices
+├ ƒ /api/v2/investment-calendar
+├ ƒ /api/v2/market-emotion
+├ ƒ /api/v2/market-index
+├ ƒ /api/v2/market-journal
+├ ƒ /api/v2/market-treemap
+├ ƒ /api/v2/market-treemap/trend
+├ ƒ /api/v2/market-update
+├ ƒ /api/v2/playbook
+├ ƒ /api/v2/rsshub-feed
+├ ƒ /api/v2/stocks
+└ ƒ /api/v2/task-planner
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

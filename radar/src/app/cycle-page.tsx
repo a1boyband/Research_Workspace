@@ -6,11 +6,8 @@ import {
   CalendarDays,
   ChartCandlestick,
   ChevronDown,
-  Flame,
-  Layers,
   Plus,
   RefreshCw,
-  Search,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
@@ -28,8 +25,20 @@ import type {
   CycleQuote,
 } from "@/lib/v2/cycle-types";
 import { qualifiesVolume } from "@/lib/v2/cycle-types";
-import type { EmotionDay } from "@/lib/v2/market-emotion";
+import {
+  defaultCycleFilter,
+  matchesCycleFilter,
+  normalizeCycleFilter,
+  type CycleFilter,
+} from "@/lib/v2/cycle-filter";
 import { AppPagination } from "./app-pagination";
+import { OverviewIndexChart } from "./overview-index-chart";
+import {
+  demoDrill,
+  demoLeads,
+  demoSectors,
+  demoThemes,
+} from "./cycle-demo";
 import "./cycle-page.css";
 
 type Job = {
@@ -52,7 +61,6 @@ type State = {
   scan: Omit<CycleScan, "quotes"> | null;
   records: CycleRecord[];
   bindings: CycleBinding[];
-  emotion: EmotionDay[];
   jobs: Job[];
   quadrants: CycleQuadrant[];
   chains: Record<string, CycleChain>;
@@ -161,129 +169,16 @@ function Candles({ bars }: { bars: CycleBar[] }) {
     </div>
   );
 }
-const emotionSeries = [
-  { key: "limitUp", label: "涨停", color: "#c43b46" },
-  { key: "limitDown", label: "跌停", color: "#168260" },
-  { key: "failedLimit", label: "炸板", color: "#d28c35" },
-  { key: "chained", label: "连板", color: "#546fbd" },
-] as const;
-function EmotionChart({ days }: { days: EmotionDay[] }) {
-  const [range, setRange] = useState(30);
-  const data = days.slice(0, range).reverse();
-  const width = 700,
-    height = 190,
-    pad = 24,
-    max = Math.max(
-      1,
-      ...data.flatMap((d) => emotionSeries.map((s) => d[s.key])),
-    );
-  const x = (i: number) =>
-      pad + (i * (width - 2 * pad)) / Math.max(data.length - 1, 1),
-    y = (n: number) => height - pad - (n * (height - 2 * pad)) / max;
-  return (
-    <>
-      <div className="cycle-card-head">
-        <h3>市场情绪趋势</h3>
-        <select
-          aria-label="情绪趋势范围"
-          value={range}
-          onChange={(e) => setRange(Number(e.target.value))}
-        >
-          <option value={30}>近30交易日</option>
-          <option value={60}>近60交易日</option>
-          <option value={90}>近90交易日</option>
-        </select>
-      </div>
-      {data.length ? (
-        <>
-          <div className="cycle-legend">
-            {emotionSeries.map((s) => (
-              <span key={s.key}>
-                <i style={{ background: s.color }} />
-                {s.label}
-              </span>
-            ))}
-            <span>最高连板：{data.at(-1)?.maxStreak ?? "—"}</span>
-          </div>
-          <svg
-            className="cycle-emotion-svg"
-            viewBox={`0 0 ${width} ${height}`}
-            role="img"
-            aria-label="涨停、跌停、炸板、连板数量趋势"
-          >
-            {[0, 1, 2, 3, 4].map((i) => (
-              <g key={i}>
-                <line
-                  x1={pad}
-                  x2={width - pad}
-                  y1={y((max * i) / 4)}
-                  y2={y((max * i) / 4)}
-                  stroke="#e7ecea"
-                />
-                <text
-                  x="2"
-                  y={y((max * i) / 4) + 4}
-                  fontSize="10"
-                  fill="#65766e"
-                >
-                  {Math.round((max * i) / 4)}
-                </text>
-              </g>
-            ))}
-            {emotionSeries.map((s) => (
-              <g key={s.key}>
-                <polyline
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth="2"
-                  points={data
-                    .map((d, i) => `${x(i)},${y(d[s.key])}`)
-                    .join(" ")}
-                />
-                {data.map((d, i) => (
-                  <circle
-                    key={d.date}
-                    cx={x(i)}
-                    cy={y(d[s.key])}
-                    r="3"
-                    fill={s.color}
-                  >
-                    <title>
-                      {d.date} {s.label} {d[s.key]}
-                    </title>
-                  </circle>
-                ))}
-              </g>
-            ))}
-            <text x={pad} y={height - 4} fontSize="10" fill="#65766e">
-              {data[0].date}
-            </text>
-            <text
-              x={width - pad}
-              y={height - 4}
-              textAnchor="end"
-              fontSize="10"
-              fill="#65766e"
-            >
-              {data.at(-1)?.date}
-            </text>
-          </svg>
-          <small>来源：市场情绪页 · 最近记录 {data.at(-1)?.date}</small>
-        </>
-      ) : (
-        <Empty>市场情绪尚未采集，请前往市场情绪页面同步。</Empty>
-      )}
-    </>
-  );
-}
 function Heatmap({
   sectors,
   onSelect,
+  initialKind = "industry",
 }: {
   sectors: CycleSector[];
   onSelect?: (s: CycleSector) => void;
+  initialKind?: "industry" | "concept";
 }) {
-  const [kind, setKind] = useState<"industry" | "concept">("industry");
+  const [kind, setKind] = useState<"industry" | "concept">(initialKind);
   const sorted = sectors
     .filter((s) => s.kind === kind && s.change != null)
     .sort((a, b) => (b.turnover ?? 0) - (a.turnover ?? 0))
@@ -421,16 +316,27 @@ const stageNames: Record<string, string> = {
 };
 export function CyclePage({
   onNavigate,
+  view,
 }: {
   onNavigate: (page: string) => void;
+  view: "今日行情" | "历史周期";
 }) {
   const [state, setState] = useState<State | null>(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(""),
-    [tab, setTab] = useState<"signals" | "cycles">("signals");
+    [busy, setBusy] = useState("");
+  const [demo, setDemo] = useState(false);
+  const [filter, setFilter] = useState<CycleFilter>({
+    ...defaultCycleFilter,
+    representative: false,
+  });
+  const [filterDraft, setFilterDraft] = useState({
+    minCapYi: "500",
+    minChange: "5",
+    minVolume: "2",
+  });
+  const [editingFilter, setEditingFilter] = useState(false);
   const [lead, setLead] = useState(""),
     [sector, setSector] = useState(""),
-    [search, setSearch] = useState(""),
     [drill, setDrill] = useState<CycleDrill | null>(null),
     [analysis, setAnalysis] = useState<CycleAnalysis | null>(null);
   const [bindingId, setBindingId] = useState(""),
@@ -448,6 +354,43 @@ export function CyclePage({
     [history, setHistory] = useState<CycleBar[]>([]),
     [historyWarning, setHistoryWarning] = useState("");
   const date = state?.scan?.date || "";
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem("radar.cycle.filter.v1");
+      if (stored) {
+        const saved = normalizeCycleFilter({
+          ...JSON.parse(stored),
+          representative: false,
+        });
+        setFilter(saved);
+        setFilterDraft({
+          minCapYi: String(saved.minCapYi),
+          minChange: String(saved.minChange),
+          minVolume: String(saved.minVolume),
+        });
+      }
+    } catch {
+      /* use defaults */
+    }
+  }, []);
+  const updateFilter = (next: CycleFilter) => {
+    const normalized = normalizeCycleFilter(next);
+    setFilter(normalized);
+    setFilterDraft({
+      minCapYi: String(normalized.minCapYi),
+      minChange: String(normalized.minChange),
+      minVolume: String(normalized.minVolume),
+    });
+    setLeadPage(1);
+    try {
+      window.localStorage.setItem(
+        "radar.cycle.filter.v1",
+        JSON.stringify(normalized),
+      );
+    } catch {
+      /* optional persistence */
+    }
+  };
   const refresh = useCallback(async () => {
     try {
       const q =
@@ -498,7 +441,9 @@ export function CyclePage({
       setBusy("");
     }
   };
-  const candidate = state?.scan?.leads.find((s) => s.symbol === lead);
+  const candidate = (demo ? demoLeads : state?.scan?.leads || []).find(
+    (s) => s.symbol === lead,
+  );
   const resetDrill = () => {
     setDrill(null);
     setAnalysis(null);
@@ -510,17 +455,34 @@ export function CyclePage({
   };
   const selectLead = (stock: CycleLead) => {
     setLead(stock.symbol);
-    setSector("");
+    setSector(demo ? demoThemes[stock.symbol]?.[0] || "" : "");
     setConfirmed(stock.representative);
     resetDrill();
   };
   const selectSector = (s: CycleSector) => {
     setSector(s.code);
+    setFollowPage(1);
     resetDrill();
   };
-  const chosenSector = state?.scan?.sectors.find((s) => s.code === sector);
+  const chosenSector = (demo ? demoSectors : state?.scan?.sectors || []).find(
+    (s) => s.code === sector,
+  );
+  const visibleLeads = (demo ? demoLeads : state?.scan?.leads || []).filter(
+    (item) => matchesCycleFilter(item, filter),
+  );
+  useEffect(() => {
+    if (lead && !visibleLeads.some((item) => item.symbol === lead)) {
+      setLead("");
+      setSector("");
+      setDrill(null);
+      setAnalysis(null);
+    }
+  }, [lead, visibleLeads]);
+  const shownDrill = demo ? demoDrill(lead, sector) : drill;
   const sectors = useMemo(() => {
-    const rows = state?.scan?.sectors || [];
+    const rows = demo
+      ? demoSectors.filter((item) => demoThemes[lead]?.includes(item.code))
+      : state?.scan?.sectors || [];
     const related =
       state?.quadrants.filter((q) => q.ticker.slice(-6) === lead.slice(-6)) ||
       [];
@@ -530,16 +492,15 @@ export function CyclePage({
         .filter((l) => related.some((q) => q.technologyId === l.technologyId))
         .map((l) => l.indexId.replace(/^90\./, "")),
     );
-    return [...rows]
-      .sort(
-        (a, b) =>
-          Number(linked.has(b.code)) - Number(linked.has(a.code)) ||
-          Number(names.has(b.name)) - Number(names.has(a.name)) ||
-          (b.change ?? -999) - (a.change ?? -999),
-      )
-      .filter((s) => !search || s.name.includes(search));
-  }, [state?.scan?.sectors, state?.quadrants, state?.indexLinks, lead, search]);
+    return [...rows].sort(
+      (a, b) =>
+        Number(linked.has(b.code)) - Number(linked.has(a.code)) ||
+        Number(names.has(b.name)) - Number(names.has(a.name)) ||
+        (b.change ?? -999) - (a.change ?? -999),
+    );
+  }, [state?.scan?.sectors, state?.quadrants, state?.indexLinks, lead, demo]);
   const loadDrill = async () => {
+    if (demo) return;
     const d = await run<CycleDrill>("drill", {
       date,
       sectorCode: sector,
@@ -588,7 +549,7 @@ export function CyclePage({
     });
     if (result) {
       setForm(false);
-      setTab("cycles");
+      onNavigate("历史周期");
       setSelectedCycle(result.id);
       await refresh();
     }
@@ -614,7 +575,7 @@ export function CyclePage({
   useEffect(() => {
     setCurrent(null);
     setCurrentError("");
-    if (!record || tab !== "cycles") return;
+    if (!record || view !== "历史周期") return;
     let cancelled = false;
     setCurrentLoading(true);
     request<Current>({ action: "current", id: record.id })
@@ -630,7 +591,7 @@ export function CyclePage({
     return () => {
       cancelled = true;
     };
-  }, [record?.id, tab, date, state?.scan?.fetchedAt]);
+  }, [record?.id, view, date, state?.scan?.fetchedAt]);
   const chain = record
     ? record.binding.parentId
       ? state?.chains[record.binding.id] || []
@@ -680,49 +641,31 @@ export function CyclePage({
   const matchSet = new Set(
     mapped.flatMap((c) => c.matched.map((p) => p.symbol)),
   );
-  const leads = state?.scan?.leads || [],
-    verified = leads.filter(
-      (l) => qualifiesVolume(l.ratio) && l.representative,
-    ).length,
-    unverified = leads.filter(
-      (l) => qualifiesVolume(l.ratio) && !l.representative,
-    ).length;
+  const [sort, setSort] = useState<{
+    key: "change" | "marketCap" | "ratio";
+    dir: number;
+  }>({ key: "change", dir: -1 });
+  const leads = [...visibleLeads].sort(
+    (a, b) => sort.dir * ((a[sort.key] ?? 0) - (b[sort.key] ?? 0)),
+  );
+  const page = Math.min(leadPage, Math.max(1, Math.ceil(leads.length / 5)));
   return (
     <div className="cycle-page">
-      <header className="cycle-header">
+      {view==="历史周期" && <header className="cycle-header">
         <div>
           <div className="cycle-eyebrow">
             <Activity size={16} /> 市场周期工作台
           </div>
-          <h1>周期</h1>
+          <h1>周期分析 · {view}</h1>
           <p>从龙头量价异动发现共振题材，建立周期并跟踪产业兑现。</p>
         </div>
         <div className="cycle-header-actions">
           <span>
-            <CalendarDays size={15} /> {date || state?.today || "—"}
+            <CalendarDays size={15} />{" "}
+            {date || state?.today || "—"}
           </span>
-          <button
-            className="cycle-primary"
-            disabled={!!busy || active(scanJob)}
-            onClick={async () => {
-              await run("scan");
-              await refresh();
-            }}
-          >
-            <RefreshCw
-              size={16}
-              className={active(scanJob) ? "cycle-spin" : ""}
-            />
-            {busy === "scan"
-              ? "提交中"
-              : active(scanJob)
-                ? scanJob?.status === "queued"
-                  ? "排队中"
-                  : "采集中"
-                : "采集行情"}
-          </button>
         </div>
-      </header>
+      </header>}
       {error && (
         <div role="alert" className="cycle-error">
           {error}
@@ -737,103 +680,189 @@ export function CyclePage({
           {scanJob.error && <span className="rise">{scanJob.error}</span>}
         </div>
       )}
-      {state?.scan?.warnings.map((w) => (
-        <div key={w} className="cycle-warning">
-          {w}
-        </div>
-      ))}
-      <div className="cycle-metrics">
-        <div>
-          <span>漂亮股（核心企业名单匹配）</span>
-          <strong>{state?.scan ? verified : "—"}</strong>
-          <small>市值 &gt; 500亿 · 涨幅 &gt; 5% · 量比 ≥ 2</small>
-        </div>
-        <div>
-          <span>待核验代表性</span>
-          <strong>{state?.scan ? unverified : "—"}</strong>
-          <small>已满足量价门槛</small>
-        </div>
-        <div>
-          <span>已记录周期</span>
-          <strong>{state?.records.length ?? "—"}</strong>
-          <small>绑定产业池，已同步行情手记</small>
-        </div>
-        <div>
-          <span>沪深行情覆盖</span>
-          <strong>
-            {state?.scan
-              ? `${state.scan.coverage}/${state.scan.universe}`
-              : "—"}
-          </strong>
-          <small>腾讯报价 · 最近可用交易日</small>
-        </div>
-      </div>
-      <nav className="cycle-tabs" aria-label="周期视图">
-        <button
-          onClick={() => setTab("signals")}
-          aria-current={tab === "signals"}
-        >
-          <Flame size={16} /> 今日异动
-        </button>
-        <button
-          onClick={() => setTab("cycles")}
-          aria-current={tab === "cycles"}
-        >
-          <Layers size={16} /> 周期跟踪 ({state?.records.length || 0})
-        </button>
-      </nav>
-      {tab === "signals" ? (
+      {!demo &&
+        state?.scan?.warnings.map((w) => (
+          <div key={w} className="cycle-warning">
+            {w}
+          </div>
+        ))}
+      {view === "今日行情" ? (
         <>
-          <div className="cycle-two">
-            <section className="cycle-card">
-              <div className="cycle-card-head">
-                <h3>
-                  <TrendingUp size={18} /> 漂亮股异动
-                </h3>
-                <small>{date || "未采集"}</small>
-              </div>
-              {leads.length ? (
-                <div className="cycle-table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>股票</th>
-                        <th>涨幅</th>
-                        <th>市值</th>
-                        <th>量能倍数</th>
-                        <th>投资机会 / 技术象限</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {leads
-                        .slice(
-                          (Math.min(
-                            leadPage,
-                            Math.max(1, Math.ceil(leads.length / 12)),
-                          ) -
-                            1) *
-                            12,
-                          Math.min(
-                            leadPage,
-                            Math.max(1, Math.ceil(leads.length / 12)),
-                          ) * 12,
-                        )
-                        .map((s) => (
+          
+            <div className="cycle-main">
+              <section className="cycle-card">
+                <div className="cycle-card-head">
+                  <h3>
+                    <TrendingUp size={18} /> 漂亮股异动
+                  </h3>
+                  <div className="cycle-actions"><small>{demo?"演示数据":date||state?.today}</small>
+                    <button
+                      className="cycle-secondary"
+                      type="button"
+                      aria-pressed={demo}
+                      onClick={() => {
+                        setDemo(!demo);
+                        const first = !demo
+                          ? demoLeads.find((item) =>
+                              matchesCycleFilter(item, filter),
+                            )
+                          : null;
+                        setLead(first?.symbol || "");
+                        setSector(
+                          first ? demoThemes[first.symbol]?.[0] || "" : "",
+                        );
+                        resetDrill();
+                      }}
+                    >
+                      {demo ? "退出演示" : "查看演示数据"}
+                    </button>
+                    <button
+                      className="cycle-primary"
+                      disabled={!!busy || active(scanJob)}
+                      onClick={async () => {
+                        setDemo(false);
+                        await run("scan");
+                        await refresh();
+                      }}
+                    >
+                      <RefreshCw
+                        size={16}
+                        className={active(scanJob) ? "cycle-spin" : ""}
+                      />
+                      {busy === "scan"
+                        ? "提交中"
+                        : active(scanJob)
+                          ? scanJob?.status === "queued"
+                            ? "排队中"
+                            : "采集中"
+                          : "采集行情"}
+                    </button>
+                  </div>
+                </div>
+                <div className="cycle-filter-summary">
+                  <span>
+                    {demo ? "演示行情" : date || "真实行情未采集"} · 市值 &gt;{" "}
+                    {filter.minCapYi} 亿 · 涨幅 &gt; {filter.minChange}% · 量能
+                    ≥ {filter.minVolume} 倍
+                  </span>
+                  <button
+                    type="button"
+                    className="cycle-link"
+                    aria-expanded={editingFilter}
+                    onClick={() => {
+                      setFilterDraft({
+                        minCapYi: String(filter.minCapYi),
+                        minChange: String(filter.minChange),
+                        minVolume: String(filter.minVolume),
+                      });
+                      setEditingFilter(!editingFilter);
+                    }}
+                  >
+                    {editingFilter ? "收起配置" : "配置规则"}
+                  </button>
+                </div>
+                {!demo && (
+                  <small className="cycle-filter-note">
+                    真实采集基础门槛：市值 &gt; 500 亿、涨幅 &gt; 5%、量能 ≥ 2
+                    倍；此处可进一步收紧筛选。
+                  </small>
+                )}
+                {editingFilter && (
+                  <form
+                    className="cycle-filter-editor"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      updateFilter({
+                        minCapYi: Number(filterDraft.minCapYi),
+                        minChange: Number(filterDraft.minChange),
+                        minVolume: Number(filterDraft.minVolume),
+                        representative: false,
+                      });
+                      setEditingFilter(false);
+                    }}
+                  >
+                    {(["minCapYi", "minChange", "minVolume"] as const).map(
+                      (key, i) => (
+                        <label key={key}>
+                          {["市值下限（亿）", "涨幅下限（%）", "量能倍数"][i]}
+                          <input
+                            required
+                            type="number"
+                            step="any"
+                            min={[500, 5, 2][i]}
+                            max={[100000, 20, 100][i]}
+                            value={filterDraft[key]}
+                            onChange={(e) =>
+                              setFilterDraft({
+                                ...filterDraft,
+                                [key]: e.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                      ),
+                    )}
+                    <button className="cycle-primary">保存</button>
+                  </form>
+                )}
+                {leads.length ? (
+                  <div className="cycle-table-wrap cycle-five">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>股票</th>
+                          {(["change", "marketCap", "ratio"] as const).map(
+                            (key, i) => (
+                              <th
+                                key={key}
+                                aria-sort={
+                                  sort.key === key
+                                    ? sort.dir === 1
+                                      ? "ascending"
+                                      : "descending"
+                                    : "none"
+                                }
+                              >
+                                <button
+                                  className="cycle-link"
+                                  onClick={() => {
+                                    setSort({
+                                      key,
+                                      dir: sort.key === key ? -sort.dir : -1,
+                                    });
+                                    setLeadPage(1);
+                                  }}
+                                >
+                                  {["涨幅", "市值", "量能倍数"][i]}
+                                  {sort.key === key
+                                    ? sort.dir === 1
+                                      ? " ↑"
+                                      : " ↓"
+                                    : " ↕"}
+                                </button>
+                              </th>
+                            ),
+                          )}
+                          <th>投资机会 / 技术象限</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {leads.slice((page - 1) * 5, page * 5).map((s) => (
                           <tr
                             key={s.symbol}
                             className={lead === s.symbol ? "selected" : ""}
-                            onClick={() =>
-                              qualifiesVolume(s.ratio) && selectLead(s)
-                            }
+                            onClick={() => selectLead(s)}
                           >
                             <td>
-                              <button
+                              <a
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                href={
+                                  "https://xueqiu.com/S/" +
+                                  s.symbol.toUpperCase()
+                                }
                                 className="cycle-stock-button"
-                                disabled={!qualifiesVolume(s.ratio)}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  selectLead(s);
-                                }}
+                                title="新窗口打开雪球"
                               >
                                 <span
                                   className={
@@ -845,7 +874,7 @@ export function CyclePage({
                                   {s.name}
                                 </span>
                                 <ArrowRight size={13} />
-                              </button>
+                              </a>
                               <small>
                                 {s.symbol.slice(2)} ·{" "}
                                 {s.ratio === null
@@ -863,327 +892,397 @@ export function CyclePage({
                                 : s.ratio.toFixed(2) + "×"}
                             </td>
                             <td>
-                              <Quadrants
-                                rows={state?.quadrants || []}
-                                ticker={s.symbol}
-                              />
+                              {demo ? (
+                                <span className="cycle-muted">
+                                  演示数据 · 未评估
+                                </span>
+                              ) : (
+                                <Quadrants
+                                  rows={state?.quadrants || []}
+                                  ticker={s.symbol}
+                                />
+                              )}
                             </td>
                           </tr>
                         ))}
-                    </tbody>
-                  </table>
-                  <AppPagination
-                    page={leadPage}
-                    pageSize={12}
-                    count={leads.length}
-                    onPage={setLeadPage}
-                  />
-                </div>
-              ) : (
-                <Empty>
-                  {state?.scan
-                    ? "本次未发现满足量价条件的候选股。"
-                    : "点击采集行情，扫描沪深股票，不使用演示数据。"}
-                </Empty>
-              )}
-            </section>
-            <section className="cycle-card">
-              <EmotionChart days={state?.emotion || []} />
-            </section>
-          </div>
-          <div className="cycle-two">
-            <section className="cycle-card">
-              <div className="cycle-card-head">
-                <h3>
-                  <ChartCandlestick size={18} /> 题材共振下钻
-                </h3>
-                {candidate && (
-                  <span
-                    className={
-                      candidate.representative
-                        ? "cycle-tag leader"
-                        : "cycle-tag"
-                    }
-                  >
-                    {candidate.name}
-                  </span>
+                      </tbody>
+                    </table>
+                    <AppPagination
+                      page={page}
+                      pageSize={5}
+                      count={leads.length}
+                      onPage={setLeadPage}
+                    />
+                  </div>
+                ) : (
+                  <Empty>
+                    {demo
+                      ? "演示数据不满足当前筛选规则。"
+                      : state?.scan
+                        ? "本次未发现满足当前筛选规则的候选股。"
+                        : "点击采集行情，或查看演示数据。"}
+                  </Empty>
                 )}
-              </div>
-              {candidate ? (
-                <>
-                  <div className="cycle-select-row">
-                    <label className="cycle-search">
-                      <Search size={15} />
-                      <input
-                        placeholder="搜索腾讯行业/题材"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                      />
-                    </label>
-                    <select
-                      aria-label="选择板块"
-                      value={sector}
-                      onChange={(e) => {
-                        const s = state?.scan?.sectors.find(
-                          (s) => s.code === e.target.value,
-                        );
-                        if (s) selectSector(s);
-                      }}
+              </section>
+              <section className="cycle-card">
+                <div className="cycle-card-head">
+                  <h3>
+                    <ChartCandlestick size={18} /> 题材共振下钻
+                  </h3>
+                  {candidate && (
+                    <span
+                      className={
+                        candidate.representative
+                          ? "cycle-tag leader"
+                          : "cycle-tag"
+                      }
                     >
-                      <option value="">选择所属板块</option>
-                      {chosenSector &&
-                        !sectors.some((s) => s.code === sector) && (
-                          <option value={sector}>{chosenSector.name}</option>
+                      {candidate.name}
+                    </span>
+                  )}
+                </div>
+                {candidate ? (
+                  <>
+                    <div className="cycle-select-row">
+                      <select
+                        aria-label="选择板块"
+                        value={sector}
+                        onChange={(e) => {
+                          const s = sectors.find(
+                            (s) => s.code === e.target.value,
+                          );
+                          if (s) selectSector(s);
+                        }}
+                      >
+                        <option value="">选择所属板块</option>
+                        {chosenSector &&
+                          !sectors.some((s) => s.code === sector) && (
+                            <option value={sector}>{chosenSector.name}</option>
+                          )}
+                        {sectors.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.name} · {pct(s.change)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="cycle-secondary"
+                        disabled={!sector || !!busy || demo}
+                        onClick={loadDrill}
+                      >
+                        {demo
+                          ? "演示下钻"
+                          : busy === "drill"
+                            ? "查询中"
+                            : "核验并下钻"}
+                      </button>
+                    </div>
+                    {shownDrill ? (
+                      <>
+                        <div className="cycle-kline-title">
+                          <strong>{shownDrill.sector.name}</strong>
+                          <span className={trend(shownDrill.sector.change)}>
+                            {pct(shownDrill.sector.change)}
+                          </span>
+                          <small>
+                            {demo
+                              ? "演示曲线与共振关系"
+                              : `主力净流入 ${money(shownDrill.sector.netFlow)}`}
+                          </small>
+                        </div>
+                        {shownDrill.bars.length ? (
+                          <OverviewIndexChart
+                            bars={shownDrill.bars.map((b) => ({
+                              ...b,
+                              volume: b.volume ?? null,
+                            }))}
+                          />
+                        ) : (
+                          <Empty>暂无日线</Empty>
                         )}
-                      {sectors.map((s) => (
-                        <option key={s.code} value={s.code}>
-                          {s.name} · {pct(s.change)}
-                        </option>
-                      ))}
-                    </select>
+                        <small>成交量 · MA5 / MA10 / MA20 / MA60</small>
+                        <h4>板块个股热力图 · 成交额 Top 10 · {shownDrill.sector.name}</h4>
+                        <div className="cycle-heat-grid">
+                          {(
+                            shownDrill.members ?? [
+                              candidate,
+                              ...shownDrill.followers,
+                            ]
+                          ).slice().sort((a,b)=>(b.turnover??0)-(a.turnover??0)).slice(0,10).map((q) => (
+                            <a
+                              key={q.symbol}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              href={
+                                "https://xueqiu.com/S/" + q.symbol.toUpperCase()
+                              }
+                              style={{
+                                background:
+                                  q.change == null || !q.change
+                                    ? "#687481"
+                                    : q.change > 0
+                                      ? "#ad3041"
+                                      : "#127451",
+                                opacity: Math.min(
+                                  1,
+                                  0.78 + Math.abs(q.change ?? 0) / 40,
+                                ),
+                              }}
+                            >
+                              {q.name}
+                              <br />
+                              {pct(q.change)}
+                            </a>
+                          ))}
+                        </div>
+                        {shownDrill.warnings.map((w) => (
+                          <div key={w} className="cycle-warning">
+                            {w}
+                          </div>
+                        ))}
+                        <h4>跟随启动个股 · {shownDrill.followers.length} 只</h4>
+                        <div className="cycle-table-wrap cycle-five">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>股票</th>
+                                <th>涨幅</th>
+                                <th>市值</th>
+                                <th>量能倍数</th>
+                                <th>投资机会 / 技术象限</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {shownDrill.followers
+                                .slice((followPage - 1) * 5, followPage * 5)
+                                .map((f) => (
+                                  <tr key={f.symbol}>
+                                    <td>
+                                      <a
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        href={
+                                          "https://xueqiu.com/S/" +
+                                          f.symbol.toUpperCase()
+                                        }
+                                      >
+                                        {f.name}
+                                      </a>
+                                      <small>{f.symbol.slice(2)}</small>
+                                    </td>
+                                    <td className={trend(f.change)}>
+                                      {pct(f.change)}
+                                    </td>
+                                    <td>{money(f.marketCap)}</td>
+                                    <td>
+                                      {f.ratio == null
+                                        ? "待核验"
+                                        : f.ratio.toFixed(2) + "×"}
+                                    </td>
+                                    <td>
+                                      {demo ? (
+                                        <span className="cycle-muted">
+                                          成长机会 / 技术突破（演示）
+                                        </span>
+                                      ) : (
+                                        <Quadrants
+                                          rows={state?.quadrants || []}
+                                          ticker={f.symbol}
+                                        />
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                          <AppPagination
+                            page={Math.min(
+                              followPage,
+                              Math.max(
+                                1,
+                                Math.ceil(shownDrill.followers.length / 5),
+                              ),
+                            )}
+                            pageSize={5}
+                            count={shownDrill.followers.length}
+                            onPage={setFollowPage}
+                          />
+                        </div>
+                        {!shownDrill.followers.length && (
+                          <Empty>暂无符合条件的跟随股票</Empty>
+                        )}
+                      </>
+                    ) : (
+                      <Empty>
+                        选择一个实际包含该股票的行业或题材，核验其同板块共振。
+                      </Empty>
+                    )}
+                  </>
+                ) : (
+                  <Empty>点击上方异动股票开始下钻。</Empty>
+                )}
+              </section>
+              <section className="cycle-card">
+                <div className="cycle-card-head">
+                  <h3>
+                    <Sparkles size={18} /> AI 启动原因分析
+                  </h3>
+                  <div className="cycle-actions">
                     <button
                       className="cycle-secondary"
-                      disabled={!sector || !!busy}
-                      onClick={loadDrill}
+                      disabled={!drill || !!busy || active(newsJob) || demo}
+                      onClick={async () => {
+                        await run("news", { date, sectorCode: sector, lead });
+                        await refresh();
+                      }}
                     >
-                      {busy === "drill" ? "查询中" : "核验并下钻"}
+                      <Sparkles size={14} />
+                      {busy === "news"
+                        ? "提交中"
+                        : active(newsJob)
+                          ? newsJob?.status === "queued"
+                            ? "排队中"
+                            : "分析中"
+                          : "分析近90天"}
+                    </button>
+                    <button
+                      className="cycle-primary"
+                      disabled={!drill || !!busy || demo}
+                      onClick={newCycle}
+                    >
+                      <Plus size={15} /> 新建周期
                     </button>
                   </div>
-                  {drill ? (
-                    <>
-                      <div className="cycle-kline-title">
-                        <strong>{drill.sector.name}</strong>
-                        <span className={trend(drill.sector.change)}>
-                          {pct(drill.sector.change)}
-                        </span>
-                        <small>主力净流入 {money(drill.sector.netFlow)}</small>
-                      </div>
-                      <Candles bars={drill.bars} />
-                      {drill.warnings.map((w) => (
-                        <div key={w} className="cycle-warning">
-                          {w}
-                        </div>
-                      ))}
-                      <h4>跟随启动个股 · {drill.followers.length} 只</h4>
-                      <div className="cycle-table-wrap">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>股票</th>
-                              <th>涨幅</th>
-                              <th>状态</th>
-                              <th>四象限</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {drill.followers
-                              .slice((followPage - 1) * 12, followPage * 12)
-                              .map((f) => (
-                                <tr key={f.symbol}>
-                                  <td>
-                                    {f.name}
-                                    <small>{f.symbol.slice(2)}</small>
-                                  </td>
-                                  <td className={trend(f.change)}>
-                                    {pct(f.change)}
-                                  </td>
-                                  <td>
-                                    <span className="cycle-tag">
-                                      {f.limitUp ? "涨停" : "涨幅 ≥ 5%"}
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <Quadrants
-                                      rows={state?.quadrants || []}
-                                      ticker={f.symbol}
-                                    />
-                                  </td>
-                                </tr>
-                              ))}
-                          </tbody>
-                        </table>
-                        <AppPagination
-                          page={followPage}
-                          pageSize={12}
-                          count={drill.followers.length}
-                          onPage={setFollowPage}
-                        />
-                      </div>
-                      {!drill.followers.length && (
-                        <Empty>暂无符合条件的跟随股票</Empty>
-                      )}
-                    </>
-                  ) : (
-                    <Empty>
-                      选择一个实际包含该股票的行业或题材，核验其同板块共振。
-                    </Empty>
-                  )}
-                </>
-              ) : (
-                <Empty>点击左上方的异动股票开始下钻。</Empty>
-              )}
-            </section>
-            <section className="cycle-card">
-              <Heatmap
-                sectors={state?.scan?.sectors || []}
-                onSelect={selectSector}
-              />
-            </section>
-          </div>
-          <section className="cycle-card">
-            <div className="cycle-card-head">
-              <h3>
-                <Sparkles size={18} /> AI 启动原因分析
-              </h3>
-              <div className="cycle-actions">
-                <button
-                  className="cycle-secondary"
-                  disabled={!drill || !!busy || active(newsJob)}
-                  onClick={async () => {
-                    await run("news", { date, sectorCode: sector, lead });
-                    await refresh();
-                  }}
-                >
-                  <Sparkles size={14} />
-                  {busy === "news"
-                    ? "提交中"
-                    : active(newsJob)
-                      ? newsJob?.status === "queued"
-                        ? "排队中"
-                        : "分析中"
-                      : "分析近90天"}
-                </button>
-                <button
-                  className="cycle-primary"
-                  disabled={!drill || !!busy}
-                  onClick={newCycle}
-                >
-                  <Plus size={15} /> 新建周期
-                </button>
-              </div>
-            </div>
-            {newsJob && (
-              <div className="cycle-job">
-                {newsJob.status} · {newsJob.progress} {newsJob.error}
-              </div>
-            )}
-            <Analysis analysis={analysis} />
-          </section>
-          {form && drill && candidate && (
-            <section className="cycle-card cycle-form">
-              <div className="cycle-card-head">
-                <h3>新建周期</h3>
-                <button
-                  className="cycle-secondary"
-                  onClick={() => setForm(false)}
-                >
-                  取消
-                </button>
-              </div>
-              <div className="cycle-form-grid">
-                <label>
-                  周期名称
-                  <input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    maxLength={80}
-                  />
-                </label>
-                <label>
-                  起始交易日
-                  <input value={date} readOnly />
-                </label>
-                <label>
-                  绑定产业候选池
-                  <select
-                    value={bindingId}
-                    onChange={(e) => setBindingId(e.target.value)}
-                  >
-                    <option value="">选择一级或二级产业</option>
-                    {state?.bindings.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.parent
-                          ? b.parent + " / " + b.name
-                          : "一级 · " + b.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {!bindingId && (
-                <div className="cycle-warning">
-                  未匹配到唯一现有产业，请手动选择；若不存在，
-                  <button
-                    className="cycle-link"
-                    onClick={() => onNavigate("产业候选池")}
-                  >
-                    前往产业候选池新增
-                  </button>{" "}
-                  后返回。
                 </div>
+                {newsJob && (
+                  <div className="cycle-job">
+                    {newsJob.status} · {newsJob.progress} {newsJob.error}
+                  </div>
+                )}
+                {demo ? (
+                  <Empty>
+                    演示数据仅用于查看布局与联动。切换真实行情后可分析启动原因。
+                  </Empty>
+                ) : (
+                  <Analysis analysis={analysis} />
+                )}
+              </section>
+              {form && drill && candidate && !demo && (
+                <section className="cycle-card cycle-form">
+                  <div className="cycle-card-head">
+                    <h3>新建周期</h3>
+                    <button
+                      className="cycle-secondary"
+                      onClick={() => setForm(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                  <div className="cycle-form-grid">
+                    <label>
+                      周期名称
+                      <input
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        maxLength={80}
+                      />
+                    </label>
+                    <label>
+                      起始交易日
+                      <input value={date} readOnly />
+                    </label>
+                    <label>
+                      绑定产业候选池
+                      <select
+                        value={bindingId}
+                        onChange={(e) => setBindingId(e.target.value)}
+                      >
+                        <option value="">选择一级或二级产业</option>
+                        {state?.bindings.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.parent
+                              ? b.parent + " / " + b.name
+                              : "一级 · " + b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {!bindingId && (
+                    <div className="cycle-warning">
+                      未匹配到唯一现有产业，请手动选择；若不存在，
+                      <button
+                        className="cycle-link"
+                        onClick={() => onNavigate("产业候选池")}
+                      >
+                        前往产业候选池新增
+                      </button>{" "}
+                      后返回。
+                    </div>
+                  )}
+                  <label className="cycle-check">
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(e) => setConfirmed(e.target.checked)}
+                    />{" "}
+                    确认 {candidate.name} 是该行业龙头或代表性企业
+                  </label>
+                  <div className="cycle-tag-row">
+                    <span className="cycle-tag leader">{candidate.name}</span>
+                    {drill.followers.map((f) => (
+                      <button
+                        key={f.symbol}
+                        type="button"
+                        className={`cycle-tag ${followers.includes(f.symbol) ? "chosen" : ""}`}
+                        aria-pressed={followers.includes(f.symbol)}
+                        onClick={() =>
+                          setFollowers((old) =>
+                            old.includes(f.symbol)
+                              ? old.filter((x) => x !== f.symbol)
+                              : [...old, f.symbol],
+                          )
+                        }
+                      >
+                        {f.name}
+                      </button>
+                    ))}
+                  </div>
+                  <label>
+                    启动原因
+                    <textarea
+                      rows={5}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="AI分析结果将预填，也可人工补充。"
+                    />
+                  </label>
+                  {analysis && (
+                    <button
+                      className="cycle-link"
+                      onClick={() => setReason(analysis.summary)}
+                    >
+                      填入当前 AI 分析
+                    </button>
+                  )}
+                  <div className="cycle-actions">
+                    <button
+                      className="cycle-primary"
+                      disabled={
+                        !!busy ||
+                        !bindingId ||
+                        !confirmed ||
+                        !reason.trim() ||
+                        !title.trim()
+                      }
+                      onClick={create}
+                    >
+                      保存周期并记录行情手记
+                    </button>
+                  </div>
+                </section>
               )}
-              <label className="cycle-check">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => setConfirmed(e.target.checked)}
-                />{" "}
-                确认 {candidate.name} 是该行业龙头或代表性企业
-              </label>
-              <div className="cycle-tag-row">
-                <span className="cycle-tag leader">{candidate.name}</span>
-                {drill.followers.map((f) => (
-                  <button
-                    key={f.symbol}
-                    type="button"
-                    className={`cycle-tag ${followers.includes(f.symbol) ? "chosen" : ""}`}
-                    aria-pressed={followers.includes(f.symbol)}
-                    onClick={() =>
-                      setFollowers((old) =>
-                        old.includes(f.symbol)
-                          ? old.filter((x) => x !== f.symbol)
-                          : [...old, f.symbol],
-                      )
-                    }
-                  >
-                    {f.name}
-                  </button>
-                ))}
-              </div>
-              <label>
-                启动原因
-                <textarea
-                  rows={5}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="AI分析结果将预填，也可人工补充。"
-                />
-              </label>
-              {analysis && (
-                <button
-                  className="cycle-link"
-                  onClick={() => setReason(analysis.summary)}
-                >
-                  填入当前 AI 分析
-                </button>
-              )}
-              <div className="cycle-actions">
-                <button
-                  className="cycle-primary"
-                  disabled={
-                    !!busy ||
-                    !bindingId ||
-                    !confirmed ||
-                    !reason.trim() ||
-                    !title.trim()
-                  }
-                  onClick={create}
-                >
-                  保存周期并记录行情手记
-                </button>
-              </div>
-            </section>
-          )}
+            </div>
         </>
       ) : (
         <div className="cycle-track">

@@ -30,19 +30,24 @@ export type CycleScan = {
   warnings: string[];
 };
 export type CycleBar = {
+  volume?: number | null;
   date: string;
   open: number;
   high: number;
   low: number;
   close: number;
 };
-export type CycleMember = CycleQuote & { limitUp: boolean };
+export type CycleMember = CycleQuote & {
+  limitUp: boolean;
+  ratio?: number | null;
+};
 export type CycleDrill = {
   date: string;
   scanAt: string;
   sector: CycleSector;
   lead: string;
   followers: CycleMember[];
+  members?: CycleQuote[];
   bars: CycleBar[];
   warnings: string[];
 };
@@ -133,13 +138,22 @@ export function volumeRatio(
 export function cycleBars(rows: string[]): CycleBar[] {
   return rows
     .flatMap((row) => {
-      const [date, o, c, h, l] = row.split(",");
+      const [date, o, c, h, l, v] = row.split(",");
       const [open, close, high, low] = [o, c, h, l].map(Number);
       return /^\d{4}-\d{2}-\d{2}$/.test(date) &&
         [open, close, high, low].every((n) => Number.isFinite(n) && n > 0) &&
         high >= Math.max(open, close) &&
         low <= Math.min(open, close)
-        ? [{ date, open, close, high, low }]
+        ? [
+            {
+              date,
+              open,
+              close,
+              high,
+              low,
+              ...(v ? { volume: Number(v) } : {}),
+            },
+          ]
         : [];
     })
     .sort((a, b) => a.date.localeCompare(b.date));

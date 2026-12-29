@@ -27,7 +27,6 @@ import { PlaybookPage } from "./playbook-page";
 import { MarketEmotionPage } from "./market-emotion-page";
 import { CyclePage } from "./cycle-page";
 import { CapitalFlowPage } from "./capital-flow-page";
-import { TaskPlannerPage } from "./task-planner-page";
 import { InvestmentCalendarPage } from "./investment-calendar-page";
 import { ClsTelegraphPage } from "./cls-telegraph-page";
 import { AppPagination } from "./app-pagination";
@@ -106,7 +105,7 @@ const empty: Data = {
 };
 const sections = [
   { label: "总览", icon: LayoutDashboard, children: ["总览"] },
-  { label: "周期", icon: CircleDot, children: ["周期"] },
+  { label: "周期分析", icon: CircleDot, children: ["历史周期"] },
   { label: "宏观视角", icon: NotebookPen, children: ["行情手记", "资本流向", "市场情绪", "电报", "投资日历"] },
   { label: "战术执行", icon: BookOpen, children: ["战术手册"] },
   {
@@ -124,7 +123,7 @@ const sections = [
     icon: Database,
     children: ["信息库"],
   },
-  { label: "系统配置", icon: Settings, children: ["待办管理", "AI配置", "RSSHub路由", "文章规则", "数据同步"] },
+  { label: "系统配置", icon: Settings, children: ["AI配置", "RSSHub路由", "文章规则", "数据同步"] },
 ] as const;
 const displayDate = (value: unknown) =>
   value ? new Date(String(value)).toLocaleString("zh-CN") : "—";
@@ -288,7 +287,7 @@ export default function V2Page() {
   const [viewRestored, setViewRestored] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [closedNavGroups, setClosedNavGroups] = useState<string[]>(() =>
-    sections.filter((group) => group.children.length > 1).map((group) => group.label),
+    sections.filter((group) => group.children.length > 1 && group.label !== "周期分析").map((group) => group.label),
   );
   const toggleNavGroup = (label: string) =>
     setClosedNavGroups((current) =>
@@ -341,11 +340,12 @@ export default function V2Page() {
     const url=new URL(window.location.href);
     const saved = url.searchParams.get("view") || window.sessionStorage.getItem("radar-v2-current-view");
     if(url.searchParams.get("industry"))setSelectedId(url.searchParams.get("industry")!);
-    if (saved === "产业研究工作台") updateView("产业链研究");
+    if (["周期","今日行情","待办管理"].includes(saved||"")) updateView("总览");
+    else if (saved === "产业研究工作台") updateView("产业链研究");
     else if (["证据库", "事件监控", "催化剂监控", "退出与再评估"].includes(saved || "")) updateView("信息库");
     else if (saved && sections.some((section) => (section.children as readonly string[]).includes(saved))) updateView(saved);
     setViewRestored(true);
-    const restore=()=>{const u=new URL(window.location.href);const v=u.searchParams.get("view")||"总览";if(["催化剂监控","退出与再评估"].includes(v))updateView("信息库");else if(sections.some(g=>(g.children as readonly string[]).includes(v)))updateView(v);setSelectedId(u.searchParams.get("industry")||"");};
+    const restore=()=>{const u=new URL(window.location.href);const v=u.searchParams.get("view")||"总览";if(["周期","今日行情","待办管理"].includes(v))updateView("总览");else if(["催化剂监控","退出与再评估"].includes(v))updateView("信息库");else if(sections.some(g=>(g.children as readonly string[]).includes(v)))updateView(v);setSelectedId(u.searchParams.get("industry")||"");};
     window.addEventListener("popstate",restore);
     return ()=>window.removeEventListener("popstate",restore);
   }, []);
@@ -591,7 +591,7 @@ export default function V2Page() {
       </aside>
       <main className="app-main">
         <div className="content">
-          {view !== "产业链研究" && view !== "总览" && view !== "待办管理" && <div className="title-row">
+          {view !== "产业链研究" && view !== "总览" && <div className="title-row">
             <div className="app-title-line">
               <h1>{view === "总览" ? "从技术信号，看见产业拐点。" : view}</h1>
               {view === "RSSHub路由" && (
@@ -627,9 +627,8 @@ export default function V2Page() {
           {view === "行情手记" && <MarketJournalPage watchedIndustries={watched.map(item=>({id:String(item.id),name:String(item.name)}))} />}
           {view === "战术手册" && <PlaybookPage />}
           {view === "市场情绪" && <MarketEmotionPage />}
-          {view === "周期" && <CyclePage onNavigate={setView} />}
+          {view === "历史周期" && <CyclePage view={view} onNavigate={setView} />}
           {view === "投资日历" && <InvestmentCalendarPage />}
-          {view === "待办管理" && <TaskPlannerPage />}
           {view === "产业候选池" && (
             <>
               <Panel

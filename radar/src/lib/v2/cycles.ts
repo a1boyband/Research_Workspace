@@ -235,6 +235,39 @@ export async function drillCycle(
         Number(b.limitUp) - Number(a.limitUp) ||
         (b.change || 0) - (a.change || 0),
     );
+  const enriched = [];
+  let prior: string | undefined;
+  try {
+    if (followers.length)
+      prior = (
+        await fetchTencentAdjustedPrices("sh000001", dayOffset(date, -20), date)
+      )
+        .map((row) => row.split(",")[0])
+        .filter((d) => d < date)
+        .sort()
+        .at(-1);
+  } catch {
+    warnings.push("前一交易日缺失，量能待核验");
+  }
+  for (const stock of followers) {
+    let ratio =
+      scan.leads.find((l) => l.symbol === stock.symbol)?.ratio ?? null;
+    try {
+      if (prior && ratio === null)
+        ratio = volumeRatio(
+          await fetchTencentAdjustedPrices(
+            stock.symbol,
+            dayOffset(date, -20),
+            date,
+          ),
+          date,
+          prior,
+        );
+    } catch {
+      /* show missing volume */
+    }
+    enriched.push({ ...stock, ratio });
+  }
   let bars: CycleDrill["bars"] = [];
   try {
     bars = cycleBars(
@@ -249,7 +282,11 @@ export async function drillCycle(
     scanAt: scan.fetchedAt,
     sector,
     lead,
-    followers,
+    followers: enriched,
+    members: scan.quotes
+      .filter((q) => memberCodes.has(q.symbol) && q.change != null)
+      .sort((a, b) => (b.turnover ?? 0) - (a.turnover ?? 0))
+      .slice(0, 10),
     bars,
     warnings,
   };
@@ -596,7 +633,6 @@ export function cycleState(
     records,
     indexLinks,
     bindings: bindings(db),
-    emotion: listMarketEmotion(db).days,
     jobs,
     quadrants,
     chains,
